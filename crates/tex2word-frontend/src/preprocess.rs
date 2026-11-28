@@ -32,8 +32,31 @@ lazy_re!(
     IMPORT_RE,
     r"\\(?:sub)?(?:import|includefrom|inputfrom)\s*\{([^}]+)\}\s*\{([^}]+)\}"
 );
-// booktabs \cmidrule(lr){2-3} trim spec -- drop the (lr)/(l)/(r)
-lazy_re!(CMIDRULE_TRIM_RE, r"(\\cmidrule)\s*\([lr]*\)");
+lazy_re!(
+    CMIDRULE_TRIM_RE,
+    r"\\cmidrule(?![A-Za-z@])(?:\s*\[[^\]]*\])?\s*"
+);
+
+/// Word's partial cell borders do not have booktabs' end trimming. Consume
+/// that layout argument completely, including dimension groups such as
+/// l{\tabcolsep}r{\dimexpr 2pt+1pt\relax}, before the walker reads {a-b}.
+fn strip_cmidrule_trims(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+    for m in CMIDRULE_TRIM_RE.find_iter(source) {
+        if source.as_bytes().get(m.end()) != Some(&b'(') {
+            continue;
+        }
+        let (_, end) = read_balanced(source, m.end(), '(', ')');
+        if !source[..end].ends_with(')') {
+            continue;
+        }
+        out.push_str(&source[pos..m.end()]);
+        pos = end;
+    }
+    out.push_str(&source[pos..]);
+    out
+}
 
 /// environments whose body is verbatim: a `%` there is text, not a comment
 const VERBATIM_ENVS: &[&str] = &[
@@ -883,7 +906,7 @@ pub fn preprocess(source: &str, base_dir: &str) -> io::Result<String> {
     source = VERBSTAR_RE.sub(r"\\verb", &source);
     source = MINTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
     source = LSTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
-    source = CMIDRULE_TRIM_RE.sub(r"\1", &source);
+    source = strip_cmidrule_trims(&source);
     Ok(normalize_listing_envs(&source))
 }
 
