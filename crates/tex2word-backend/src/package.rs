@@ -12,6 +12,9 @@ pub struct DocxPackage {
     pub document_xml: Vec<u8>,
     pub styles_xml: Vec<u8>,
     pub numbering_xml: Vec<u8>,
+    /// Keep explicit soft-break lines ragged inside justified paragraphs.
+    /// This matches LaTeX's ordinary `\\` line-break behavior.
+    pub do_not_expand_shift_return: bool,
     /// extra `word/_rels/document.xml.rels` relationship lines (raw XML)
     pub document_rels: Vec<String>,
     /// media parts: archive path -> bytes, in insertion order
@@ -104,6 +107,16 @@ impl DocxPackage {
 
     /// Every part (archive path -> bytes), in the reference's dict order.
     pub fn parts(&self) -> Vec<(String, Vec<u8>)> {
+        let settings = if self.do_not_expand_shift_return {
+            SETTINGS
+                .replace(
+                    "</w:settings>",
+                    "  <w:compat><w:doNotExpandShiftReturn/></w:compat>\n</w:settings>",
+                )
+                .into_bytes()
+        } else {
+            SETTINGS.as_bytes().to_vec()
+        };
         let mut parts: Vec<(String, Vec<u8>)> = vec![
             (
                 "[Content_Types].xml".into(),
@@ -114,7 +127,7 @@ impl DocxPackage {
             ("word/document.xml".into(), self.document_xml.clone()),
             ("word/styles.xml".into(), self.styles_xml.clone()),
             ("word/numbering.xml".into(), self.numbering_xml.clone()),
-            ("word/settings.xml".into(), SETTINGS.as_bytes().to_vec()),
+            ("word/settings.xml".into(), settings),
             (
                 "word/_rels/document.xml.rels".into(),
                 self.document_rels_xml().into_bytes(),

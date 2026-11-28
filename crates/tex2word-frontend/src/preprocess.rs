@@ -412,7 +412,7 @@ lazy_re!(
 );
 
 /// `key=value` pairs of a listings option list (top-level commas only).
-fn split_options(opts: &str) -> Vec<(String, String)> {
+pub(crate) fn split_options(opts: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut depth = 0i64;
     let mut buf = String::new();

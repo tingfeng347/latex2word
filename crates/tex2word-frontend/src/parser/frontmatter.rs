@@ -499,9 +499,47 @@ impl Builder {
 
         if name == "author" {
             let (opt, star) = (opt_arg(node), starred(node));
+            if !self.title_style.author_breaks.is_empty() {
+                let mut row = Vec::new();
+                let mut cell = Vec::new();
+                let flush = |builder: &mut Self, row: &mut Vec<Inline>, cell: &mut Vec<Node>| {
+                    let mut inlines = builder.author_inlines(cell);
+                    // A forced author row and an explicit \\ can occur
+                    // together; the new paragraph already supplies the break.
+                    while matches!(inlines.first(), Some(Inline::LineBreak(_)))
+                        || matches!(inlines.first(), Some(Inline::Text(t)) if t.value.trim().is_empty())
+                    {
+                        inlines.remove(0);
+                    }
+                    if !row.is_empty() && !inlines.is_empty() {
+                        row.push(Inline::text("\u{2003}\u{2003}"));
+                    }
+                    row.extend(inlines);
+                    cell.clear();
+                };
+                for part in last {
+                    if let Some(forced) = part
+                        .macroname()
+                        .and_then(|name| self.title_style.author_breaks.get(name))
+                        .copied()
+                    {
+                        flush(self, &mut row, &mut cell);
+                        if forced && !row.is_empty() {
+                            self.meta.authors.push(std::mem::take(&mut row));
+                        }
+                    } else {
+                        cell.push(part.clone());
+                    }
+                }
+                flush(self, &mut row, &mut cell);
+                if !row.is_empty() {
+                    self.meta.authors.push(row);
+                }
+                return Some(Vec::new());
+            }
             let segs = segments(last);
             for seg in &segs {
-                let mut inl = self.fm_inl(seg);
+                let mut inl = self.author_inlines(seg);
                 if inl.is_empty() {
                     continue;
                 }

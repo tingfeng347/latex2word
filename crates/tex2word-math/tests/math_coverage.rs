@@ -202,6 +202,102 @@ fn boxed_renders_a_border_box() {
 }
 
 #[test]
+fn detikzify_phantom_renders_as_native_math() {
+    let phantom =
+        inline(r"\begin{cases}\phantom{-}1 & \text{if valid},\\-1 & \text{otherwise}.\end{cases}");
+    assert!(phantom.contains("<m:phant>"), "{phantom}");
+    assert!(phantom.contains(r#"<m:show m:val="0""#), "{phantom}");
+    assert!(!phantom.contains("phantom"), "{phantom}");
+}
+
+#[test]
+fn backslash_in_a_fraction_keeps_its_glyph_with_a_safe_run_boundary() {
+    // An ASCII backslash before literal braces makes LibreOffice reject the
+    // fraction, and consequently the entire containing cases expression.
+    let x = inline(r"\frac{a\backslash\{1\}}{b}");
+    assert!(
+        x.contains("\\\u{200b}"),
+        "backslash run is unprotected: {x}"
+    );
+    assert!(!x.contains(">\\</m:t>"), "bare trailing math escape: {x}");
+    assert!(
+        !x.contains('⧵'),
+        "a substituted glyph may not be visible: {x}"
+    );
+    assert!(x.contains("<m:f>"), "fraction must remain editable: {x}");
+}
+
+#[test]
+fn backslash_omml_round_trip_keeps_its_latex_command() {
+    let latex = r"\frac{a\backslash b}{c}";
+    let e = omml::render_inline(latex).unwrap();
+    let back = omml_reader::omath_to_latex(&e).unwrap();
+    assert_eq!(back, latex);
+}
+
+#[test]
+fn explicit_limits_attach_to_the_existing_operator() {
+    let x = inline(r"\min\limits_{F\geq0}\sum_{i=1}^{n}F_i");
+    assert!(x.contains("<m:limLow>"), "min lost its lower limit: {x}");
+    assert!(
+        !x.contains("<m:e/>"),
+        "empty script base becomes a visible box: {x}"
+    );
+    assert!(x.contains(">min<") && x.contains(">≥<"), "{x}");
+}
+
+#[test]
+fn limits_modifiers_keep_nary_scripts_and_placement() {
+    let below = inline(r"\sum\limits_{i=1}^{n}a_i");
+    assert!(below.contains(r#"<m:limLoc m:val="undOvr""#), "{below}");
+    assert!(below.contains(">i<") && below.contains(">n<"), "{below}");
+    assert!(!below.contains("<m:e/>"), "{below}");
+    let beside = inline(r"\sum\nolimits_{i=1}^{n}a_i");
+    assert!(beside.contains(r#"<m:limLoc m:val="subSup""#), "{beside}");
+    assert!(!beside.contains("<m:e/>"), "{beside}");
+    let min = inline(r"\min\nolimits_{F\geq0}x");
+    assert!(min.contains("<m:sSub>") && !min.contains("<m:e/>"), "{min}");
+}
+
+#[test]
+fn detikzify_dynamic_rescaling_keeps_all_three_native_cases() {
+    // Appendix A equation (3), after the paper's local macro expansion.
+    let x = inline(include_str!("fixtures/detikzify_dynamic_rescaling.tex"));
+    assert_eq!(x.matches("<m:f>").count(), 1, "{x}");
+    assert_eq!(x.matches("<m:mr>").count(), 3, "{x}");
+    assert_eq!(
+        x.matches('\\').count(),
+        4,
+        "all backslashes must remain: {x}"
+    );
+    assert_eq!(x.matches("\\\u{200b}").count(), 2, "{x}");
+    assert!(x.contains("<m:phant>") && x.contains("otherwise"), "{x}");
+    assert!(!x.contains(">\\</m:t>"), "bare trailing math escape: {x}");
+}
+
+#[test]
+fn detikzify_emd_keeps_the_minimum_base_and_all_eight_sums() {
+    // Appendix A equation (4), after the paper's local macro expansion.
+    let x = inline(include_str!("fixtures/detikzify_earth_movers_distance.tex"));
+    assert!(x.contains("<m:limLow>") && x.contains(">min<"), "{x}");
+    assert_eq!(x.matches("<m:nary>").count(), 8, "{x}");
+    assert!(
+        !x.contains("<m:e/>"),
+        "empty math base becomes a visible box: {x}"
+    );
+}
+
+#[test]
+fn detikzify_text_spacing_renders_as_native_math() {
+    let text = inline(r"\text{\textsc{KID}\xspace}\times10^3");
+    assert!(text.contains(">KID<"), "{text}");
+    assert!(
+        !text.contains("textsc") && !text.contains("xspace"),
+        "{text}"
+    );
+}
+
+#[test]
 fn not_negations_use_precomposed_glyphs() {
     let x = inline(r"a \not\le b \not\in c \not< d");
     assert!(x.contains("≰"), "{x}");
@@ -265,6 +361,7 @@ fn unknown_delimiter_errors_instead_of_garbage() {
 fn fixed_constructs_round_trip() {
     for (latex, expect) in [
         (r"\boxed{a=b}", r"\boxed{a=b}"),
+        (r"\phantom{-}1", r"\phantom{-}1"),
         (r"\overset{a}{=}", r"\overset{a}{=}"),
         (r"\underset{c}{=}", r"=_{c}"),
         (r"\prescript{a}{2}{X}", r"\prescript{a}{2}{X}"),

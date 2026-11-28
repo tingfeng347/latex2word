@@ -1,6 +1,10 @@
 //! `parse_document` reproduces the Python reference: the IR and the report,
 //! on every recorded `parse_document` call and on the parse step of every
 //! recorded `convert_source` call (`parse.jsonl`).
+//! Only the exact reviewed booktabs rule paths are reversed for comparison.
+
+#[path = "support/booktabs.rs"]
+mod booktabs;
 
 use tex2word_goldens::{json_diff, load, load_all, materialize, root, Case};
 use tex2word_ir::json::{self, Value};
@@ -18,6 +22,14 @@ fn check(case: &Case, want_ir: &Value, want_report: &Value) -> Option<String> {
     };
     let got_ir =
         json::parse(&m.to_placeholders(&json::dumps(&doc.to_json(), Default::default()))).unwrap();
+    let got_ir = if let Some(spec) = booktabs::for_case(&case.id) {
+        match booktabs::ir(&spec, want_ir, &got_ir) {
+            Ok(ir) => ir,
+            Err(error) => return Some(format!("booktabs deviation: {error}")),
+        }
+    } else {
+        got_ir
+    };
     if let Some(d) = json_diff(want_ir, &got_ir, "ir") {
         return Some(d);
     }
@@ -33,8 +45,10 @@ fn parse_document_matches_python() {
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
     let mut failures = Vec::new();
     let mut n = 0;
+    let mut reviewed = 0;
     for case in load_all().into_iter().filter(|c| c.api == "parse_document") {
         n += 1;
+        reviewed += usize::from(booktabs::for_case(&case.id).is_some());
         let (Some(ir), Some(rep)) = (case.out.get("ir"), case.out.get("report")) else {
             continue;
         };
@@ -47,10 +61,15 @@ fn parse_document_matches_python() {
         n += 1;
         let row = json::parse(line).unwrap();
         let case = load(row.get("case").and_then(Value::as_str).unwrap());
+        reviewed += usize::from(booktabs::for_case(&case.id).is_some());
         if let Some(d) = check(&case, row.get("ir").unwrap(), row.get("report").unwrap()) {
             failures.push(format!("{} {:?}: {d}", case.id, case.tests().first()));
         }
     }
+    eprintln!(
+        "compared {n} parse paths: {} direct, {reviewed} with reviewed booktabs normalization",
+        n - reviewed
+    );
     assert!(n > 500, "only {n} parse cases");
     assert!(
         failures.is_empty(),

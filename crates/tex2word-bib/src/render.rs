@@ -50,6 +50,9 @@ fn names<'a>(item: &'a CSLItem, role: &str) -> &'a [Value] {
 }
 
 pub(crate) fn year(item: &CSLItem) -> String {
+    if let Some(year) = item.csl_fields.get("_year_label").and_then(Value::as_str) {
+        return year.to_string();
+    }
     if let Some(issued) = item
         .csl_fields
         .get("issued")
@@ -87,6 +90,9 @@ fn initials(given: &str) -> String {
 }
 
 pub(crate) fn author_label(item: &CSLItem) -> String {
+    if let Some(author) = item.csl_fields.get("_author_label").and_then(Value::as_str) {
+        return author.to_string();
+    }
     let ns = names(item, "author");
     match ns.len() {
         0 => item.id.clone(),
@@ -233,22 +239,35 @@ pub fn render_citation(cite: &Cite, biblio: &Biblio) -> String {
         .map_or(String::new(), |s| format!(", {s}"));
     if biblio.style == "numeric" {
         let inner: Vec<String> = cite.keys.iter().map(|k| cite_one(k, biblio)).collect();
-        return format!("[{pre}{}{post}]", inner.join(", "));
+        let inner = format!("{pre}{}{post}", inner.join(", "));
+        return if cite.mode == "bare" || cite.mode == "text-bare" {
+            inner
+        } else {
+            format!("[{inner}]")
+        };
     }
     // author-year
-    if cite.mode == "text" {
+    if cite.mode == "text" || cite.mode == "text-bare" {
         let rendered: Vec<String> = cite
             .keys
             .iter()
             .map(|k| match index(k) {
                 None => k.clone(),
+                Some(item) if cite.mode == "text-bare" => {
+                    format!("{} {}{post}", author_label(item), year(item))
+                }
                 Some(item) => format!("{} ({}{post})", author_label(item), year(item)),
             })
             .collect();
         return rendered.join(", ");
     }
     let inner: Vec<String> = cite.keys.iter().map(|k| cite_one(k, biblio)).collect();
-    format!("({pre}{}{post})", inner.join(", "))
+    let inner = format!("{pre}{}{post}", inner.join("; "));
+    if cite.mode == "bare" {
+        inner
+    } else {
+        format!("({inner})")
+    }
 }
 
 // --------------------------------------------------------------------------- //

@@ -1,4 +1,7 @@
-usage: tex2word convert [-h] [-o OUTPUT] [--report REPORT] [--no-manifest]
+usage: tex2word convert [-h] [-o OUTPUT] [--report REPORT]
+                        [--mode {editable,fidelity,positioned}]
+                        [--fidelity-report REPORT] [--positioned-report REPORT]
+                        [--no-manifest]
                         [--number-by-section] [--citations {static,zotero}]
                         [--columns N] [--frontend {pure,latexml}]
                         [--math-image-fallback] [--csl STYLE.csl]
@@ -14,6 +17,15 @@ options:
                         output .docx path
   --report REPORT       write the conversion report (JSON, or HTML if the path
                         ends in .html)
+  --mode {editable,fidelity,positioned}
+                        editable reflow (default), PDF-pixel preview plus
+                        editable appendix, or page-positioned native text/math
+  --fidelity-report REPORT
+                        write page/glyph counts and fidelity-mode limitations
+                        as JSON (requires --mode fidelity)
+  --positioned-report REPORT
+                        write SyncTeX source-to-page geometry as JSON
+                        (requires --mode positioned)
   --no-manifest         do not embed the round-trip IR manifest in the .docx
   --number-by-section   number figures/tables/equations as N.M per section
                         (book/report style)

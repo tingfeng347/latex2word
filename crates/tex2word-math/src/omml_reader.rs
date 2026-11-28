@@ -157,6 +157,7 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
                 .transpose()?,
         ),
         "borderBox" => MNode::BorderBox(children_to_row(find(e, "e"))?),
+        "phant" => MNode::Phantom(children_to_row(find(e, "e"))?),
         "groupChr" => {
             let pr = find(e, "groupChrPr");
             MNode::GroupChr(
@@ -186,7 +187,10 @@ fn parse_run(e: &Element) -> Lit {
     let text = e
         .find(&mq("t"))
         .and_then(|t| t.text.clone())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        // Remove only the writer's invisible protection after a backslash,
+        // preserving the original symbol when reading native math back.
+        .replace("\\\u{200b}", "\\");
     let rpr = e.find(&mq("rPr"));
     let upright = rpr.is_some_and(|r| r.find(&mq("nor")).is_some());
     let mut script = None;
@@ -353,6 +357,7 @@ pub fn ast_to_latex(node: &MNode) -> String {
             ast_to_latex(base)
         ),
         MNode::BorderBox(r) => format!("\\boxed{{{}}}", row_latex(r)),
+        MNode::Phantom(r) => format!("\\phantom{{{}}}", row_latex(r)),
         MNode::GroupChr(body, _, pos) => {
             let cmd = if pos == "top" {
                 "overbrace"

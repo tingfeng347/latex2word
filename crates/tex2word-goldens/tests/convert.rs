@@ -1,5 +1,10 @@
 //! `convert_source` reproduces the Python reference end to end: the IR, the
 //! report, and every `.docx` part byte for byte, in the same zip order.
+//! Reviewed booktabs deviations are reversed at exact case/IR/XML paths
+//! before comparison; the captured fixtures are not rewritten.
+
+#[path = "support/booktabs.rs"]
+mod booktabs;
 
 use tex2word::{convert_source, ConvertOptions};
 use tex2word_goldens::convert_options;
@@ -28,6 +33,15 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
     let got_ir =
         json::parse(&m.to_placeholders(&json::dumps(&r.document.to_json(), Default::default())))
             .unwrap();
+    let reviewed = booktabs::for_case(&case.id);
+    let got_ir = if let Some(spec) = &reviewed {
+        match booktabs::ir(spec, case.out.get("ir").unwrap(), &got_ir) {
+            Ok(ir) => ir,
+            Err(error) => return Some(format!("booktabs deviation: {error}")),
+        }
+    } else {
+        got_ir
+    };
     if let Some(d) = json_diff(case.out.get("ir").unwrap(), &got_ir, "ir") {
         return Some(d);
     }
@@ -61,7 +75,15 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
     for name in &names {
         let data = archive.read(name).unwrap();
         let want_sha = parts.get(name).and_then(Value::as_str).unwrap();
-        let got_sha = sha256_hex(&data);
+        let comparable = if let Some(spec) = &reviewed {
+            match booktabs::part(spec, case.out.get("ir").unwrap(), name, &data) {
+                Ok(data) => data,
+                Err(error) => return Some(format!("{name}: booktabs deviation: {error}")),
+            }
+        } else {
+            data.clone()
+        };
+        let got_sha = sha256_hex(&comparable);
         if got_sha != want_sha {
             if update {
                 reshard.push((want_sha.to_string(), got_sha, data));
@@ -72,7 +94,20 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
                 let flat = name.replace('/', "_");
                 std::fs::create_dir_all(&d).unwrap();
                 std::fs::write(d.join(format!("{flat}.rust")), &data).unwrap();
-                std::fs::write(d.join(format!("{flat}.python")), blob(want_sha)).unwrap();
+                // Some earlier reviewed Rust hashes have no backing blob.
+                // Keep that limitation visible instead of fabricating one.
+                if tex2word_goldens::root()
+                    .join("blobs")
+                    .join(want_sha)
+                    .exists()
+                {
+                    std::fs::write(d.join(format!("{flat}.python")), blob(want_sha)).unwrap();
+                } else {
+                    eprintln!(
+                        "{} {name}: expected hash {want_sha} has no stored blob",
+                        case.id
+                    );
+                }
             }
             bad.push(name.clone());
         }
@@ -114,11 +149,13 @@ fn convert_source_matches_python() {
     let only = std::env::var("T2W_GOLDEN_CASE").ok();
     let mut failures = Vec::new();
     let mut n = 0;
+    let mut reviewed = 0;
     for case in load_all().into_iter().filter(|c| c.api == "convert_source") {
         if only.as_deref().is_some_and(|id| id != case.id) {
             continue;
         }
         n += 1;
+        reviewed += usize::from(booktabs::for_case(&case.id).is_some());
         // tests/test_reproducible.py records its cases under SOURCE_DATE_EPOCH=1700000000
         let epoch = if case
             .tests()
@@ -135,6 +172,10 @@ fn convert_source_matches_python() {
         }
     }
     std::env::remove_var("TEX2WORD_NO_EXTERNAL_TOOLS");
+    eprintln!(
+        "compared {n} conversions: {} direct, {reviewed} with reviewed booktabs normalization",
+        n - reviewed
+    );
     assert!(n > 0);
     assert!(
         failures.is_empty(),

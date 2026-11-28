@@ -46,7 +46,9 @@ lazy_re!(
     LET_RE,
     r"\\let\s*\\(?P<name>[A-Za-z@]+)\s*=?\s*(?P<target>\\[A-Za-z@]+|\\.|[^\s\\])"
 );
-// \newlength{\x} / \newlength\x (and save boxes): the name becomes empty text
+// Length/savebox names remain control tokens: an unbraced target must survive
+// in commands such as setlength, otherwise its value becomes the first arg
+// and the walker consumes the following table as the missing second arg.
 lazy_re!(
     NEWLENGTH_RE,
     r"\\(?:newlength|newsavebox)\s*\{?\s*\\(?P<name>[A-Za-z@]+)\s*\}?"
@@ -150,7 +152,15 @@ pub fn collect_macros(source: &str) -> (Macros, String) {
 /// `\providecommand` leaves those alone (it only defines a command that does
 /// not exist yet).
 pub fn collect_macros_known(source: &str, known: &HashSet<String>) -> (Macros, String) {
-    let mut macros = Macros::new();
+    collect_macros_in_context(source, known, &Macros::new())
+}
+
+fn collect_macros_in_context(
+    source: &str,
+    known: &HashSet<String>,
+    inherited: &Macros,
+) -> (Macros, String) {
+    let mut macros = inherited.clone();
     let mut out = String::with_capacity(source.len());
     let n = source.len();
     let mut i = 0;
@@ -181,7 +191,10 @@ pub fn collect_macros_known(source: &str, known: &HashSet<String>) -> (Macros, S
         if source[i..].starts_with("\\new") {
             if let Some(nl) = NEWLENGTH_RE.match_at(source, i) {
                 let name = nl.name("name").unwrap();
-                macros.insert(name.to_string(), Macro::simple(name, 0, None, ""));
+                macros.insert(
+                    name.to_string(),
+                    Macro::simple(name, 0, None, &format!("{NOEXPAND}{name}")),
+                );
                 i = nl.end();
                 continue;
             }
@@ -293,18 +306,18 @@ pub fn parse_argspec(spec: &str) -> Vec<ArgSpec> {
                     i += 1;
                 }
             }
-            's' | 'm' | 'o' => {
+            's' | 'm' | 'o' | 'g' => {
                 out.push((c, None));
                 i += 1;
             }
             // O{default}
-            'O' => {
+            'O' | 'G' => {
                 if next_is_brace {
                     let (default, j) = read_balanced(spec, i + 1);
-                    out.push(('O', Some(default.to_string())));
+                    out.push((c, Some(default.to_string())));
                     i = j;
                 } else {
-                    out.push(('o', None));
+                    out.push((if c == 'G' { 'g' } else { 'o' }, None));
                     i += 1;
                 }
             }
@@ -355,6 +368,15 @@ fn read_xparse_args(argspec: &[ArgSpec], text: &str, mut i: usize) -> (Vec<Strin
                 i = j;
                 values.push(opt.unwrap_or(default.as_deref().unwrap_or("")).to_string());
             }
+            'g' | 'G' => {
+                if text.as_bytes().get(i) == Some(&b'{') {
+                    let (arg, j) = read_balanced(text, i);
+                    i = j;
+                    values.push(arg.to_string());
+                } else {
+                    values.push(default.as_deref().unwrap_or(NOVALUE).to_string());
+                }
+            }
             // 'm' (mandatory)
             _ => {
                 let (arg, j) = read_arg(text, i);
@@ -391,35 +413,271 @@ lazy_re!(
     )
 );
 
-/// Resolve the xparse `\IfValueTF` / `\IfBooleanTF` family in `text`.
-fn resolve_conditionals(text: &str) -> String {
+// The xstring package is commonly used by local author macros. These tests
+// have fixed, brace-delimited inputs, so their selected branch can be decided
+// after the containing macro's arguments have been substituted.
+lazy_re!(
+    XSTRING_COND_RE,
+    r"\\(IfStrEq|IfInteger|IfEqCase|IfSubStr)(?![A-Za-z])"
+);
+
+lazy_re!(IFX_RE, r"\\ifx(?![A-Za-z@])");
+
+/// Read the small token subset needed by the bounded ifx-empty idiom.
+fn read_conditional_token(text: &str, start: usize) -> (&str, usize) {
+    let i = skip_blanks(text, start);
+    if text.as_bytes().get(i) == Some(&b'#')
+        && text.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit)
+    {
+        return (&text[i..i + 2], i + 2);
+    }
+    read_arg(text, i)
+}
+
+/// Find a control word such as else or fi from start, ignoring groups.
+fn find_control_word(text: &str, start: usize, name: &str) -> Option<(usize, usize)> {
+    let mut i = start;
+    while i < text.len() {
+        if text.as_bytes()[i] == b'{' {
+            i = read_balanced(text, i).1;
+        } else if text.as_bytes()[i] == b'\\' {
+            let token_start = i;
+            i += 1;
+            while let Some(ch) = char_at(text, i) {
+                if !pystr::is_alpha(ch) && ch != '@' {
+                    break;
+                }
+                i += ch.len_utf8();
+            }
+            if &text[token_start + 1..i] == name {
+                return Some((token_start, i));
+            }
+            if token_start + 1 == i {
+                i += char_at(text, i).map_or(0, char::len_utf8);
+            }
+        } else {
+            i += char_at(text, i).map_or(1, char::len_utf8);
+        }
+    }
+    None
+}
+
+/// Match a conditional primitive prefix after argument substitution.
+fn find_control_primitive(text: &str, start: usize, name: &str) -> Option<(usize, usize)> {
+    let mut i = start;
+    while i < text.len() {
+        if text.as_bytes()[i] == b'{' {
+            i = read_balanced(text, i).1;
+        } else if text.as_bytes()[i] == b'\\' {
+            let token_start = i;
+            i += 1;
+            while let Some(ch) = char_at(text, i) {
+                if !pystr::is_alpha(ch) && ch != '@' {
+                    break;
+                }
+                i += ch.len_utf8();
+            }
+            if text[token_start + 1..i].starts_with(name) {
+                return Some((token_start, token_start + 1 + name.len()));
+            }
+            if token_start + 1 == i {
+                i += char_at(text, i).map_or(0, char::len_utf8);
+            }
+        } else {
+            i += char_at(text, i).map_or(1, char::len_utf8);
+        }
+    }
+    None
+}
+
+/// Strip only the statically decidable ifx-empty parameter form.
+fn strip_supported_ifx(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(m) = IFX_RE.search_from(text, cursor) {
+        out.push_str(&text[cursor..m.start()]);
+        let (left, after_left) = read_conditional_token(text, m.end());
+        let (right, after_right) = read_conditional_token(text, after_left);
+        if left != r"\empty"
+            || right.len() != 2
+            || right.as_bytes().first() != Some(&b'#')
+            || !right.as_bytes()[1].is_ascii_digit()
+        {
+            return None;
+        }
+        let (_else_start, else_end) = find_control_word(text, after_right, "else")?;
+        let (fi_start, fi_end) = find_control_word(text, else_end, "fi")?;
+        let body = &text[m.end()..fi_start];
+        if IFX_RE.is_match(body) || re::Regex::new(r"\\if[A-Za-z@]*").is_match(body) {
+            return None;
+        }
+        cursor = fi_end;
+    }
+    out.push_str(&text[cursor..]);
+    Some(out)
+}
+
+/// Resolve the supported ifx-empty branch after argument substitution.
+fn resolve_ifx_conditionals(text: &str) -> String {
     let mut text = text.to_string();
     for _ in 0..=40 {
-        let Some(m) = COND_RE.search(&text) else {
+        let Some(m) = IFX_RE.search(&text) else { break };
+        let (left, after_left) = read_conditional_token(&text, m.end());
+        let (right, after_right) = read_conditional_token(&text, after_left);
+        let Some((else_start, else_end)) = find_control_primitive(&text, after_right, "else")
+        else {
             break;
         };
-        let (nbranches, predicate) = cond(m.group_str(1));
-        let (cond_value, mut i) = read_arg(&text, m.end());
-        let mut branches: Vec<&str> = Vec::new();
-        for _ in 0..nbranches {
-            i = skip_blanks(&text, i);
-            let (br, j) = if text.as_bytes().get(i) == Some(&b'{') {
-                read_balanced(&text, i)
-            } else {
-                read_arg(&text, i)
+        let Some((fi_start, fi_end)) = find_control_primitive(&text, else_end, "fi") else {
+            break;
+        };
+        let yes = text[after_right..else_start].trim();
+        let no = text[else_end..fi_start].trim();
+        let chosen = if left == right { yes } else { no };
+        text = format!("{}{}{}", &text[..m.start()], chosen, &text[fi_end..]);
+    }
+    text
+}
+
+/// Resolve the xparse `\IfValueTF` / `\IfBooleanTF` family in `text`.
+fn conditional_group(text: &str, start: usize) -> Option<(&str, usize)> {
+    let start = skip_blanks(text, start);
+    if text.as_bytes().get(start) != Some(&b'{') {
+        return None;
+    }
+    let (body, end) = read_balanced(text, start);
+    // read_balanced deliberately tolerates EOF elsewhere in the parser; a
+    // conditional must have every delimiter before it may consume branches.
+    (end == start + body.len() + 2).then_some((body, end))
+}
+
+fn conditional_groups(text: &str, start: usize, count: usize) -> Option<(Vec<&str>, usize)> {
+    let mut groups = Vec::new();
+    let mut cursor = start;
+    for _ in 0..count {
+        let (body, end) = conditional_group(text, cursor)?;
+        groups.push(body);
+        cursor = end;
+    }
+    Some((groups, cursor))
+}
+
+fn resolve_conditionals(text: &str) -> String {
+    resolve_conditional_family(text, true)
+}
+
+fn resolve_conditional_family(text: &str, xparse: bool) -> String {
+    let mut text = text.to_string();
+    'resolve: for _ in 0..=40 {
+        if let Some(m) = xparse.then(|| COND_RE.search(&text)).flatten() {
+            let (nbranches, predicate) = cond(m.group_str(1));
+            let Some((arguments, i)) = conditional_groups(&text, m.end(), nbranches + 1) else {
+                break;
             };
-            branches.push(br);
-            i = j;
+            let cond_value = arguments[0];
+            let branches = &arguments[1..];
+            let choice = predicate(cond_value);
+            let chosen = if choice >= 0 && (choice as usize) < branches.len() {
+                branches[choice as usize]
+            } else {
+                ""
+            };
+            text = format!("{}{}{}", &text[..m.start()], chosen, &text[i..]);
+            continue;
         }
-        let choice = predicate(cond_value);
-        let chosen = if choice >= 0 && (choice as usize) < branches.len() {
-            branches[choice as usize]
+        let Some(m) = XSTRING_COND_RE.search(&text) else {
+            break;
+        };
+        let command = m.group_str(1);
+        let count = match command {
+            "IfSubStr" | "IfStrEq" => 4,
+            "IfInteger" => 3,
+            _ => 2,
+        };
+        let Some((arguments, mut i)) = conditional_groups(&text, m.end(), count) else {
+            break;
+        };
+        let value = arguments[0];
+        let test_arguments = if matches!(command, "IfStrEq" | "IfSubStr") {
+            &arguments[..2]
         } else {
-            ""
+            &arguments[..1]
+        };
+        if test_arguments
+            .iter()
+            .any(|value| value.contains(['\\', '#']))
+        {
+            break;
+        }
+        let chosen = match command {
+            "IfSubStr" => {
+                let (needle, yes, no) = (arguments[1], arguments[2], arguments[3]);
+                if value.contains(needle) {
+                    yes
+                } else {
+                    no
+                }
+            }
+            "IfStrEq" => {
+                let (other, yes, no) = (arguments[1], arguments[2], arguments[3]);
+                if value == other {
+                    yes
+                } else {
+                    no
+                }
+            }
+            "IfInteger" => {
+                let (yes, no) = (arguments[1], arguments[2]);
+                let candidate = pystr::strip(value);
+                let digits = candidate.strip_prefix(['+', '-']).unwrap_or(candidate);
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    yes
+                } else {
+                    no
+                }
+            }
+            "IfEqCase" => {
+                let cases = arguments[1];
+                let mut cursor = 0;
+                let mut result = "";
+                let mut matched = false;
+                loop {
+                    cursor = skip_blanks(cases, cursor);
+                    if cursor >= cases.len() {
+                        break;
+                    }
+                    let Some((case_value, next)) = conditional_group(cases, cursor) else {
+                        break 'resolve;
+                    };
+                    if case_value.contains(['\\', '#']) {
+                        break 'resolve;
+                    }
+                    let Some((case_result, next)) = conditional_group(cases, next) else {
+                        break 'resolve;
+                    };
+                    if !matched && value == case_value {
+                        result = case_result;
+                        matched = true;
+                    }
+                    cursor = next;
+                }
+                let (default, next) = read_optional(&text, skip_blanks(&text, i));
+                if let Some(default) = default {
+                    i = next;
+                    if matched {
+                        result
+                    } else {
+                        default
+                    }
+                } else {
+                    result
+                }
+            }
+            _ => unreachable!(),
         };
         text = format!("{}{}{}", &text[..m.start()], chosen, &text[i..]);
     }
-    text
+    resolve_ifx_conditionals(&text)
 }
 
 /// Read one macro argument: a `{...}` group, a control word, or one char.
@@ -472,45 +730,66 @@ pub fn expand(source: &str, macros: &Macros) -> String {
     let alternation: Vec<String> = keys.iter().map(|k| re::escape(k)).collect();
     let pattern = Regex::new(&format!(r"\\({})(?![A-Za-z@])", alternation.join("|")));
 
+    let original = source;
+    let mut budget = ExpansionBudget::new(source.len());
     let mut source = source.to_string();
     for _depth in 0..=32 {
         let mut out = Pieces::default();
         let n = source.len();
+        if budget.spend(n).is_none() {
+            return original.to_string();
+        }
         let mut i = 0;
         let mut changed = false;
         while i < n {
             let Some(m) = pattern.search_from(&source, i) else {
-                out.push(&source[i..]);
+                if budget.push(&mut out, &source[i..]).is_none() {
+                    return original.to_string();
+                }
                 break;
             };
-            out.push(&source[i..m.start()]); // copy the gap up to the macro in one go
+            if budget.push(&mut out, &source[i..m.start()]).is_none() {
+                return original.to_string();
+            }
             let mac = &macros[m.group_str(1)];
             let mut j = m.end();
             if let Some(pat) = &mac.pattern {
                 let Some((args, k)) = match_pattern(&source, j, pat) else {
                     // the delimiters don't match: leave it alone
-                    out.push(m.as_str());
+                    if budget.push(&mut out, m.as_str()).is_none() {
+                        return original.to_string();
+                    }
                     i = j;
                     continue;
                 };
                 j = k;
-                let mut body = mac.body.clone();
-                for (idx, arg) in args.iter().enumerate() {
-                    body = body.replace(&format!("#{}", idx + 1), arg);
+                let Some(mut body) = budget.substitute(&mac.body, &args) else {
+                    return original.to_string();
+                };
+                if has_static_program(&body) {
+                    let Some(evaluated) = evaluate_static_program(&body) else {
+                        if budget.push(&mut out, &source[m.start()..j]).is_none() {
+                            return original.to_string();
+                        }
+                        i = j;
+                        continue;
+                    };
+                    body = evaluated;
                 }
-                let joined = join(&out, &body);
-                out.push(&joined);
+                let next = source[j..].chars().next();
+                if budget.push_joined(&mut out, &body, next).is_none() {
+                    return original.to_string();
+                }
                 i = j;
                 changed = true;
                 continue;
             }
-            let body = if let Some(argspec) = &mac.argspec {
+            let mut body = if let Some(argspec) = &mac.argspec {
                 let (args, k) = read_xparse_args(argspec, &source, j);
                 j = k;
-                let mut body = mac.body.clone();
-                for (idx, arg) in args.iter().enumerate() {
-                    body = body.replace(&format!("#{}", idx + 1), arg);
-                }
+                let Some(body) = budget.substitute(&mac.body, &args) else {
+                    return original.to_string();
+                };
                 resolve_conditionals(&body)
             } else {
                 let mut args: Vec<String> = Vec::new();
@@ -529,23 +808,103 @@ pub fn expand(source: &str, macros: &Macros) -> String {
                         args.push(arg.to_string());
                     }
                 }
-                let mut body = mac.body.clone();
-                for (idx, arg) in args.iter().enumerate() {
-                    body = body.replace(&format!("#{}", idx + 1), arg);
-                }
-                body
+                let Some(body) = budget.substitute(&mac.body, &args) else {
+                    return original.to_string();
+                };
+                resolve_conditional_family(&body, false)
             };
-            let joined = join(&out, &body);
-            out.push(&joined);
+            if has_static_program(&body) {
+                let Some(evaluated) = evaluate_static_program(&body) else {
+                    if budget.push(&mut out, &source[m.start()..j]).is_none() {
+                        return original.to_string();
+                    }
+                    i = j;
+                    continue;
+                };
+                body = evaluated;
+            }
+            let next = source[j..].chars().next();
+            if budget.push_joined(&mut out, &body, next).is_none() {
+                return original.to_string();
+            }
             i = j;
             changed = true;
         }
+        if !changed || out.text == source {
+            return out.text;
+        }
         source = out.text;
-        if !changed {
-            break;
+    }
+    if pattern.is_match(&source) {
+        original.to_string()
+    } else {
+        source
+    }
+}
+
+/// Bound growth before allocating replacement strings. A malformed recursive
+/// macro can otherwise duplicate itself billions of times within 33 passes.
+/// Exhaustion returns the original input in expand(), so its caller can keep
+/// the unsupported macro visible and report it instead of losing its content.
+struct ExpansionBudget {
+    max_output: usize,
+    remaining_work: usize,
+}
+
+impl ExpansionBudget {
+    fn new(input_len: usize) -> Self {
+        let growth = input_len.saturating_mul(32).clamp(65_536, 1_048_576);
+        Self {
+            max_output: input_len.saturating_add(growth),
+            remaining_work: input_len
+                .saturating_mul(96)
+                .saturating_add(growth.saturating_mul(16)),
         }
     }
-    source
+
+    fn spend(&mut self, bytes: usize) -> Option<()> {
+        self.remaining_work = self.remaining_work.checked_sub(bytes)?;
+        Some(())
+    }
+
+    fn check_size(&self, bytes: usize) -> Option<()> {
+        (bytes <= self.max_output).then_some(())
+    }
+
+    fn substitute(&mut self, body: &str, args: &[String]) -> Option<String> {
+        self.check_size(body.len())?;
+        self.spend(body.len())?;
+        let mut body = body.to_string();
+        for (idx, arg) in args.iter().enumerate() {
+            let parameter = format!("#{}", idx + 1);
+            self.spend(body.len())?;
+            let count = body.matches(&parameter).count();
+            if count == 0 {
+                continue;
+            }
+            let replaced_len = body
+                .len()
+                .checked_sub(count.checked_mul(parameter.len())?)?
+                .checked_add(count.checked_mul(arg.len())?)?;
+            self.check_size(replaced_len)?;
+            self.spend(replaced_len)?;
+            body = body.replace(&parameter, arg);
+        }
+        Some(body)
+    }
+
+    fn push(&mut self, out: &mut Pieces, text: &str) -> Option<()> {
+        self.check_size(out.text.len().checked_add(text.len())?)?;
+        self.spend(text.len())?;
+        out.push(text);
+        Some(())
+    }
+
+    fn push_joined(&mut self, out: &mut Pieces, body: &str, next: Option<char>) -> Option<()> {
+        self.check_size(body.len())?;
+        self.spend(body.len().checked_add(out.tail().len())?)?;
+        self.push(out, &join(out, body, next))
+    }
 }
 
 /// The expander's output, remembering where its last two pieces start (as
@@ -570,12 +929,21 @@ impl Pieces {
 
 /// `body` as inserted after `out`: a space separates it from a control word
 /// just before it (TeX had already ended that word).
-fn join(out: &Pieces, body: &str) -> String {
+fn join(out: &Pieces, body: &str, next: Option<char>) -> String {
     let first = body.chars().next();
     if first.is_some_and(|c| pystr::is_alpha(c) || c == '@')
         && CONTROL_WORD_END_RE.search(out.tail()).is_some()
     {
         return format!(" {body}");
+    }
+    // A replacement body can itself end in a control word (most notably
+    // xspace). TeX terminates that generated control word before tokenising
+    // the following source character; the string expander must preserve the
+    // same boundary or xspace becomes xspaceAlgorithm.
+    if next.is_some_and(|c| pystr::is_alpha(c) || c == '@')
+        && CONTROL_WORD_END_RE.search(body).is_some()
+    {
+        return format!("{body} ");
     }
     body.to_string()
 }
@@ -656,7 +1024,7 @@ fn match_pattern(text: &str, j: usize, pattern: &[String]) -> Option<(Vec<String
 
 lazy_re!(
     USEPKG_RE,
-    r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{(?P<names>[^}]+)\}"
+    r"\\(?:usepackage|RequirePackage)\s*(?:\[(?P<options>[^\]]*)\])?\s*\{(?P<names>[^}]+)\}"
 );
 lazy_re!(
     FOR_RE,
@@ -726,12 +1094,54 @@ const PROTECTED_NAMES: &[&str] = &[
 // A control sequence containing `@` is package-internal machinery.
 lazy_re!(AT_COMMAND_RE, r"\\[A-Za-z]*@|@[A-Za-z]");
 
+lazy_re!(MULTICOLUMN_RE, r"\\multicolumn(?![A-Za-z@])");
+
+/// The second multicolumn argument is column layout, consumed as metadata
+/// by the table parser. Internal array/dcolumn commands there never become
+/// visible content and do not make the surrounding author macro unsafe.
+fn without_table_column_layout(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut pos = 0;
+    for m in MULTICOLUMN_RE.find_iter(body) {
+        if m.start() < pos {
+            continue;
+        }
+        let (_, first_end) = read_arg(body, m.end());
+        let second_start = skip_blanks(body, first_end);
+        if body.as_bytes().get(second_start) != Some(&b'{') {
+            continue;
+        }
+        let (_, second_end) = read_balanced(body, second_start);
+        out.push_str(&body[pos..second_start]);
+        out.push_str("{c}");
+        pos = second_end;
+    }
+    out.push_str(&body[pos..]);
+    out
+}
+
 /// True if a harvested package macro is safe for the pure expander.
 fn is_safe_macro(mac: &Macro) -> bool {
     if mac.name.contains('@') || PROTECTED_NAMES.contains(&mac.name.as_str()) {
         return false;
     }
-    if UNSAFE_BODY_RE.is_match(&mac.body) || AT_COMMAND_RE.is_match(&mac.body) {
+    let visible_body = without_table_column_layout(&mac.body);
+    let Some(body_without_ifx) = strip_supported_ifx(&visible_body) else {
+        return false;
+    };
+    let checked_body = if has_static_program(&body_without_ifx) {
+        // Validate the small program before harvesting it. Actual arguments
+        // are evaluated independently at each call; failed/oversized calls
+        // retain their original macro so the parser can report the fallback.
+        let probe = Regex::new(r"#\d").sub("1", &body_without_ifx);
+        let Some(evaluated) = evaluate_static_program(&probe) else {
+            return false;
+        };
+        evaluated
+    } else {
+        body_without_ifx
+    };
+    if UNSAFE_BODY_RE.is_match(&checked_body) || AT_COMMAND_RE.is_match(&checked_body) {
         return false;
     }
     // reject self-reference (direct recursion the expander can't terminate)
@@ -742,9 +1152,294 @@ fn is_safe_macro(mac: &Macro) -> bool {
     !self_ref.is_match(&mac.body)
 }
 
+fn has_static_program(body: &str) -> bool {
+    body.contains("\\@for") || body.contains("\\@fnsymbol")
+}
+
+fn static_control(text: &str, start: usize) -> Option<(&str, usize)> {
+    if text.as_bytes().get(start) != Some(&b'\\') {
+        return None;
+    }
+    let mut end = start + 1;
+    while let Some(c) = char_at(text, end) {
+        if !c.is_ascii_alphabetic() && c != '@' {
+            break;
+        }
+        end += c.len_utf8();
+    }
+    if end == start + 1 {
+        end += char_at(text, end)?.len_utf8();
+    }
+    Some((&text[start + 1..end], end))
+}
+
+fn static_list(text: &str) -> Option<Vec<&str>> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut depth = 0;
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !text.is_empty() {
+        items.push(text[start..].trim());
+    }
+    (depth == 0 && items.len() <= 256).then_some(items)
+}
+
+/// Evaluate only the bounded, local string-building subset used by author
+/// macros. This is intentionally separate from the global macro table:
+/// assignments cannot leak into later document content.
+fn evaluate_static_program(body: &str) -> Option<String> {
+    static_expression(body, &mut HashMap::new(), &mut 65_536, 0, true)
+}
+
+fn push_static_expansion(out: &mut String, value: &str) {
+    if value
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '@')
+        && CONTROL_WORD_END_RE.search(out).is_some()
+    {
+        // Preserve a TeX token boundary without introducing visible spacing.
+        out.push_str("{}");
+    }
+    out.push_str(value);
+}
+
+fn static_expression(
+    text: &str,
+    locals: &mut HashMap<String, String>,
+    remaining: &mut usize,
+    depth: usize,
+    expand_gobble: bool,
+) -> Option<String> {
+    if depth > 16 || text.len() > 1_048_576 {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    while i < text.len() {
+        *remaining = remaining.checked_sub(1)?;
+        let Some((name, end)) = static_control(text, i) else {
+            let c = char_at(text, i)?;
+            if c == '{' {
+                let (group, next) = read_balanced(text, i);
+                let mut group_locals = locals.clone();
+                out.push('{');
+                out.push_str(&static_expression(
+                    group,
+                    &mut group_locals,
+                    remaining,
+                    depth + 1,
+                    expand_gobble,
+                )?);
+                out.push('}');
+                i = next;
+                continue;
+            }
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        };
+        if let Some(value) = locals.get(name).cloned() {
+            push_static_expansion(
+                &mut out,
+                &static_expression(&value, locals, remaining, depth + 1, expand_gobble)?,
+            );
+            i = skip_blanks(text, end);
+            if char_at(text, i).is_some_and(|c| c.is_ascii_alphabetic() || c == '@')
+                && CONTROL_WORD_END_RE.search(&out).is_some()
+            {
+                out.push_str("{}");
+            }
+            continue;
+        }
+        i = end;
+        match name {
+            "def" | "edef" => {
+                // An edef/list expression expands values; it must never run
+                // an assignment hidden inside one of those values.
+                if !expand_gobble {
+                    return None;
+                }
+                let (variable, after_variable) = static_control(text, skip_blanks(text, i))?;
+                let open = skip_blanks(text, after_variable);
+                if text.as_bytes().get(open) != Some(&b'{') {
+                    return None;
+                }
+                let (value, next) = read_balanced(text, open);
+                let value = if name == "edef" {
+                    static_expression(value, locals, remaining, depth + 1, false)?
+                } else {
+                    value.to_string()
+                };
+                locals.insert(variable.to_string(), value);
+                i = next;
+            }
+            "@for" => {
+                if !expand_gobble {
+                    return None;
+                }
+                let (variable, next) = static_control(text, skip_blanks(text, i))?;
+                let list_start = skip_blanks(text, next);
+                let list_start = list_start + text[list_start..].starts_with(":=").then_some(2)?;
+                let (list_end, after_do) = find_control_word(text, list_start, "do")?;
+                let list = static_expression(
+                    &text[list_start..list_end],
+                    locals,
+                    remaining,
+                    depth + 1,
+                    false,
+                )?;
+                let open = skip_blanks(text, after_do);
+                if text.as_bytes().get(open) != Some(&b'{') {
+                    return None;
+                }
+                let (body, next) = read_balanced(text, open);
+                for item in static_list(list.trim())? {
+                    locals.insert(variable.to_string(), item.to_string());
+                    out.push_str(&static_expression(
+                        body,
+                        locals,
+                        remaining,
+                        depth + 1,
+                        expand_gobble,
+                    )?);
+                }
+                i = next;
+            }
+            "noexpand" => {
+                if expand_gobble {
+                    return None;
+                }
+                let start = skip_blanks(text, i);
+                let (_, next) = static_control(text, start)?;
+                out.push_str(&text[start..next]);
+                i = next;
+            }
+            "unexpanded" => {
+                if expand_gobble {
+                    return None;
+                }
+                let mut open = skip_blanks(text, i);
+                let expand_first =
+                    static_control(text, open).filter(|(name, _)| *name == "expandafter");
+                if let Some((_, next)) = expand_first {
+                    open = skip_blanks(text, next);
+                }
+                if text.as_bytes().get(open) != Some(&b'{') {
+                    return None;
+                }
+                let (value, next) = read_balanced(text, open);
+                if expand_first.is_some() {
+                    let value = value.trim();
+                    let (variable, end) = static_control(value, 0)?;
+                    if end != value.len() {
+                        return None;
+                    }
+                    out.push_str(locals.get(variable)?);
+                } else {
+                    out.push_str(value);
+                }
+                i = next;
+            }
+            "@fnsymbol" => {
+                let start = skip_blanks(text, i);
+                let (number, next) = if text.as_bytes().get(start) == Some(&b'{') {
+                    read_balanced(text, start)
+                } else {
+                    let mut next = start;
+                    while text.as_bytes().get(next).is_some_and(u8::is_ascii_digit) {
+                        next += 1;
+                    }
+                    (&text[start..next], next)
+                };
+                let symbol = ["", "∗", "†", "‡", "§", "¶", "‖", "∗∗", "††", "‡‡"]
+                    .get(number.trim().parse::<usize>().ok()?)?;
+                out.push_str(symbol);
+                i = next;
+            }
+            "@gobble" if expand_gobble => {
+                let start = skip_blanks(text, i);
+                if start == text.len() {
+                    out.push_str("\\@gobble");
+                } else {
+                    i = read_arg(text, start).1;
+                }
+            }
+            "@gobble" => out.push_str("\\@gobble"),
+            "rlap" | "llap" | "clap" => {
+                // Word's ordinary inline model has no zero-width run. Keep
+                // the visible punctuation instead of printing its TeX wrapper.
+                if skip_blanks(text, i) == text.len() {
+                    return None;
+                }
+                let (value, next) = read_arg(text, i);
+                out.push_str(&static_expression(
+                    value,
+                    locals,
+                    remaining,
+                    depth + 1,
+                    expand_gobble,
+                )?);
+                i = next;
+            }
+            "UrlFont" => {
+                if text.as_bytes().get(skip_blanks(text, i)) != Some(&b'{') {
+                    return None;
+                }
+                out.push_str("\\texttt");
+            }
+            _ => {
+                if name.contains('@') || UNSAFE_BODY_RE.is_match(&text[end - name.len() - 1..end]) {
+                    return None;
+                }
+                out.push_str(&text[end - name.len() - 1..end]);
+            }
+        }
+        if out.len() > 1_048_576 {
+            return None;
+        }
+    }
+    (out.len() <= 1_048_576).then_some(out)
+}
+
+lazy_re!(
+    STORED_COLOR_RE,
+    concat!(
+        r"^\s*\\[gex]?def\s*\\[A-Za-z]*@[A-Za-z@]+\s*\{\s*",
+        r"(\\(?:normalcolor|color(?:\[[^\]]*\])?\s*\{[^{}]*\}))",
+        r"\s*\}\s*$"
+    )
+);
+
 fn safe_only(macros: Macros) -> Macros {
     macros
         .into_iter()
+        .map(|(name, mut definition)| {
+            // Some column-color helpers store a single color declaration in
+            // an internal macro for the column's postamble. Word applies that
+            // declaration directly to the remaining cell content. Match the
+            // complete, bounded form; arbitrary assignments remain unsupported.
+            if let Some(m) = STORED_COLOR_RE.match_start(&definition.body) {
+                definition.body = m.group_str(1).to_string();
+            }
+            (name, definition)
+        })
         .filter(|(_, m)| is_safe_macro(m))
         .collect()
 }
@@ -793,11 +1488,15 @@ fn unroll_for_loops(source: &str, macros: &Macros) -> Result<String, re::Error> 
 }
 
 /// Harvest macro definitions from a style-file source (best effort).
-fn collect_package_macros(sty_source: &str) -> Macros {
+fn collect_package_macros(sty_source: &str, context: &str, base_dir: &str) -> Macros {
     // \DeclareMathOperator in a package becomes a \newcommand wrapping
     // \operatorname, so the operator names defined there are harvested too.
     let sty_source = rewrite_mathoperators(&strip_comments(sty_source));
-    let (macros, _) = collect_macros(&sty_source);
+    let (mut macros, _) = collect_macros(&sty_source);
+    for definition in macros.values_mut() {
+        definition.body =
+            crate::conditionals::resolve_in_context(&definition.body, context, base_dir);
+    }
     // Unroll generator loops, run the (terminating) generator macros, and
     // resolve \csname so the synthesised \newcommand definitions are collectable.
     // (A stylesheet quirk never aborts the build.)
@@ -822,7 +1521,7 @@ fn for_each_local_sty(
     source: &str,
     base_dir: &str,
     seen: &mut HashSet<String>,
-    mut f: impl FnMut(String, &mut HashSet<String>),
+    mut f: impl FnMut(String, &str, &mut HashSet<String>),
 ) {
     for m in USEPKG_RE.find_iter(source) {
         for name in m.name("names").unwrap().split(',') {
@@ -839,7 +1538,7 @@ fn for_each_local_sty(
             let Ok(sty) = pyos::read_text(&path, Errors::Replace) else {
                 continue;
             };
-            f(sty, seen);
+            f(sty, m.name("options").unwrap_or(""), seen);
         }
     }
 }
@@ -849,15 +1548,48 @@ fn load_local_package_macros(
     base_dir: &str,
     seen: &mut HashSet<String>,
     depth: usize,
+    context: &mut String,
 ) -> Macros {
     if depth > 8 {
         return Macros::new();
     }
     let mut macros = Macros::new();
-    for_each_local_sty(source, base_dir, seen, |sty, seen| {
+    for_each_local_sty(source, base_dir, seen, |sty, options, seen| {
+        let sty = strip_comments(&sty);
+        let prepared = crate::package_options::apply(&sty, options);
+        let reliable = prepared.is_some();
+        let sty = prepared.unwrap_or(sty);
         // a .sty may pull in further local style files
-        macros.extend(load_local_package_macros(&sty, base_dir, seen, depth + 1));
-        macros.extend(collect_package_macros(&sty));
+        if reliable {
+            macros.extend(load_local_package_macros(
+                &sty,
+                base_dir,
+                seen,
+                depth + 1,
+                context,
+            ));
+        } else {
+            // Unsupported option programs cannot establish state for the
+            // following packages, including through a nested dependency.
+            macros.extend(load_local_package_macros(
+                &sty,
+                base_dir,
+                seen,
+                depth + 1,
+                &mut String::new(),
+            ));
+        }
+        if reliable && context.len() + sty.len() <= 1_048_576 {
+            let (_, without_definitions) = collect_macros(&sty);
+            let (_, without_environments) = collect_environments(&without_definitions);
+            context.push_str(&without_environments);
+            context.push('\n');
+        }
+        macros.extend(collect_package_macros(
+            &sty,
+            if reliable { context } else { "" },
+            base_dir,
+        ));
     });
     macros
 }
@@ -881,7 +1613,7 @@ fn local_package_sources_depth(
         return String::new();
     }
     let mut parts: Vec<String> = Vec::new();
-    for_each_local_sty(source, base_dir, seen, |sty, seen| {
+    for_each_local_sty(source, base_dir, seen, |sty, _, seen| {
         let sty = strip_comments(&sty);
         parts.push(local_package_sources_depth(&sty, base_dir, seen, depth + 1));
         parts.push(sty);
@@ -1148,6 +1880,82 @@ lazy_re!(
 );
 lazy_re!(NAMEDEF_RE, r"\\@namedef\s*\{([A-Za-z@]+)\}");
 lazy_re!(NAMEUSE_RE, r"\\@nameuse\s*\{([A-Za-z@]+)\}");
+lazy_re!(
+    TABLE_MACRO_SCOPE_RE,
+    r"\\begin\s*\{(table\*?|tabular\*?|tabularx|tabulary|longtable|widetabular)\}"
+);
+
+/// A table environment is a TeX group. Collecting all of its definitions into
+/// the document's macro map makes later tables overwrite earlier image-row
+/// helpers, and leaks local redefinitions into text after the table.
+fn expand_table_scoped_macros(
+    source: &str,
+    inherited: &Macros,
+    known: &HashSet<String>,
+    context: &str,
+    base_dir: &str,
+    depth: usize,
+) -> String {
+    let mut outside = String::with_capacity(source.len());
+    let mut scopes = Vec::new();
+    let mut copied = 0;
+    let mut i = 0;
+    while depth < 32 && i < source.len() {
+        if let Some(begin) = TABLE_MACRO_SCOPE_RE.match_at(source, i) {
+            if let Some((end_start, end_stop)) =
+                matching_end(source, begin.end(), begin.group_str(1))
+            {
+                let marker = format!("\x00TableMacroScope{}\x00", scopes.len());
+                outside.push_str(&source[copied..i]);
+                outside.push_str(&marker);
+                scopes.push((marker, i, begin.end(), end_start, end_stop));
+                copied = end_stop;
+                i = end_stop;
+                continue;
+            }
+        }
+        match char_at(source, i).unwrap() {
+            // Skip macro bodies and ordinary arguments. A table stored inside
+            // a macro definition must retain its #arguments for expansion.
+            '{' => i = read_balanced(source, i).1,
+            '\\' if char_at(source, i + 1).is_some_and(|c| !c.is_alphabetic()) => {
+                i = advance_chars(source, i, 2);
+            }
+            c => i += c.len_utf8(),
+        }
+    }
+    outside.push_str(&source[copied..]);
+    let (local, stripped) = collect_macros_in_context(&outside, known, inherited);
+    let mut merged = inherited.clone();
+    // Structural definitions using LaTeX internals only change presentation;
+    // leave those commands for the parser, just as at document scope.
+    merged.extend(local.into_iter().filter(|(name, mac)| {
+        !(PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&mac.body))
+    }));
+    let stripped = if context.is_empty() {
+        stripped
+    } else {
+        crate::conditionals::resolve_in_context(&stripped, context, base_dir)
+    };
+    let mut expanded = expand(&stripped, &merged);
+    for (marker, start, inner_start, inner_stop, stop) in scopes {
+        let inner = expand_table_scoped_macros(
+            &source[inner_start..inner_stop],
+            &merged,
+            known,
+            context,
+            base_dir,
+            depth + 1,
+        );
+        let table = format!(
+            "{}{inner}{}",
+            &source[start..inner_start],
+            &source[inner_stop..stop]
+        );
+        expanded = expanded.replace(&marker, &table);
+    }
+    expanded
+}
 
 /// Collect user macros (incl. local `.sty` packages) and expand them.
 pub fn expand_macros(source: &str, base_dir: &str) -> String {
@@ -1157,7 +1965,8 @@ pub fn expand_macros(source: &str, base_dir: &str) -> String {
 /// [`expand_macros`] with the commands the converter handles itself
 /// (`\providecommand` leaves those alone).
 pub fn expand_macros_known(source: &str, base_dir: &str, known: &HashSet<String>) -> String {
-    let mut merged = load_local_package_macros(source, base_dir, &mut HashSet::new(), 0);
+    let mut context = String::new();
+    let merged = load_local_package_macros(source, base_dir, &mut HashSet::new(), 0, &mut context);
     let (envs, source) = collect_environments(source);
     let mut source = expand_environments(&source, &envs);
     // \expandafter\def\csname name\endcsname{..}, \@namedef{name}{..}, \@nameuse{name}
@@ -1167,20 +1976,65 @@ pub fn expand_macros_known(source: &str, base_dir: &str, known: &HashSet<String>
         source = NAMEDEF_RE.sub_fn(&source, |m| format!("\\def\\{}", m.group_str(1)));
         source = NAMEUSE_RE.sub_fn(&source, |m| format!("\\{}", m.group_str(1)));
     }
-    let (macros, stripped) = collect_macros_known(&source, known);
-    // A document redefining a structural command through LaTeX internals
-    // (\def\paragraph{\@startsection{paragraph}...} inside \makeatletter) only
-    // restyles it; expanding that would replace every heading with raw markup.
-    // Document-body definitions take precedence over package definitions.
-    merged.extend(macros.into_iter().filter(|(name, m)| {
-        !(PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&m.body))
-    }));
-    expand(&stripped, &merged).replace(NOEXPAND, "\\")
+    expand_table_scoped_macros(&source, &merged, known, &context, base_dir, 0)
+        .replace(NOEXPAND, "\\")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_local_macros_keep_their_own_image_paths_and_do_not_leak() {
+        let source = r"\newcommand{\row}[1]{global/#1.png}\newcommand{\render}[1]{\row{#1}}\begin{table}\newcommand{\row}[1]{human/#1.png}\render{9}\begin{tabular}{c}\renewcommand{\row}[1]{inner/#1.png}\render{2}\end{tabular}\render{10}\end{table}\render{3}\begin{table*}\newcommand{\row}[1]{auto/#1.png}\render{1}\end{table*}\render{4}";
+        let output = expand_macros(source, ".");
+        for expected in [
+            "human/9.png",
+            "inner/2.png",
+            "human/10.png",
+            "global/3.png",
+            "auto/1.png",
+            "global/4.png",
+        ] {
+            assert!(output.contains(expected), "missing {expected}: {output}");
+        }
+        assert!(!output.contains("auto/9.png"), "{output}");
+    }
+
+    #[test]
+    fn table_local_let_and_providecommand_see_inherited_definitions() {
+        let source = r"\newcommand{\base}{outer}\begin{table}\let\saved\base\renewcommand{\base}{inner}\providecommand{\base}{ignored}\saved,\base\end{table}\base";
+        assert_eq!(
+            expand_macros(source, "."),
+            r"\begin{table}outer,inner\end{table}outer"
+        );
+    }
+
+    #[test]
+    fn a_table_stored_in_a_macro_keeps_its_argument_substitution() {
+        let source = r"\newcommand{\layout}[1]{\begin{tabular}{c}#1\end{tabular}}\layout{value}";
+        assert_eq!(
+            expand_macros(source, "."),
+            r"\begin{tabular}{c}value\end{tabular}"
+        );
+    }
+
+    #[test]
+    fn package_table_macros_can_carry_internal_column_layout() {
+        let source = r"\newcommand{\bestscore}[2]{\multicolumn{1}{>{\boldmath\DC@{.}{.}{#1}}c<{\DC@end}}{#2}}";
+        let macros = collect_package_macros(source, source, ".");
+        assert!(macros.contains_key("bestscore"), "{macros:#?}");
+        let out = expand(r"\bestscore{2.3}{33.775}", &macros);
+        assert!(out.starts_with(r"\multicolumn{1}"), "{out}");
+        assert!(out.ends_with("{33.775}"), "{out}");
+    }
+
+    #[test]
+    fn package_column_color_helpers_render_without_their_storage_assignment() {
+        let source = r"\newcommand{\scorecolor}[1]{\gdef\@storedcolor{\color{#1}}}";
+        let macros = collect_package_macros(source, source, ".");
+        assert_eq!(expand(r"\scorecolor{red}1.5", &macros), r"\color{red}1.5");
+    }
 
     #[test]
     fn newcommand_with_optional_and_xparse() {
@@ -1193,6 +2047,51 @@ mod tests {
         assert_eq!(
             expand_macros(r"\def\sq#1{#1^2}\newcommand\BB\mathbb $\sq{x}\BB R$", "."),
             r" $x^2\mathbb R$"
+        );
+    }
+
+    #[test]
+    fn xspace_does_not_glue_following_word() {
+        let src = r"\newcommand{\foo}{A\xspace} \foo word";
+        assert_eq!(expand_macros(src, "."), " A\\xspace word");
+    }
+
+    #[test]
+    fn expands_local_style_macros_with_nested_conditionals() {
+        let src = r#"\usepackage{styles/detikzify}\title{\projectname: Sketches with \tikzname}\begin{document}\llama[7] \gpt\end{document}"#;
+        let out = expand_macros(
+            src,
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/detikzify"),
+        );
+        assert!(!out.contains(r#"\projectname"#));
+        assert!(!out.contains(r#"\IfStrEq"#));
+        assert!(!out.contains(r#"\IfInteger"#));
+        assert!(out.contains("LLaMA 7"), "{out}");
+        assert!(out.contains("GPT-4V"), "{out}");
+    }
+
+    #[test]
+    fn resolves_xstring_equality_integer_and_case_conditionals() {
+        let macros = collect_macros(
+            r"\newcommand{\m}[1]{\IfStrEq{#1}{x}{X}{Y}\IfInteger{#1}{I}{N}\IfEqCase{#1}{{x}{one}{2}{two}}[other]}",
+        )
+        .0;
+        assert_eq!(
+            expand(r"\m{x} \m{2} \m{no}", &macros),
+            "XNone YItwo YNother"
+        );
+    }
+
+    #[test]
+    fn expands_detikzify_math_macros() {
+        let src = r#"\usepackage{styles/detikzify}$\dlvec{x}+\dlvec[i]{x}+\dlmat{W}+\dlmat[i]{W}+\dlmat[i:j]{W}$"#;
+        let out = expand_macros(
+            src,
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/detikzify"),
+        );
+        assert!(
+            out.ends_with(r#"$\bm{x}+x_{i}+\bm{W}+W_{i}+\bm{W}_{i:j}$"#),
+            "{out}"
         );
     }
 }

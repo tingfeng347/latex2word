@@ -114,7 +114,14 @@ fn run(text: &str, upright: bool, bold: bool, script: Option<&str>) -> Element {
         }
     }
     let t = sub(&mut r, "m:t", &[]);
-    t.text = Some(xml_safe(text));
+    // LibreOffice's OMML importer misreads a trailing ASCII reverse solidus
+    // as an escape, even in m:nor runs. A following zero-width space protects
+    // the run boundary without replacing the glyph or adding visible width.
+    let mut text = xml_safe(text);
+    if text.ends_with('\\') {
+        text.push('\u{200b}');
+    }
+    t.text = Some(text);
     preserve_space(t);
     r
 }
@@ -300,6 +307,13 @@ fn emit_single(node: &MNode) -> Element {
             let mut b = el("m:borderBox", &[]);
             b.append(fill_row("m:e", body));
             b
+        }
+        MNode::Phantom(body) => {
+            let mut p = el("m:phant", &[]);
+            let pr = sub(&mut p, "m:phantPr", &[]);
+            sub(pr, "m:show", &[("m:val", "0")]);
+            p.append(fill_row("m:e", body));
+            p
         }
         MNode::GroupChr(body, ch, pos) => {
             let mut g = el("m:groupChr", &[]);

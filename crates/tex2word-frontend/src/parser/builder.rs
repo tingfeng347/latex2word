@@ -78,6 +78,8 @@ pub(crate) struct Builder {
     pub box_envs: HashSet<String>,
     pub tcb_envs: Dict<TcbEnv>,
     pub tcb_styles: HashMap<String, String>,
+    pub drawing_sources: HashMap<String, String>,
+    pub input_listings: HashMap<String, CodeBlock>,
     /// the walker context (for parsing option fragments such as a title)
     pub ctx: Option<Arc<ContextDb>>,
     /// True while parsing a graphic-less figure body (its \caption is the
@@ -92,6 +94,11 @@ pub(crate) struct Builder {
     /// extra \label -> the label its target already carries
     pub label_aliases: Dict<String>,
     footmarks: Vec<Option<Vec<Inline>>>,
+    /// Pure title marks may have no note text (shared affiliations).
+    footmark_fallbacks: Vec<Option<String>>,
+    author_context: bool,
+    title_mark_counter: usize,
+    pub(crate) title_style: super::title_style::SourceTitleStyle,
     /// the document class (`article`, `letter`, `moderncv`, …)
     pub doc_class: String,
     /// (label, caption, numbered) of an lstlisting, for the next code block
@@ -134,6 +141,8 @@ impl Builder {
             box_envs: HashSet::new(),
             tcb_envs: Dict::new(),
             tcb_styles: HashMap::new(),
+            drawing_sources: HashMap::new(),
+            input_listings: HashMap::new(),
             ctx: None,
             in_figure_body: false,
             box_styles: HashMap::new(),
@@ -143,6 +152,10 @@ impl Builder {
             label_aliases: Dict::new(),
             subjclass_names: HashMap::new(),
             footmarks: Vec::new(),
+            footmark_fallbacks: Vec::new(),
+            author_context: false,
+            title_mark_counter: 0,
+            title_style: super::title_style::SourceTitleStyle::default(),
             doc_class: "article".into(),
             pending_listing: None,
             title_done: false,
@@ -299,7 +312,15 @@ impl Builder {
         for node in inlines.iter_mut() {
             if let Inline::Footnote(f) = node {
                 if let Some(n) = self.footmark_slot(f) {
-                    f.inlines = self.footmarks[n].clone().unwrap_or_default();
+                    match (&self.footmarks[n], &self.footmark_fallbacks[n]) {
+                        (None, Some(marker)) => {
+                            *node = Inline::Emphasis(Emphasis {
+                                inlines: vec![Inline::text(marker)],
+                                kind: "superscript".into(),
+                            });
+                        }
+                        (content, _) => f.inlines = content.clone().unwrap_or_default(),
+                    }
                 }
             }
             if let Inline::Footnote(f) = node {
@@ -381,6 +402,14 @@ impl Builder {
     pub fn inlines(&mut self, nodes: &[Node]) -> Vec<Inline> {
         let out = self.scoped_inlines(nodes);
         clean_inlines(out, false)
+    }
+
+    pub(crate) fn author_inlines(&mut self, nodes: &[Node]) -> Vec<Inline> {
+        let previous = self.author_context;
+        self.author_context = true;
+        let inlines = clean_inlines(self.inlines(nodes), true);
+        self.author_context = previous;
+        inlines
     }
 
     /// Build inlines, honouring `\color` (and font-size/emphasis
@@ -691,6 +720,23 @@ impl Builder {
             // split footnote: a mark here, its text supplied by \footnotetext
             let n = self.footmarks.len();
             self.footmarks.push(None);
+            let fallback = if self.author_context {
+                let explicit = optional_group(node)
+                    .and_then(|nodes| chars_of(nodes).trim().parse::<usize>().ok());
+                let number = explicit.unwrap_or_else(|| {
+                    self.title_mark_counter += 1;
+                    self.title_mark_counter
+                });
+                let symbols = ["", "∗", "†", "‡", "§", "¶", "‖", "∗∗", "††", "‡‡"];
+                if self.title_style.footnote_symbols {
+                    symbols.get(number).map(|s| s.to_string())
+                } else {
+                    Some(number.to_string())
+                }
+            } else {
+                None
+            };
+            self.footmark_fallbacks.push(fallback);
             self.pending_footmarks.push_back(n);
             out.push(Inline::Footnote(Footnote {
                 inlines: vec![Inline::RawInline(RawInline {
@@ -913,6 +959,10 @@ impl Builder {
             out.push(Inline::text(today_text()));
             return;
         }
+        if name == "xspace" {
+            out.push(Inline::text(xspace_text(node)));
+            return;
+        }
         if let Some(sym) = TEXT_SYMBOLS.get(name) {
             out.push(Inline::text(*sym));
             return;
@@ -1039,9 +1089,10 @@ impl Builder {
         let Some(last) = groups.last() else {
             return;
         };
-        let inner = self.inlines(last); // last mandatory group is the content
-                                        // \textcolor{C}{t} / \colorbox{C}{t} -> groups[0]; \fcolorbox{frame}{C}{t}
-                                        // -> groups[-2] (the background colour)
+        // The last mandatory group is the content.
+        let inner = self.inlines(last);
+        // \textcolor{C}{t} / \colorbox{C}{t} -> groups[0]; \fcolorbox{frame}{C}{t}
+        // -> groups[-2] (the background colour)
         let color_group = if groups.len() >= 2 {
             Some(groups[groups.len() - 2])
         } else {
@@ -1225,6 +1276,19 @@ impl Builder {
                     }
                     continue;
                 }
+                if name == "twinputlisting" {
+                    let groups = brace_groups(node);
+                    if groups.len() == 2 {
+                        let id = chars_of(groups[1]);
+                        if let Some(mut code) = self.input_listings.get(id.trim()).cloned() {
+                            flush(&mut inline_buf, &mut scope_marks, &mut out);
+                            let caption = self.inlines(groups[0]);
+                            code.caption = Some(caption).filter(|c| !c.is_empty());
+                            out.push(Block::CodeBlock(code));
+                            continue;
+                        }
+                    }
+                }
                 if name == "twocolumn" {
                     // \twocolumn[full-width header]: the optional argument is content
                     flush(&mut inline_buf, &mut scope_marks, &mut out);
@@ -1403,7 +1467,7 @@ impl Builder {
         if name == "author" {
             // one \author may list several authors separated by \and
             for seg in split_on_and(&group_nodes(node)) {
-                let inner = self.inlines(&seg);
+                let inner = self.author_inlines(&seg);
                 let inner = clean_inlines(inner, true);
                 if !inner.is_empty() {
                     self.meta.authors.push(inner);
@@ -1649,7 +1713,7 @@ impl Builder {
             }
             return;
         }
-        if base == "document" || base == "minipage" {
+        if matches!(base, "document" | "minipage" | "tcbraster") {
             let blocks = self.blocks(nodelist);
             out.extend(blocks);
             return;
@@ -1978,6 +2042,13 @@ impl Builder {
         // leading caption-only entry)
         let mut panels: Vec<Panel> = Vec::new();
         self.collect_figure_parts(nodelist, &mut fig, Some(&mut panels));
+        if has_opaque_env(&fig.source) && fig.subfigures.is_empty() {
+            // Saveboxes and local drawing-command definitions may contain
+            // includegraphics too. They are inputs to the drawing, not
+            // independent figure panels; keep the whole source for TeX.
+            fig.image = None;
+            panels.clear();
+        }
         let img_panels = panels.iter().filter(|p| p.image.is_some()).count();
         if !fig.subfigures.is_empty() || img_panels <= 1 {
             if fig.image.is_none() && fig.subfigures.is_empty() && !has_opaque_env(&fig.source) {
@@ -2220,6 +2291,13 @@ impl Builder {
                     self.collect_figure_parts(nodelist, fig, panels.as_deref_mut());
                 }
                 NodeKind::Macro { macroname, .. } => match macroname.as_str() {
+                    "texTwoWordDrawingSource" => {
+                        if let Some(source) =
+                            self.drawing_sources.get(&chars_of(&group_nodes(child)))
+                        {
+                            fig.source = source.clone();
+                        }
+                    }
                     "subfloat" | "subfigure" => {
                         let s = self.subfigure_from_macro(child);
                         fig.subfigures.push(s);
@@ -2342,7 +2420,12 @@ impl Builder {
         let mut caption_numbered = true;
         let mut label: Option<String> = None;
         let mut content: Vec<Node> = Vec::new();
+        let mut font_size = None;
         for child in &unwrap_table_layout(node.nodelist().unwrap_or(&[])) {
+            if let Some(size) = child.macroname().and_then(font_size_hp) {
+                font_size = Some(size);
+                continue;
+            }
             match child.macroname() {
                 Some("caption") => {
                     caption = Some(self.inlines(&group_nodes(child)));
@@ -2371,6 +2454,13 @@ impl Builder {
             }
         }
         let mut sub_blocks = self.blocks(&content);
+        if let Some(half_points) = font_size {
+            for block in &mut sub_blocks {
+                if let Block::Table(table) = block {
+                    apply_table_font_size(table, half_points);
+                }
+            }
+        }
         let Some(first) = sub_blocks.iter().position(|b| matches!(b, Block::Table(_))) else {
             self.report.warn("table", "table float without tabular");
             out.push(Block::RawPassthrough(RawPassthrough {
@@ -2507,7 +2597,9 @@ impl Builder {
         // column spec is the env's last mandatory group argument
         let (colspec, colwidths) = parse_colspec(&env_colspec(node));
         let verb = node.latex_verbatim();
-        let booktabs = verb.contains("\\toprule") || verb.contains("\\midrule");
+        let booktabs = verb.contains("\\toprule")
+            || verb.contains("\\midrule")
+            || verb.contains("\\bottomrule");
         let mut nodes: Vec<Node> = node.nodelist().unwrap_or(&[]).to_vec();
         let mut caption = None;
         let mut label = None;
@@ -2592,14 +2684,16 @@ impl Builder {
         let mut cur_cells: Vec<Vec<Node>> = vec![Vec::new()];
         let mut row_started = false;
         let mut row_shade: Option<String> = None; // \rowcolor
-                                                  // number of leading rows that form the (repeatable) header
+        let mut pending_rule_above = false;
+        // number of leading rows that form the (repeatable) header
         let mut header_end: Option<usize> = None;
 
         let end_row = |b: &mut Self,
                        rows: &mut Vec<TableRow>,
                        cur_cells: &mut Vec<Vec<Node>>,
                        row_started: &mut bool,
-                       row_shade: &mut Option<String>| {
+                       row_shade: &mut Option<String>,
+                       pending_rule_above: &mut bool| {
             if *row_started {
                 let mut cells = Vec::new();
                 for (ci, cell_nodes) in cur_cells.iter().enumerate() {
@@ -2613,6 +2707,7 @@ impl Builder {
                 }
                 rows.push(TableRow {
                     cells,
+                    rule_above: std::mem::take(pending_rule_above),
                     ..TableRow::default()
                 });
             }
@@ -2642,6 +2737,7 @@ impl Builder {
                             &mut cur_cells,
                             &mut row_started,
                             &mut row_shade,
+                            &mut pending_rule_above,
                         );
                         continue;
                     }
@@ -2652,9 +2748,33 @@ impl Builder {
                             &mut cur_cells,
                             &mut row_started,
                             &mut row_shade,
+                            &mut pending_rule_above,
                         );
+                        if name == "midrule" {
+                            if let Some(last) = rows.last_mut() {
+                                last.rule_below = true;
+                            }
+                        }
                         if header_end.is_none() {
                             header_end = Some(rows.len());
+                        }
+                        continue;
+                    }
+                    "toprule" => {
+                        pending_rule_above = true;
+                        continue;
+                    }
+                    "bottomrule" => {
+                        end_row(
+                            self,
+                            &mut rows,
+                            &mut cur_cells,
+                            &mut row_started,
+                            &mut row_shade,
+                            &mut pending_rule_above,
+                        );
+                        if let Some(last) = rows.last_mut() {
+                            last.rule_below = true;
                         }
                         continue;
                     }
@@ -2664,8 +2784,9 @@ impl Builder {
                         }
                         continue;
                     }
-                    "hline" | "toprule" | "bottomrule" | "endfoot" | "endlastfoot"
-                    | "morecmidrules" | "addlinespace" => continue,
+                    "hline" | "endfoot" | "endlastfoot" | "morecmidrules" | "addlinespace" => {
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -2682,6 +2803,7 @@ impl Builder {
             &mut cur_cells,
             &mut row_started,
             &mut row_shade,
+            &mut pending_rule_above,
         );
 
         if let Some(h) = header_end.filter(|&h| h > 0) {
@@ -2710,6 +2832,7 @@ impl Builder {
         let (mut shade, mut cell_nodes) = self.strip_cellcolor(cell_nodes);
         let mut align = align.to_string();
         let (mut colspan, mut rowspan) = (1, 1);
+        let mut preamble_marks = Vec::new();
         // Peel \multicolumn / \multirow wrappers (they nest in either order)
         let mut peeled = true;
         while peeled {
@@ -2727,7 +2850,17 @@ impl Builder {
                     .collect();
                 if name == "multicolumn" && groups.len() >= 3 {
                     colspan = int_or_default(&chars_of(groups[0]), 1);
-                    let (cspec, _) = parse_colspec(&chars_of(groups[1]));
+                    let column_layout = latex_of(groups[1]);
+                    let (cspec, _) = parse_colspec(&column_layout);
+                    for (command, kind) in [
+                        ("\\boldmath", "bold"),
+                        ("\\bfseries", "bold"),
+                        ("\\underline", "underline"),
+                    ] {
+                        if column_layout.contains(command) && !preamble_marks.contains(&kind) {
+                            preamble_marks.push(kind);
+                        }
+                    }
                     align = cspec.first().cloned().unwrap_or_else(|| "center".into());
                     let (inner_shade, rest) = self.strip_cellcolor(groups[2]);
                     shade = shade.filter(|s| !s.is_empty()).or(inner_shade);
@@ -2752,7 +2885,17 @@ impl Builder {
                 peeled = true;
             }
         }
-        let blocks = self.blocks(&cell_nodes);
+        let mut blocks = self.blocks(&cell_nodes);
+        for block in &mut blocks {
+            if let Block::Paragraph(paragraph) = block {
+                for kind in preamble_marks.iter().rev() {
+                    paragraph.inlines = vec![Inline::Emphasis(Emphasis {
+                        inlines: std::mem::take(&mut paragraph.inlines),
+                        kind: (*kind).into(),
+                    })];
+                }
+            }
+        }
         TableCell {
             blocks: flatten_stacked_tables(blocks),
             colspan,
@@ -2760,6 +2903,27 @@ impl Builder {
             align,
             shade,
             border_bottom: false,
+        }
+    }
+}
+
+/// A font declaration before a tabular belongs to every cell. Parsing each
+/// cell separately would otherwise lose that enclosing TeX scope.
+fn apply_table_font_size(table: &mut Table, half_points: i64) {
+    for row in &mut table.rows {
+        for cell in &mut row.cells {
+            for block in &mut cell.blocks {
+                match block {
+                    Block::Paragraph(paragraph) => {
+                        paragraph.inlines = vec![Inline::FontSize(FontSize {
+                            inlines: std::mem::take(&mut paragraph.inlines),
+                            half_points,
+                        })];
+                    }
+                    Block::Table(nested) => apply_table_font_size(nested, half_points),
+                    _ => {}
+                }
+            }
         }
     }
 }

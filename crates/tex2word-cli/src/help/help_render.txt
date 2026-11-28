@@ -1,0 +1,16 @@
+usage: tex2word render [-h] --command TEMPLATE input output
+
+Render a DOCX to PDF with an external Word, WPS, LibreOffice, or other renderer.
+The command template is split into executable and arguments without invoking a
+shell. Quote paths containing spaces. Use {input}, {output}, and optionally
+{output_dir} as argument placeholders. Shell features such as pipes, redirects,
+and variable expansion are not interpreted.
+
+positional arguments:
+  input                 source .docx file
+  output                expected rendered .pdf file
+
+options:
+  -h, --help            show this help message and exit
+  --command TEMPLATE    renderer executable and arguments, for example:
+                        'pandoc {input} -o {output}'

@@ -1,9 +1,9 @@
-usage: tex2word [-h] {convert,coverage,benchmark,to-latex} ...
+usage: tex2word [-h] {convert,coverage,benchmark,to-latex,review,render} ...
 
 Convert LaTeX to a native Microsoft Word (.docx) document.
 
 positional arguments:
-  {convert,coverage,benchmark,to-latex}
+  {convert,coverage,benchmark,to-latex,review,render}
     convert             convert a .tex file to .docx
     coverage            convert every .tex in a directory and emit a coverage
                         dashboard
@@ -12,6 +12,9 @@ positional arguments:
                         aborts)
     to-latex            recover LaTeX from a tex2word-produced .docx (round-
                         trip)
+    review              compare rendered PDF and Word/WPS pages and ask a
+                        multimodal model for structured diagnoses
+    render              render a DOCX to PDF using an external renderer
 
 options:
   -h, --help            show this help message and exit

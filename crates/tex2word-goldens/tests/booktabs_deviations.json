@@ -1,0 +1,639 @@
+{
+  "002a52b15f910a4a": {
+    "ir_paths": [
+      "blocks/12/rows/0/rule_above",
+      "blocks/12/rows/0/rule_below",
+      "blocks/12/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1
+            ],
+            "bottom_cells": [
+              0,
+              1
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "0d5fe5df7e49d111": {
+    "ir_paths": [
+      "blocks/0/rows/0/rule_above",
+      "blocks/0/rows/0/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "21494e0ef5f52dc0": {
+    "ir_paths": [
+      "blocks/10/rows/0/rule_above",
+      "blocks/10/rows/0/rule_below",
+      "blocks/10/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "28f3a5a532b22b82": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/4/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "2d1329eced21ef9c": {
+    "ir_paths": [
+      "blocks/12/rows/0/rule_above",
+      "blocks/12/rows/0/rule_below",
+      "blocks/12/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "3af375bc26387a44": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/1/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1
+            ],
+            "bottom_cells": [
+              0,
+              1
+            ]
+          },
+          {
+            "row": 1,
+            "bottom_cells": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "3f8beb3895af423c": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/1/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "40f0131b1b98b99c": {
+    "ir_paths": [
+      "blocks/12/rows/0/rule_above",
+      "blocks/12/rows/0/rule_below",
+      "blocks/12/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1
+            ],
+            "bottom_cells": [
+              0,
+              1
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "4a62d60cfadfef09": {
+    "ir_paths": [
+      "blocks/2/rows/0/rule_above",
+      "blocks/2/rows/0/rule_below",
+      "blocks/2/rows/3/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "51736988fb582c06": {
+    "ir_paths": [
+      "blocks/3/rows/0/rule_above",
+      "blocks/3/rows/0/rule_below",
+      "blocks/3/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "55ab15fb40892df8": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/4/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "59ede515af08622e": {
+    "ir_paths": [
+      "blocks/0/rows/0/rule_above",
+      "blocks/0/rows/0/rule_below",
+      "blocks/0/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "637981b4d69c5395": {
+    "ir_paths": [
+      "blocks/12/rows/0/rule_above",
+      "blocks/12/rows/0/rule_below",
+      "blocks/12/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "686c8703e4fd8b37": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/1/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "6e2fede3948f0515": {
+    "ir_paths": [
+      "blocks/10/rows/0/rule_above",
+      "blocks/10/rows/0/rule_below",
+      "blocks/10/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 2,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "8ddd0a0653382478": {
+    "ir_paths": [
+      "blocks/3/rows/0/rule_above",
+      "blocks/3/rows/0/rule_below",
+      "blocks/3/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "90f7bee47851f2c7": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/4/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 4,
+            "bottom_cells": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "926430f4f3bc4a12": {
+    "ir_paths": [
+      "blocks/0/rows/0/rule_above",
+      "blocks/0/rows/0/rule_below",
+      "blocks/0/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "a0a095df29722110": {
+    "ir_paths": [
+      "blocks/10/rows/0/rule_above",
+      "blocks/10/rows/0/rule_below",
+      "blocks/10/rows/2/rule_below",
+      "blocks/11/rows/0/rule_above",
+      "blocks/11/rows/0/rule_below",
+      "blocks/11/rows/2/rule_below",
+      "blocks/14/rows/0/rule_above",
+      "blocks/14/rows/0/rule_below",
+      "blocks/14/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1
+            ],
+            "bottom_cells": [
+              0,
+              1
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "a0b555070c4cb5e1": {
+    "ir_paths": [
+      "blocks/10/rows/0/rule_above",
+      "blocks/10/rows/0/rule_below",
+      "blocks/10/rows/2/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "b74007c7e580be51": {
+    "ir_paths": [
+      "blocks/0/rows/0/rule_above",
+      "blocks/0/rows/0/rule_below",
+      "blocks/0/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "e60ac8ae6df933b3": {
+    "ir_paths": [
+      "blocks/10/rows/0/rule_above",
+      "blocks/10/rows/0/rule_below",
+      "blocks/10/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 2,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "e6b47643abadf355": {
+    "ir_paths": [
+      "blocks/2/rows/0/rule_above",
+      "blocks/2/rows/0/rule_below",
+      "blocks/2/rows/3/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 3,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "e7dbaad3e8f2ca3b": {
+    "ir_paths": [
+      "blocks/1/rows/0/rule_above",
+      "blocks/1/rows/0/rule_below",
+      "blocks/1/rows/4/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 4,
+            "bottom_cells": [
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "e8e6f4be638e8747": {
+    "ir_paths": [
+      "blocks/2/rows/0/rule_above",
+      "blocks/2/rows/0/rule_below",
+      "blocks/2/rows/3/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 3,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "edbd7bf21ab79003": {
+    "ir_paths": [
+      "blocks/2/rows/0/rule_above",
+      "blocks/2/rows/0/rule_below",
+      "blocks/2/rows/3/rule_below"
+    ],
+    "xml_tables": []
+  },
+  "f1b2c971c6da8b02": {
+    "ir_paths": [
+      "blocks/5/rows/0/rule_above",
+      "blocks/5/rows/0/rule_below",
+      "blocks/5/rows/2/rule_below"
+    ],
+    "xml_tables": [
+      {
+        "index": 0,
+        "row_rules": [
+          {
+            "row": 0,
+            "top_cells": [
+              0,
+              1,
+              2
+            ],
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "row": 2,
+            "bottom_cells": [
+              0,
+              1,
+              2
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
