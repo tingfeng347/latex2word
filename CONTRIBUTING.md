@@ -11,9 +11,10 @@ golden tests and how behavior changes flow from the Python reference.
    code (or is confirmed against it), then gets ported, and the goldens are
    re-recorded. Differences from Python are bugs unless documented in the
    README.
-2. **No crate dependencies without discussion.** The workspace is
-   dependency-free so it builds and tests offline and deterministically.
-   Adding a crate is a design decision; open an issue first.
+2. **Dependencies need discussion.** Keep the ordinary conversion path
+   deterministic and small. Adding a crate or native/runtime dependency is a
+   design decision: document why it is needed, how it affects offline builds
+   and runtime installation, and cover the new path with tests.
 3. **Byte-identical, deterministic output.** The same input and
    `SOURCE_DATE_EPOCH` must give the same `.docx` bytes as Python. Don't
    introduce timestamps, hash-map iteration order or other nondeterminism.

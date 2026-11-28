@@ -6,8 +6,13 @@ engagement (branching, commits, review), see [`CONTRIBUTING.md`](CONTRIBUTING.md
 ## Prerequisites
 
 - Rust **1.82 or newer** (the workspace MSRV), via [rustup](https://rustup.rs).
-- Nothing else to build or test: no system libraries, no network, no crates.
-  Optional: TeX Live + poppler for the TikZ/PDF figure paths (see
+- The first build may need network access to download the workspace crates.
+  Once Cargo's cache is populated, the editable conversion path and its tests
+  do not need network access or system libraries. The workspace also builds
+  the optional fidelity/review crates; those add runtime requirements only
+  when their commands are used (PDFium or macOS PDFKit for fixed-page modes,
+  and an HTTP endpoint only when LLM review is enabled).
+- Optional: TeX Live + poppler for the TikZ/PDF figure paths (see
   [Acceptance tests](#acceptance-tests-and-external-tools)).
 - To re-record goldens: the Python reference checked out next to this repo
   and a Python 3.12 environment with `tex2word` installed without extras (see
@@ -144,8 +149,11 @@ compile directory and prints the engine log.
 
 ## Conventions
 
-- **No crate dependencies.** Keep it that way unless a dependency clearly pays
-  for itself; discuss first.
+- **Dependencies need a reason.** Keep the core conversion path deterministic
+  and small. New crates or native/runtime dependencies require a design note,
+  documentation of their build/runtime impact, and focused tests. The existing
+  fidelity, image, and LLM crates are deliberately isolated from the ordinary
+  editable conversion pipeline.
 - **Deterministic output.** The same input and `SOURCE_DATE_EPOCH` give the
   same `.docx` bytes as Python. No hash-map iteration order, no timestamps.
 - **Never abort on unsupported input** where Python doesn't: degrade and log
