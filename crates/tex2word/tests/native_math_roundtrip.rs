@@ -1,0 +1,575 @@
+use tex2word::{convert_source, roundtrip, ConvertOptions};
+use tex2word_ooxml::{
+    parse::fromstring,
+    xml::{el, qn, serialize, Element},
+    zip::{self, Archive},
+};
+
+fn edit_math(source: &str, before: &str, after: &str) -> Vec<u8> {
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let xml = String::from_utf8(bytes).unwrap();
+                assert_eq!(
+                    xml.matches(before).count(),
+                    1,
+                    "edit must bind one real OMML token: {xml}"
+                );
+                xml.replacen(before, after, 1).into_bytes()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    zip::write(&members)
+}
+
+#[test]
+fn inline_native_math_edit_is_not_revived_from_the_manifest() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}",
+        ">1</m:t>",
+        ">7</m:t>",
+    );
+    let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+    assert!(latex.contains("x+7"), "native OMML edit was lost: {latex}");
+    assert!(!latex.contains("x+1"), "old math revived: {latex}");
+    assert!(roundtrip::to_latex(&edited, false)
+        .unwrap()
+        .unwrap()
+        .contains("x+1"));
+}
+
+#[test]
+fn display_native_math_edit_preserves_source_numbering_and_label() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:owned}y=2\end{equation}After.\end{document}",
+        ">2</m:t>",
+        ">9</m:t>",
+    );
+    let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+    assert!(
+        latex.contains("y=9"),
+        "display OMML edit was lost: {latex}; recovered={:?}; original={:?}",
+        tex2word_frontend::docx_reader::read_docx(&edited, None),
+        roundtrip::recover_ir(&edited)
+    );
+    assert!(
+        latex.contains(r"\begin{equation}") && latex.contains(r"\label{eq:owned}"),
+        "source ownership lost: {latex}"
+    );
+    assert!(!latex.contains("y=2"), "old math revived: {latex}");
+}
+
+#[test]
+fn native_math_edit_inside_styling_is_kept_beside_an_opaque_reference() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}\section{Anchor}\label{sec:a}See \ref{sec:a}: \textbf{$z+3$}.\end{document}",
+        ">3</m:t>",
+        ">8</m:t>",
+    );
+    let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+    assert!(latex.contains("z+8"), "styled OMML edit was lost: {latex}");
+    assert!(
+        latex.contains(r"\ref{sec:a}"),
+        "source reference lost: {latex}"
+    );
+}
+
+#[test]
+fn unchanged_lossy_math_readback_keeps_source_spelling() {
+    let source = r"\documentclass{article}\begin{document}Left $\bigl(\frac{1}{2}\bigr)$ right.\[\boxed{a=b}\]\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    assert_eq!(
+        roundtrip::to_latex(&converted.docx, true).unwrap(),
+        roundtrip::to_latex(&converted.docx, false).unwrap()
+    );
+}
+
+#[test]
+fn variable_case_changes_and_text_spaces_are_real_native_edits() {
+    for (source, before, after, expected) in [
+        (
+            r"\documentclass{article}\begin{document}Left $x$ right.\end{document}",
+            ">x</m:t>",
+            ">X</m:t>",
+            "$X$",
+        ),
+        (
+            r"\documentclass{article}\begin{document}Left $\text{A B}$ right.\end{document}",
+            ">A B</m:t>",
+            ">A  B</m:t>",
+            r"\text{A  B}",
+        ),
+    ] {
+        let edited = edit_math(source, before, after);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        assert!(
+            latex.contains(expected),
+            "meaningful OMML token edit lost: {latex}"
+        );
+    }
+}
+
+#[test]
+fn simultaneous_prose_and_one_of_multiple_formula_edits_keep_all_current_content() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}Left $a+1$ middle $b+2$ right.\end{document}",
+        ">2</m:t>",
+        ">6</m:t>",
+    );
+    let archive = Archive::new(&edited).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            (
+                name.to_string(),
+                if *name == "word/document.xml" {
+                    String::from_utf8(bytes)
+                        .unwrap()
+                        .replace("Left ", "Updated ")
+                        .into_bytes()
+                } else {
+                    bytes
+                },
+            )
+        })
+        .collect();
+    let latex = roundtrip::to_latex(&zip::write(&members), true)
+        .unwrap()
+        .unwrap();
+    assert!(
+        latex.contains("Updated $a+1$ middle $b+6$ right."),
+        "combined edits lost: {latex}"
+    );
+}
+
+#[test]
+fn inserted_and_deleted_native_formulas_fail_explicitly() {
+    let source = r"\documentclass{article}\begin{document}Before $x+1$ after.\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    for insert in [false, true] {
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    let begin = xml.find("<m:oMath>").unwrap();
+                    let end = begin + xml[begin..].find("</m:oMath>").unwrap() + "</m:oMath>".len();
+                    if insert {
+                        format!("{}{}{}", &xml[..end], &xml[begin..end], &xml[end..])
+                    } else {
+                        format!("{}{}", &xml[..begin], &xml[end..])
+                    }
+                    .into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let error = roundtrip::to_latex(&zip::write(&members), true).unwrap_err();
+        assert!(
+            error.0.contains("native inline math count changed"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn unchanged_float_caption_math_uses_the_actual_native_inventory() {
+    for source in [
+        r"\documentclass{article}\begin{document}Body $b+1$.\begin{figure}\fbox{Body}\caption{Figure $x^2$}\label{fig:owned}\end{figure}\[y=2\]\end{document}",
+        r"\documentclass{article}\begin{document}Body $b+1$.\begin{margintable}\caption{Values $n^2$}\label{tab:owned}\begin{tabular}{c}A\\\end{tabular}\end{margintable}\[y=2\]\end{document}",
+    ] {
+        let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+        let archive = Archive::new(&converted.docx).unwrap();
+        let root = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+        assert_eq!(root.iter(Some(&qn("m:oMath"))).len(), 3);
+        assert_eq!(root.iter(Some(&qn("m:oMathPara"))).len(), 1);
+        assert_eq!(
+            roundtrip::to_latex(&converted.docx, true).unwrap(),
+            roundtrip::to_latex(&converted.docx, false).unwrap(),
+            "unchanged native caption math must not be treated as deleted: {source}"
+        );
+    }
+}
+
+#[test]
+fn inserted_and_deleted_native_caption_formulas_still_fail_explicitly() {
+    let source = r"\documentclass{article}\begin{document}\begin{figure}\fbox{Body}\caption{Figure $x+1$}\label{fig:owned}\end{figure}\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    for insert in [false, true] {
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    let begin = xml.find("<m:oMath>").unwrap();
+                    let end = begin + xml[begin..].find("</m:oMath>").unwrap() + "</m:oMath>".len();
+                    if insert {
+                        format!("{}{}{}", &xml[..end], &xml[begin..end], &xml[end..])
+                    } else {
+                        format!("{}{}", &xml[..begin], &xml[end..])
+                    }
+                    .into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let error = roundtrip::to_latex(&zip::write(&members), true).unwrap_err();
+        assert!(
+            error.0.contains("native inline math count changed"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn footnote_math_counts_only_the_body_the_writer_emits() {
+    let source =
+        r"\documentclass{article}\begin{document}Body $b+1$\footnote{Note $n+2$.}.\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    for part in ["word/document.xml", "word/footnotes.xml"] {
+        let root = fromstring(&archive.read(part).unwrap()).unwrap();
+        assert_eq!(root.iter(Some(&qn("m:oMath"))).len(), 1, "{part}");
+    }
+    assert_eq!(
+        roundtrip::to_latex(&converted.docx, true).unwrap(),
+        roundtrip::to_latex(&converted.docx, false).unwrap(),
+        "the footnote inline fallback and block body are alternative representations"
+    );
+}
+
+#[test]
+fn simultaneous_native_text_inline_display_and_drawing_edits_are_all_recovered() {
+    // Normal release conversion of the roundtrip probe; no TeX installation
+    // is needed to exercise its native OMML, drawing owners and source labels.
+    // These ZIP edits are a synthetic regression, not GUI-save evidence.
+    let archive = Archive::new(include_bytes!("fixtures/native_math_drawing_probe.docx")).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let mut xml = String::from_utf8(bytes).unwrap();
+                for (before, after) in [
+                    ("ROUNDTRIPTEXTBEFORE", "ROUNDTRIPTEXTAFTER"),
+                    (">1</m:t>", ">7</m:t>"),
+                    (">2</m:t>", ">9</m:t>"),
+                    ("SHAPEBEFORE", "SHAPEAFTER"),
+                ] {
+                    assert_eq!(
+                        xml.matches(before).count(),
+                        1,
+                        "one native edit target: {before}"
+                    );
+                    xml = xml.replacen(before, after, 1);
+                }
+                xml.into_bytes()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    let edited = zip::write(&members);
+    let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+    for expected in [
+        "ROUNDTRIPTEXTAFTER",
+        "x+7",
+        "y=9",
+        "SHAPEAFTER",
+        r"\label{eq:edit}",
+        r"\label{fig:edit}",
+    ] {
+        assert!(
+            latex.contains(expected),
+            "missing {expected}: {latex}; current={:?}; original={:?}",
+            tex2word_frontend::docx_reader::read_docx(&edited, None),
+            roundtrip::recover_ir(&edited)
+        );
+    }
+    for stale in ["ROUNDTRIPTEXTBEFORE", "x+1", "y=2", "SHAPEBEFORE"] {
+        assert!(
+            !latex.contains(stale),
+            "old content revived: {stale}: {latex}"
+        );
+    }
+}
+
+#[test]
+fn split_sequence_field_does_not_turn_a_numbered_display_into_inline_math() {
+    let converted = convert_source(
+        r"\documentclass{article}\begin{document}Body $b+1$.\begin{equation}\label{eq:owned}y=2\end{equation}\end{document}",
+        ".", &ConvertOptions::default(),
+    ).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let xml = String::from_utf8(bytes).unwrap();
+                assert_eq!(xml.matches("SEQ Equation").count(), 1);
+                xml.replacen(
+                    "SEQ Equation",
+                    "SEQ Eq</w:instrText></w:r><w:r><w:instrText>uation",
+                    1,
+                )
+                .into_bytes()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    assert_eq!(
+        roundtrip::to_latex(&zip::write(&members), true).unwrap(),
+        roundtrip::to_latex(&converted.docx, false).unwrap(),
+    );
+}
+
+#[test]
+fn ambiguous_or_multiline_equations_are_not_anchored_across_a_changed_neighbor() {
+    use tex2word_ir::{Block, Figure, Inline, MathBlock};
+    let equation = |latex: &str, lines: usize| {
+        Block::MathBlock(MathBlock {
+            latex: latex.into(),
+            label: Some("eq:owned".into()),
+            numbered: true,
+            line_labels: vec![Some("eq:owned".into()); lines],
+            ..Default::default()
+        })
+    };
+    let figure = |caption: &str| {
+        Block::Figure(Figure {
+            caption: Some(vec![Inline::text(caption)]),
+            ..Default::default()
+        })
+    };
+    for (original, current) in [
+        (
+            vec![equation("y=2", 1), figure("Before")],
+            vec![equation(r"y=9\\z=8", 1), figure("After")],
+        ),
+        (
+            vec![equation(r"y=2\\z=3", 1), figure("Before")],
+            vec![equation("y=9", 1), figure("After")],
+        ),
+        (
+            vec![equation("y=2", 1), figure("Before")],
+            vec![equation("y=9", 2), figure("After")],
+        ),
+        (
+            vec![equation("y=2", 2), figure("Before")],
+            vec![equation("y=9", 1), figure("After")],
+        ),
+        (
+            vec![equation("y=2", 1), figure("Before")],
+            vec![equation("y=9", 1), equation("z=8", 1), figure("After")],
+        ),
+        (
+            vec![equation("y=2", 1), equation("z=3", 1), figure("Before")],
+            vec![equation("y=9", 1), figure("After")],
+        ),
+    ] {
+        // The existing opaque-run fallback is unchanged: this only guards
+        // against applying the new one-owner anchor to ambiguous structures.
+        assert_eq!(roundtrip::reconcile_blocks(&original, &current), original);
+    }
+}
+
+fn move_reference_into_deletion(docx: &[u8], reference: &str) -> Vec<u8> {
+    fn wrap(node: &mut Element, reference: &str) -> bool {
+        for index in 0..node.children.len() {
+            if node.children[index].is(&qn("w:r"))
+                && node.children[index].find(&qn(reference)).is_some()
+            {
+                let run = node.children.remove(index);
+                let mut deletion = el(
+                    "w:del",
+                    &[
+                        ("w:id", "900"),
+                        ("w:author", "roundtrip-test"),
+                        ("w:date", "2026-12-06T00:00:00Z"),
+                    ],
+                );
+                deletion.append(run);
+                node.insert(index, deletion);
+                return true;
+            }
+            if wrap(&mut node.children[index], reference) {
+                return true;
+            }
+        }
+        false
+    }
+
+    let archive = Archive::new(docx).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let mut root = fromstring(&bytes).unwrap();
+                assert!(wrap(&mut root, reference), "missing {reference}");
+                serialize(&root).unwrap()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    zip::write(&members)
+}
+
+#[test]
+fn deleted_footnote_reference_does_not_revive_the_manifest_note() {
+    let active = include_bytes!("fixtures/roundtrip/note-active.docx");
+    let deleted = include_bytes!("fixtures/roundtrip/note-deleted-reference.docx");
+    let active_latex = roundtrip::to_latex(active, true).unwrap().unwrap();
+    assert!(
+        active_latex.contains(r"\footnote{Note $n+2$.}"),
+        "active reference disappeared: {active_latex}"
+    );
+    let deleted_latex = roundtrip::to_latex(deleted, true).unwrap().unwrap();
+    assert!(
+        !deleted_latex.contains(r"\footnote{Note $n+2$.}"),
+        "deleted reference revived an orphan note: {deleted_latex}"
+    );
+}
+
+#[test]
+fn deleted_endnote_reference_does_not_revive_the_manifest_note() {
+    let converted = convert_source(
+        r"\documentclass{article}\begin{document}Before.\endnote{Old endnote.}After.\end{document}",
+        ".",
+        &ConvertOptions::default(),
+    )
+    .unwrap();
+    let active = roundtrip::to_latex(&converted.docx, true).unwrap().unwrap();
+    assert!(
+        active.contains(r"\endnote{Old endnote.}"),
+        "active endnote disappeared: {active}"
+    );
+    let deleted_docx = move_reference_into_deletion(&converted.docx, "w:endnoteReference");
+    let deleted = roundtrip::to_latex(&deleted_docx, true).unwrap().unwrap();
+    assert!(
+        !deleted.contains(r"\endnote{Old endnote.}"),
+        "deleted endnote reference revived an orphan note: {deleted}"
+    );
+}
+
+#[test]
+fn deleted_revision_equation_is_ignored_while_the_active_equation_wins() {
+    let docx = include_bytes!("fixtures/roundtrip/equation-deleted-before-current.docx");
+    let latex = roundtrip::to_latex(docx, true).unwrap().unwrap();
+    assert!(
+        latex.contains("y=9"),
+        "active equation was not read: {latex}"
+    );
+    assert!(
+        !latex.contains("z=8"),
+        "deleted revision equation was revived: {latex}"
+    );
+    assert!(
+        latex.contains(r"\label{eq:owned}"),
+        "equation source label was lost: {latex}"
+    );
+}
+
+#[test]
+fn manifestless_wps_native_drawing_recovers_current_shapes_caption_and_label() {
+    const DOCX: &[u8] = include_bytes!("fixtures/roundtrip/wps-edited-native-figure.docx");
+    const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+    let archive = Archive::new(DOCX).unwrap();
+    assert!(!archive.names().contains(&"word/tex2word/manifest.json"));
+    let root = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+    let owner_alias = "tex2word:native-figure:1:/blocks/3";
+    let owners: Vec<_> = root
+        .iter(Some(&qn("w:sdt")))
+        .into_iter()
+        .filter(|sdt| {
+            sdt.find(&qn("w:sdtPr"))
+                .and_then(|properties| properties.find(&qn("w:alias")))
+                .and_then(|alias| alias.get(&qn("w:val")))
+                == Some(owner_alias)
+        })
+        .collect();
+    assert_eq!(
+        owners.len(),
+        1,
+        "saved figure owner must remain uniquely identifiable"
+    );
+    let shapes = root.iter(Some(&format!("{{{WPS}}}wsp")));
+    assert_eq!(
+        shapes.len(),
+        3,
+        "all actual saved native shapes must be inspected"
+    );
+    assert!(
+        shapes.iter().any(|shape| shape
+            .iter(Some(&qn("w:t")))
+            .iter()
+            .any(|text| text.text.as_deref() == Some("SHAPEAFTER"))),
+        "saved shape text must come from current OOXML"
+    );
+    assert_eq!(
+        root.iter(Some(&qn("w:bookmarkStart")))
+            .iter()
+            .filter(|bookmark| bookmark.get(&qn("w:name")) == Some("fig_edit"))
+            .count(),
+        1
+    );
+
+    let latex = roundtrip::to_latex(DOCX, true).unwrap().unwrap();
+    assert!(
+        latex.contains("ROUNDTRIPTEXTAFTER"),
+        "current document text was not read: {latex}"
+    );
+    assert!(
+        latex.contains("SHAPEAFTER") && !latex.contains("SHAPEBEFORE"),
+        "current native shape text was not translated: {latex}"
+    );
+    assert!(
+        latex.contains("\\path[") && latex.contains("-- cycle"),
+        "native geometry was not translated into TikZ paths: {latex}"
+    );
+    assert!(
+        latex.contains("\\caption{Editable native figure.}"),
+        "native caption was not read: {latex}"
+    );
+    assert!(
+        latex.contains("\\label{fig:edit}"),
+        "native figure bookmark was not restored: {latex}"
+    );
+    assert!(
+        !latex.contains("Native editable TikZ paths and labels"),
+        "shape alt text must not be treated as a file path: {latex}"
+    );
+    assert!(
+        latex.contains("\\usepackage{tikz}"),
+        "recovered TikZ must compile: {latex}"
+    );
+}

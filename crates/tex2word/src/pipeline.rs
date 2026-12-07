@@ -378,6 +378,10 @@ fn convert_source_with_layout(
         page_margins.as_deref(),
     )?;
 
+    if opts.embed_manifest {
+        crate::native_drawing_roundtrip::assign_source_owners(&mut doc)
+            .map_err(|message| Error::Io(io::Error::new(io::ErrorKind::InvalidData, message)))?;
+    }
     let (
         mut document_xml,
         rels,
@@ -565,9 +569,15 @@ fn convert_source_with_layout(
     }
     let mut document_rels = rels;
     document_rels.extend(hf_rels);
-    let manifest = opts
-        .embed_manifest
-        .then(|| crate::roundtrip::build_manifest(&doc));
+    let manifest = if opts.embed_manifest {
+        Some(
+            crate::native_drawing_roundtrip::bind_manifest(&mut doc, &mut document_xml).map_err(
+                |message| Error::Io(io::Error::new(io::ErrorKind::InvalidData, message)),
+            )?,
+        )
+    } else {
+        None
+    };
     let package = DocxPackage {
         document_xml,
         styles_xml,

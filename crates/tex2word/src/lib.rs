@@ -8,6 +8,7 @@ mod cjk_typography;
 pub mod difflib;
 pub mod fidelity;
 mod geometry;
+mod native_drawing_roundtrip;
 mod page_numbering;
 pub mod pipeline;
 mod resolved_layout;
