@@ -35,3 +35,21 @@
 ~~~sh
 git log --reverse --oneline cdf7a13..HEAD
 ~~~
+
+## 后续原生公式和项目构建
+
+在前轮文档提交 `49c1225` 之后，继续按缺陷和功能边界拆分：
+
+| 提交 | 内容 |
+| --- | --- |
+| `fb0becb` | `fix(math): preserve native function names and arguments` |
+| `7b6dcb9` | `fix(math): honor explicit script defaults and boolean properties` |
+| `2cdb17e` | `fix(roundtrip): recover every active display math fragment` |
+| `d7e2b6f` | `fix(math): retain every native delimiter argument` |
+| `13434e1` | `fix(roundtrip): reject unsupported native math without losing content` |
+| `9767170` | `feat(math): read native equation arrays bars and grouping boxes` |
+| `51ae145` | `fix(math): retain sans and typewriter alphabets through native math` |
+| `2aa5163` | `fix(roundtrip): preserve unedited legacy limit expressions` |
+| `3227b5b` | `feat(pipeline): build reference indexes and glossaries to convergence` |
+
+每个功能提交包含对应回归；构建支持与使用文档同批提交，最终验证和工作台版本记录单独收录到文档提交。全部为本地 Conventional Commits，未推送远端。具体通过／失败数量与未执行的 WPS GUI 验收见[开发状态](development-status.md)。
