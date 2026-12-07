@@ -3,6 +3,8 @@
 //! members).
 
 use crate::data::*;
+use tex2word_ooxml::parse::fromstring;
+use tex2word_ooxml::xml::{el, qn, serialize, sub};
 
 pub use crate::data::{MANIFEST_PART, MANIFEST_REL_TYPE};
 
@@ -125,7 +127,10 @@ impl DocxPackage {
             ("_rels/.rels".into(), ROOT_RELS.as_bytes().to_vec()),
             ("docProps/core.xml".into(), CORE_PROPS.as_bytes().to_vec()),
             ("word/document.xml".into(), self.document_xml.clone()),
-            ("word/styles.xml".into(), self.styles_xml.clone()),
+            (
+                "word/styles.xml".into(),
+                crate::templates::ensure_generated_styles(&self.styles_xml, &self.document_xml),
+            ),
             ("word/numbering.xml".into(), self.numbering_xml.clone()),
             ("word/settings.xml".into(), settings),
             (
@@ -190,6 +195,92 @@ pub fn numbering_xml(restarts: &[(i64, i64, i64)]) -> Vec<u8> {
         xml = xml.replace("</w:numbering>", &(extra + "</w:numbering>"));
     }
     xml.into_bytes()
+}
+
+/// A list's structural nesting and its independent LaTeX counter depth.
+/// An enumerate inside itemize is structurally nested but still uses enumi.
+#[derive(Debug, Clone)]
+pub(crate) struct ListNumbering {
+    pub num_id: i64,
+    pub level: i64,
+    pub style_level: i64,
+    pub ordered: bool,
+    pub start: i64,
+}
+
+pub(crate) fn numbering_xml_for_lists(lists: &[ListNumbering]) -> Vec<u8> {
+    if lists.is_empty() {
+        return NUMBERING_XML.as_bytes().to_vec();
+    }
+    let mut root = fromstring(NUMBERING_XML.as_bytes()).expect("bundled numbering XML");
+    // The glyphs in the template are Unicode, not Symbol/Wingdings character
+    // codes. Let the document's Unicode font fallback select their glyphs.
+    for abstract_num in &mut root.children {
+        if abstract_num.get(&qn("w:abstractNumId")) == Some("0") {
+            for level in &mut abstract_num.children {
+                if let Some(properties) = level.find_mut(&qn("w:rPr")) {
+                    properties.children.retain(|node| !node.is(&qn("w:rFonts")));
+                }
+            }
+        }
+    }
+    let templates: Vec<_> = root
+        .findall(&qn("w:abstractNum"))
+        .into_iter()
+        .cloned()
+        .collect();
+    let first_abstract = templates
+        .iter()
+        .filter_map(|node| node.get(&qn("w:abstractNumId"))?.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for (index, list) in lists.iter().enumerate() {
+        let template_id = if list.ordered { "1" } else { "0" };
+        let mut definition = templates
+            .iter()
+            .find(|node| node.get(&qn("w:abstractNumId")) == Some(template_id))
+            .expect("bundled list definition")
+            .clone();
+        let style_level = list.style_level.min(4).to_string();
+        let mut level = definition
+            .findall(&qn("w:lvl"))
+            .into_iter()
+            .find(|node| node.get(&qn("w:ilvl")) == Some(style_level.as_str()))
+            .expect("bundled list level")
+            .clone();
+        let structural_level = list.level.to_string();
+        level.set(&qn("w:ilvl"), &structural_level);
+        if list.ordered {
+            if let Some(label) = level.find_mut(&qn("w:lvlText")) {
+                let pattern = label.get(&qn("w:val")).unwrap_or("").replace(
+                    &format!("%{}", list.style_level.min(4) + 1),
+                    &format!("%{}", list.level + 1),
+                );
+                label.set(&qn("w:val"), &pattern);
+            }
+        }
+        if let Some(properties) = level.find_mut(&qn("w:pPr")) {
+            if let Some(indent) = properties.find_mut(&qn("w:ind")) {
+                indent.set(&qn("w:left"), ((list.level + 1) * 720).to_string());
+            }
+        }
+        definition.children.retain(|node| !node.is(&qn("w:lvl")));
+        definition.append(level);
+        let abstract_id = (first_abstract + index as i64).to_string();
+        definition.set(&qn("w:abstractNumId"), &abstract_id);
+        root.append(definition);
+        let mut num = el("w:num", &[("w:numId", &list.num_id.to_string())]);
+        sub(&mut num, "w:abstractNumId", &[("w:val", &abstract_id)]);
+        let override_ = sub(&mut num, "w:lvlOverride", &[("w:ilvl", &structural_level)]);
+        sub(
+            override_,
+            "w:startOverride",
+            &[("w:val", &list.start.to_string())],
+        );
+        root.append(num);
+    }
+    serialize(&root).expect("numeric list properties are XML safe")
 }
 
 /// numIds of the numbering scheme.

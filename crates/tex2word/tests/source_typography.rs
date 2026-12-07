@@ -94,7 +94,7 @@ fn direct_numeric_sizes_and_times_package_are_used() {
 
 #[test]
 fn supplied_paper_style_uses_its_explicit_title_and_body_sizes() {
-    let source = r"\documentclass{article}\usepackage[final]{styles/neurips_2024}\title{A paper}\begin{document}\maketitle Body.\end{document}";
+    let source = r"\documentclass{article}\usepackage[final]{styles/neurips_2024}\title{A paper}\begin{document}\maketitle Body.\paragraph{Paragraph heading}Text.\subparagraph{Subparagraph heading}Text.\end{document}";
     let directory = format!("{}/../../examples/detikzify", env!("CARGO_MANIFEST_DIR"));
     let converted = convert_source(source, &directory, &ConvertOptions::default()).unwrap();
     let root = fromstring(&styles(&converted.docx)).unwrap();
@@ -118,10 +118,30 @@ fn supplied_paper_style_uses_its_explicit_title_and_body_sizes() {
         ("Heading2", "20"),
         ("Heading3", "20"),
         ("Heading4", "20"),
-        ("Heading5", "20"),
         ("FootnoteText", "18"),
     ] {
         assert_eq!(style_property(&root, id, "sz"), Some(size), "{id}");
+    }
+    // Article paragraph/subparagraph both use Heading4 in the frontend;
+    // no source role in this paper selects Heading5.
+    let defaults = fromstring(&tex2word_backend::templates::load_styles_xml()).unwrap();
+    assert_eq!(style(&root, "Heading5"), style(&defaults, "Heading5"));
+    let zip = Archive::new(&converted.docx).unwrap();
+    let document = fromstring(&zip.read("word/document.xml").unwrap()).unwrap();
+    for heading in ["Paragraph heading", "Subparagraph heading"] {
+        assert!(
+            document.iter(Some(&w("p"))).iter().any(|p| {
+                p.find_path(&[&w("pPr"), &w("pStyle")])
+                    .and_then(|n| n.get(&w("val")))
+                    == Some("Heading4")
+                    && p.iter(Some(&w("t")))
+                        .iter()
+                        .filter_map(|n| n.text.as_deref())
+                        .collect::<String>()
+                        .contains(heading)
+            }),
+            "{heading} must reference the same actual Heading4 style"
+        );
     }
     assert_eq!(style_property(&root, "Heading4", "i"), Some("0"));
     let spacing = style(&root, "FootnoteText")

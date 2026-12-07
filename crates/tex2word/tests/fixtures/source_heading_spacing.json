@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "kind": "tex-resolved-layout",
+  "capture": "para/begin",
+  "engine": "pdflatex",
+  "source": {
+    "main_relative": "main.tex",
+    "main_sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771",
+    "project_files": [
+      {
+        "path": "main.tex",
+        "sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771"
+      }
+    ],
+    "inputs": [
+      {
+        "path": "main.tex",
+        "sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771"
+      }
+    ]
+  },
+  "layout": {
+    "paper_width_sp": 40258437,
+    "paper_height_sp": 52099154,
+    "text_width_sp": 22609920,
+    "text_height_sp": 36044800,
+    "left_sp": 8799518,
+    "top_sp": 8209694,
+    "right_sp": 8848999,
+    "bottom_sp": 7844660,
+    "even_left_sp": 8799518,
+    "column_width_sp": 22609920,
+    "column_sep_sp": 655360,
+    "font_size_sp": 655360,
+    "baseline_skip_sp": 786432,
+    "marginpar_width_sp": 4259840,
+    "marginpar_sep_sp": 720896,
+    "parskip_sp": 0,
+    "parindent_sp": 983040,
+    "footskip_sp": 1966080,
+    "two_sided": false,
+    "columns": 1
+  },
+  "heading_layout": {
+    "status": "collected",
+    "method": "direct-main-source-native-startsection-v1",
+    "source_owners": [
+      {
+        "owner_id": "h93f8d3140b8010ddx65x79",
+        "path": "main.tex",
+        "source_sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771",
+        "start": 65,
+        "end": 79,
+        "role": "section",
+        "starred": false
+      },
+      {
+        "owner_id": "h93f8d3140b8010ddx97x111",
+        "path": "main.tex",
+        "source_sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771",
+        "start": 97,
+        "end": 111,
+        "role": "section",
+        "starred": false
+      },
+      {
+        "owner_id": "h93f8d3140b8010ddx130x145",
+        "path": "main.tex",
+        "source_sha256": "93f8d3140b8010ddc230063168cbd90c10f194256a6f931bffa91e16f87b0771",
+        "start": 130,
+        "end": 145,
+        "role": "section",
+        "starred": true
+      }
+    ],
+    "executions": [
+      {
+        "owner_id": "h93f8d3140b8010ddx65x79",
+        "instance": 1,
+        "role": "section",
+        "nobreak": 0,
+        "starred": 0,
+        "before_natural_sp": 987588,
+        "before_stretch_sp": 282168,
+        "before_stretch_order": 0,
+        "before_shrink_sp": 56432,
+        "before_shrink_order": 0,
+        "after_natural_sp": 648987,
+        "after_stretch_sp": 56432,
+        "after_stretch_order": 0,
+        "after_shrink_sp": 0,
+        "after_shrink_order": 0
+      },
+      {
+        "owner_id": "h93f8d3140b8010ddx97x111",
+        "instance": 1,
+        "role": "section",
+        "nobreak": 0,
+        "starred": 0,
+        "before_natural_sp": 888828,
+        "before_stretch_sp": 253951,
+        "before_stretch_order": 0,
+        "before_shrink_sp": 50789,
+        "before_shrink_order": 0,
+        "after_natural_sp": 584088,
+        "after_stretch_sp": 50789,
+        "after_stretch_order": 0,
+        "after_shrink_sp": 0,
+        "after_shrink_order": 0
+      },
+      {
+        "owner_id": "h93f8d3140b8010ddx130x145",
+        "instance": 1,
+        "role": "section",
+        "nobreak": 0,
+        "starred": 1,
+        "before_natural_sp": 987588,
+        "before_stretch_sp": 282168,
+        "before_stretch_order": 0,
+        "before_shrink_sp": 56432,
+        "before_shrink_order": 0,
+        "after_natural_sp": 648987,
+        "after_stretch_sp": 56432,
+        "after_stretch_order": 0,
+        "after_shrink_sp": 0,
+        "after_shrink_order": 0
+      }
+    ],
+    "noninterference": {
+      "passed": true,
+      "method": "page-boxes-decoded-content-text-and-resource-graphs"
+    },
+    "limitations": [
+      "Only direct UTF-8 main-file displayed section commands are bound.",
+      "Natural source glue is preserved; final TeX stretch/shrink and automatic page-top decisions are not reconstructed."
+    ]
+  },
+  "fixture_provenance": {
+    "source": "diagnostics/repair-051-layout/actual-candidate-final/evidence.json",
+    "purpose": "Captured values for converter integration regression; actual PDF noninterference is tested separately by scripts/test_heading_layout.py"
+  }
+}

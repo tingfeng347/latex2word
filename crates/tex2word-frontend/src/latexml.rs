@@ -239,6 +239,7 @@ impl Mapper<'_> {
                     out.push(Block::Paragraph(Paragraph {
                         inlines: inl,
                         align: None,
+                        indent: None,
                     }));
                 }
             }
@@ -270,6 +271,7 @@ impl Mapper<'_> {
                         out.push(Block::Paragraph(Paragraph {
                             inlines: inl,
                             align: None,
+                            indent: None,
                         }));
                     }
                 }
@@ -328,6 +330,7 @@ impl Mapper<'_> {
                     blocks: vec![Block::Paragraph(Paragraph {
                         inlines: inl,
                         align: None,
+                        indent: None,
                     })],
                     colspan: span,
                     ..TableCell::default()

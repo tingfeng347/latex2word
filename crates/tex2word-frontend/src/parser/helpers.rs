@@ -1,7 +1,8 @@
 //! Static maps and free helper functions of `frontend/parser.py`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use tex2word_ir::pystr;
@@ -279,8 +280,21 @@ pub(crate) static TEXT_SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> =
             ("frq", "›"),
             ("quotedblbase", "„"),
             ("quotesinglbase", "‚"),
-            ("LaTeX", "LaTeX"),
-            ("TeX", "TeX"),
+            // Stock logo macros use uppercase glyphs; their lower/raise
+            // operations do not turn the letters into lowercase text.
+            ("LaTeX", "LATEX"),
+            ("LaTeXe", "LATEX2ε"),
+            ("TeX", "TEX"),
+            ("pLaTeX", "pLaTeX"),
+            ("upLaTeX", "upLaTeX"),
+            ("pdfLaTeX", "pdfLaTeX"),
+            ("XeLaTeX", "XeLaTeX"),
+            ("LuaLaTeX", "LuaLaTeX"),
+            ("pTeX", "pTeX"),
+            ("upTeX", "upTeX"),
+            ("XeTeX", "XeTeX"),
+            ("LuaTeX", "LuaTeX"),
+            ("BibTeX", "BibTeX"),
             ("ldots", "…"),
             ("dots", "…"),
             ("textellipsis", "…"),
@@ -463,7 +477,6 @@ pub(crate) fn is_transparent_env(base: &str) -> bool {
             | "sloppypar"
             | "small"
             | "spacing"
-            | "subequations"
             | "titlepage"
     )
 }
@@ -524,7 +537,6 @@ pub(crate) fn is_ignore_macro(name: &str) -> bool {
             | "bigskip"
             | "boldmath"
             | "centering"
-            | "clearpage"
             | "definecolor"
             | "deflength"
             | "depth"
@@ -560,7 +572,6 @@ pub(crate) fn is_ignore_macro(name: &str) -> bool {
             | "newcommand"
             | "newcounter"
             | "newcolumntype"
-            | "newpage"
             | "nobalance"
             | "nohyphens"
             | "noindent"
@@ -577,6 +588,7 @@ pub(crate) fn is_ignore_macro(name: &str) -> bool {
             | "providecommand"
             | "raggedleft"
             | "raggedright"
+            | "relax"
             | "refstepcounter"
             | "renewcommand"
             | "rm"
@@ -793,6 +805,71 @@ pub(crate) fn argnlist(node: &Node) -> &[Option<Node>] {
     node.nodeargd().map_or(&[], |a| a.argnlist.as_slice())
 }
 
+/// Native subset of \multirow[vpos]{nrows}[bigstruts]{width}[vmove]{text}.
+/// Unsupported layout arguments stay opaque instead of shifting the slots.
+pub(crate) fn multirow_parts(node: &Node) -> Result<(i64, &'static str, &[Node]), &'static str> {
+    let args = argnlist(node);
+    if args.len() != 6 {
+        return Err("unproven multirow argument signature");
+    }
+    // A mandatory TeX argument may be one literal token without braces,
+    // e.g. \multirow{3}*{Beauty}. Optional arguments still require brackets.
+    fn argument_nodes(arg: &Node, optional: bool) -> Result<&[Node], &'static str> {
+        if let Some((children, delimiters)) = group_parts(arg) {
+            let expected = if optional { ("[", "]") } else { ("{", "}") };
+            if delimiters.0 == expected.0 && delimiters.1 == expected.1 {
+                return Ok(children);
+            }
+        } else if !optional
+            && matches!(&arg.kind, NodeKind::Chars { chars } if chars.chars().count() == 1)
+        {
+            return Ok(std::slice::from_ref(arg));
+        }
+        Err("unproven multirow argument delimiters or token")
+    }
+    let literal = |index: usize, optional: bool| -> Result<Option<String>, &'static str> {
+        let Some(arg) = args[index].as_ref() else {
+            return if optional {
+                Ok(None)
+            } else {
+                Err("missing multirow argument")
+            };
+        };
+        let children = argument_nodes(arg, optional)?;
+        if !children
+            .iter()
+            .all(|child| matches!(child.kind, NodeKind::Chars { .. }))
+        {
+            return Err("dynamic multirow layout argument");
+        }
+        Ok(Some(chars_of(children).trim().to_string()))
+    };
+    let position = literal(0, true)?.unwrap_or_else(|| "c".into());
+    let align = match position.as_str() {
+        "t" => "top",
+        "c" => "center",
+        "b" => "bottom",
+        _ => return Err("unsupported multirow vertical position"),
+    };
+    let span = literal(1, false)?
+        .ok_or("missing multirow span")?
+        .parse::<i64>()
+        .map_err(|_| "non-integer multirow span")?;
+    if span < 1 {
+        return Err("nonpositive multirow span needs upward/fractional layout");
+    }
+    if literal(2, true)?.is_some_and(|value| value != "0")
+        || literal(4, true)?.is_some_and(|value| value != "0pt")
+    {
+        return Err("multirow bigstrut/vertical offset is not native cell alignment");
+    }
+    if literal(3, false)?.as_deref() != Some("*") {
+        return Err("explicit/dynamic multirow text widths are not yet native");
+    }
+    let content = argument_nodes(args[5].as_ref().ok_or("missing multirow text")?, false)?;
+    Ok((span, align, content))
+}
+
 pub(crate) fn group_parts(node: &Node) -> Option<(&[Node], &(String, String))> {
     match &node.kind {
         NodeKind::Group {
@@ -831,6 +908,151 @@ pub(crate) fn optional_group(node: &Node) -> Option<&[Node]> {
         .filter_map(group_parts)
         .find(|(_, d)| first_delim_char(d) == Some('['))
         .map(|(n, _)| n)
+}
+
+lazy_re!(
+    PACKAGE_DECLARATION_RE,
+    r"\\(?:usepackage|RequirePackage)\s*(?:\[([^\]]*)\]\s*)?\{([^}]*)\}"
+);
+lazy_re!(
+    PACKAGE_LITERAL_RE,
+    concat!(
+        r"\\begin\s*\{(verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|comment|filecontents\*?|spverbatim)\}.*?\\end\s*\{\1\}",
+        r"|\\(?:verb\*?|Verb|lstinline)(?![A-Za-z@])(?:\[[^\]]*\])?([^\sA-Za-z*]).*?\2"
+    ),
+    Flags::S
+);
+lazy_re!(
+    PACKAGE_OPTION_PROGRAM_RE,
+    r"\\(?:DeclareOption|ExecuteOptions|ProcessOptions)(?![A-Za-z@])"
+);
+lazy_re!(
+    PACKAGE_CONDITIONAL_RE,
+    r"\\(?:if[A-Za-z@]*|If[A-Za-z@]*|@if[A-Za-z@]*|nottoggle|notbool)(?![A-Za-z@])"
+);
+
+/// units and siunitx assign different meanings to \unit's optional argument.
+/// Only statically active preamble declarations and their local package
+/// dependencies establish units syntax; document examples are not imports.
+pub(crate) fn uses_units_package(source: &str, base_dir: &str) -> bool {
+    let source = PACKAGE_LITERAL_RE.sub("", &crate::preprocess::strip_comments(source));
+    let (_, preamble) = split_document(&source);
+    units_in_package_program(&preamble, base_dir, &mut HashSet::new(), 0)
+}
+
+fn units_in_package_program(
+    source: &str,
+    base_dir: &str,
+    seen: &mut HashSet<PathBuf>,
+    depth: usize,
+) -> bool {
+    if depth > 8 || source.len() > 1_048_576 {
+        return false;
+    }
+    let source = PACKAGE_LITERAL_RE.sub("", &crate::preprocess::strip_comments(source));
+    let (_, source) = crate::macros::collect_macros(&source);
+    let (_, source) = crate::macros::collect_environments(&source);
+    let source = crate::conditionals::resolve_in_context(&source, "", base_dir);
+    let bytes = source.as_bytes();
+    let mut cursor = 0;
+    let mut uncertain_depth: usize = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'{' {
+            // An unevaluated macro argument is not an executed dependency.
+            cursor = crate::macros::read_balanced(&source, cursor).1;
+            continue;
+        }
+        if bytes[cursor] != b'\\' {
+            cursor += 1;
+            continue;
+        }
+        let start = cursor;
+        cursor += 1;
+        let name_start = cursor;
+        while bytes
+            .get(cursor)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+        {
+            cursor += 1;
+        }
+        if cursor == name_start {
+            cursor = (cursor + 1).min(bytes.len());
+            continue;
+        }
+        let name = &source[name_start..cursor];
+        // Known branches were resolved above. Leave both arms of any
+        // remaining primitive/switch conditional unable to enable units.
+        let primitive_if = name.starts_with("if")
+            && !matches!(
+                name,
+                "ifthenelse"
+                    | "iftoggle"
+                    | "ifbool"
+                    | "ifdef"
+                    | "ifundef"
+                    | "ifdefmacro"
+                    | "ifcsdef"
+                    | "ifcsundef"
+            );
+        if primitive_if {
+            uncertain_depth += 1;
+            continue;
+        }
+        if name == "fi" {
+            uncertain_depth = uncertain_depth.saturating_sub(1);
+            continue;
+        }
+        if uncertain_depth == 0 && name == "endinput" {
+            return false;
+        }
+        if uncertain_depth != 0 || !matches!(name, "usepackage" | "RequirePackage") {
+            continue;
+        }
+        let Some(declaration) = PACKAGE_DECLARATION_RE.match_at(&source, start) else {
+            continue;
+        };
+        cursor = declaration.end();
+        for package in declaration.group_str(2).split(',').map(str::trim) {
+            if package == "units" {
+                return true;
+            }
+            if package.is_empty() || package.contains(['\\', '#', '{', '}']) {
+                continue;
+            }
+            let path = std::path::Path::new(base_dir).join(format!("{package}.sty"));
+            let Ok(path) = path.canonicalize() else {
+                continue;
+            };
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Ok(package_source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let package_source =
+                PACKAGE_LITERAL_RE.sub("", &crate::preprocess::strip_comments(&package_source));
+            let (_, package_source) = crate::macros::collect_macros(&package_source);
+            let (_, package_source) = crate::macros::collect_environments(&package_source);
+            if PACKAGE_OPTION_PROGRAM_RE.is_match(&package_source)
+                && PACKAGE_CONDITIONAL_RE.is_match(&package_source)
+            {
+                // Static option collection must not lift handlers out of a
+                // conditional, or execute switch assignments in every handler.
+                // Conditional option programs cannot prove units active here.
+                continue;
+            }
+            let Some(prepared) =
+                crate::package_options::apply(&package_source, declaration.group_str(1))
+            else {
+                // Unsupported option programs cannot prove a dependency active.
+                continue;
+            };
+            if units_in_package_program(&prepared, base_dir, seen, depth + 1) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The `[...]` optional-argument groups, as `(nodelist, delimiters)`.
@@ -1002,6 +1224,7 @@ pub(crate) fn flatten_stacked_tables(blocks: Vec<Block>) -> Vec<Block> {
                 Block::Paragraph(Paragraph {
                     inlines,
                     align: None,
+                    indent: None,
                 })
             }
             other => other,
@@ -1121,6 +1344,18 @@ pub(crate) fn normalize_ws(text: &str) -> String {
     WS_RUN_RE.sub(" ", text)
 }
 
+/// An unescaped apostrophe in ordinary TeX text selects the right-quote
+/// glyph. Literal/typewriter content and explicit \textquotesingle retain
+/// their own characters instead of going through this text-node path.
+pub(crate) fn text_chars(text: &str, typewriter: bool) -> String {
+    let text = normalize_ws(text);
+    if typewriter {
+        text
+    } else {
+        text.replace('\'', "’")
+    }
+}
+
 // Punctuation that should not be preceded by a space.
 lazy_re!(SPACE_BEFORE_PUNCT, r" +([,.;:!?)\]}])");
 lazy_re!(MULTI_SPACE_RE, r" {2,}");
@@ -1151,8 +1386,51 @@ pub(crate) fn clean_inlines(nodes: Vec<Inline>, trim: bool) -> Vec<Inline> {
             t.value = pystr::rstrip(&t.value).to_string();
         }
         merged.retain(|n| !matches!(n, Inline::Text(t) if t.value.is_empty()));
+        trim_font_size_boundary(&mut merged, true);
+        trim_font_size_boundary(&mut merged, false);
     }
     merged
+}
+
+/// Font declarations can wrap a paragraph's otherwise ordinary edge space.
+/// Only FontSize is transparent here; explicit non-ASCII spacing and other
+/// inline nodes still stop trimming, just as visible text does.
+fn trim_font_size_boundary(nodes: &mut Vec<Inline>, leading: bool) {
+    let trim_node = |node: &mut Inline| match node {
+        Inline::Text(text) => {
+            let ordinary_space = |ch: char| ch.is_ascii_whitespace();
+            text.value = if leading {
+                text.value.trim_start_matches(ordinary_space)
+            } else {
+                text.value.trim_end_matches(ordinary_space)
+            }
+            .to_string();
+            text.value.is_empty()
+        }
+        Inline::FontSize(span) => {
+            trim_font_size_boundary(&mut span.inlines, leading);
+            span.inlines.is_empty()
+        }
+        _ => false,
+    };
+    let mut empty = 0;
+    if leading {
+        for node in nodes.iter_mut() {
+            if !trim_node(node) {
+                break;
+            }
+            empty += 1;
+        }
+        nodes.drain(..empty);
+    } else {
+        for node in nodes.iter_mut().rev() {
+            if !trim_node(node) {
+                break;
+            }
+            empty += 1;
+        }
+        nodes.truncate(nodes.len() - empty);
+    }
 }
 
 pub(crate) fn is_display(node: &Node) -> bool {
@@ -2024,6 +2302,9 @@ pub(crate) fn is_gls_macro(lower: &str) -> bool {
             | "acrfullpl"
             | "glsentryshort"
             | "glsentrylong"
+            | "glsentrytext"
+            | "glsentryname"
+            | "glsentryplural"
     )
 }
 
@@ -2081,49 +2362,6 @@ pub(crate) fn collect_acronyms(source: &str, acronyms: &mut tex2word_ir::Dict<(S
 }
 
 lazy_re!(
-    NEWGLOSSARYENTRY_RE,
-    r"\\newglossaryentry\s*\{([^}]*)\}\s*\{"
-);
-lazy_re!(GLS_NAME_RE, r"\bname\s*=\s*(?:\{([^{}]*)\}|([^,}]+))");
-
-/// Register `\newglossaryentry{key}{name=…, description=…}` term names.
-pub(crate) fn collect_glossary_entries(source: &str, glossary: &mut tex2word_ir::Dict<String>) {
-    let b = source.as_bytes();
-    let n = b.len();
-    for m in NEWGLOSSARYENTRY_RE.find_iter(source) {
-        let key = pystr::strip(m.group_str(1)).to_string();
-        let i = m.end(); // just past the opening "{" of the options group
-        let mut depth = 1;
-        let mut j = i;
-        while j < n && depth != 0 {
-            if b[j] == b'{' {
-                depth += 1;
-            } else if b[j] == b'}' {
-                depth -= 1;
-            }
-            j += 1;
-        }
-        // source[i : j - 1] (j - 1 is one code point back)
-        let mut stop = j;
-        if stop > 0 {
-            stop -= 1;
-            while !source.is_char_boundary(stop) {
-                stop -= 1;
-            }
-        }
-        let opts = if stop > i { &source[i..stop] } else { "" };
-        if let Some(nm) = GLS_NAME_RE.search(opts) {
-            let name = nm
-                .group(1)
-                .filter(|s| !s.is_empty())
-                .or(nm.group(2))
-                .unwrap_or("");
-            glossary.insert(key, pystr::strip(name).to_string());
-        }
-    }
-}
-
-lazy_re!(
     BOOK_CLASS_RE,
     r"\\documentclass(?:\[[^\]]*\])?\{(book|report|memoir|scrbook|scrreprt)\}"
 );
@@ -2131,15 +2369,23 @@ lazy_re!(CHAPTER_RE, r"\\chapter\b");
 
 /// True for a book/report-style document (top sectioning level is \chapter).
 pub(crate) fn is_book_class(source: &str) -> bool {
-    BOOK_CLASS_RE.is_match(source) || CHAPTER_RE.is_match(source)
+    // Documentation can mention \chapter in inline/block verbatim. Such
+    // examples cannot change every real section's level or numbering.
+    let (structural_source, _) = crate::macros::protect_literal_regions(source);
+    BOOK_CLASS_RE.is_match(&structural_source) || CHAPTER_RE.is_match(&structural_source)
 }
 
 lazy_re!(DOCCLASS_OPTS_RE, r"\\documentclass\s*\[([^\]]*)\]");
 lazy_re!(MULTICOLS_RE, r"\\begin\{multicols\*?\}\s*\{\s*(\d+)\s*\}");
-lazy_re!(TWOCOLUMN_RE, r"\\twocolumn\b");
+// Keep the established document-initial optional-header adapter. Bare body
+// declarations are ordered ColumnChange nodes, never global column defaults.
+lazy_re!(TWOCOLUMN_RE, r"\\twocolumn\s*\[");
 
-/// Body column count from the class options / `\twocolumn` / `multicols`.
+/// Initial column default, including the legacy optional-header adapter.
+/// Argument-free body declarations remain ordered ColumnChange nodes.
 pub(crate) fn detect_columns(source: &str) -> i64 {
+    let (structural_source, _) = crate::macros::protect_literal_regions(source);
+    let source = structural_source.as_str();
     let mut cols = 1;
     if let Some(m) = DOCCLASS_OPTS_RE.search(source) {
         if m.group_str(1)
@@ -2249,7 +2495,7 @@ pub use tex2word_ir::pyos::today_text;
 pub(crate) fn is_bib_block_macro(node: &Node) -> bool {
     matches!(
         node.macroname(),
-        Some("bibliography" | "bibliographystyle" | "printbibliography" | "nocite")
+        Some("bibliography" | "bibliographystyle" | "printbibliography" | "putbib" | "nocite")
     )
 }
 
@@ -2258,13 +2504,21 @@ pub(crate) fn has_block_content(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match &n.kind {
         NodeKind::Environment { .. } => true,
         NodeKind::Chars { chars } => PAR_BREAK_RE.search(chars).is_some(),
-        NodeKind::Macro { macroname, .. } => macroname == "par",
+        NodeKind::Macro { macroname, .. } => {
+            matches!(
+                macroname.as_str(),
+                "par" | "newpage" | "clearpage" | "onecolumn" | "twocolumn"
+            ) || toc_kind(macroname).is_some()
+                || section_level(macroname.trim_end_matches('*'), false).is_some()
+                || PRINTGLOSSARY_MACROS.contains(&macroname.as_str())
+        }
         NodeKind::Group { nodelist, .. } => has_block_content(nodelist),
         _ => false,
     })
 }
 
-static PAR_BREAK_RE: LazyLock<re::Regex> = LazyLock::new(|| re::Regex::new(r"\n[ \t]*\n"));
+pub(crate) static PAR_BREAK_RE: LazyLock<re::Regex> =
+    LazyLock::new(|| re::Regex::new(r"\n[ \t]*\n"));
 
 /// True if `nodes` (recursively through groups and environments) hold a
 /// `\caption`/`\captionof`.

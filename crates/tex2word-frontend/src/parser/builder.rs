@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use tex2word_ir::pystr;
 use tex2word_ir::{
-    AlgLine, Algorithm, Bibliography, Block, CSLItem, Cite, CodeBlock, Colored, Comment,
-    ConversionReport, Dict, DocumentMeta, Emphasis, Endnote, Figure, FontSize, Footnote, Heading,
-    Image, Index, IndexEntry, Inline, ItemList, LineBreak, Link, ListItem, Math, MathBlock,
-    Paragraph, Quote, RawInline, RawPassthrough, Ref, SubFigure, Table, TableCell, TableOfContents,
-    TableRow, Theorem, Value,
+    AbstractSection, AlgLine, Algorithm, Bibliography, Block, CSLItem, Cite, CodeBlock, Colored,
+    Comment, ConversionReport, Dict, DocumentMeta, Emphasis, Endnote, EquationGroup, Figure,
+    FontSize, Footnote, Heading, Image, Index, IndexEntry, Inline, ItemList, LayoutRegion,
+    LineBreak, Link, ListItem, Math, MathBlock, Paragraph, Quote, RawInline, RawPassthrough, Ref,
+    SubFigure, Table, TableCell, TableOfContents, TableRow, Theorem, Value,
 };
 use tex2word_latexwalker::{ContextDb, LatexWalker, Node, NodeKind, ParsingState, Stop};
 
@@ -30,10 +30,84 @@ static BUILDER_IDS: AtomicUsize = AtomicUsize::new(0);
 const LABEL_SLOT: &str = "\u{0}t2w-label:";
 const FOOT_SLOT: &str = "\u{0}t2w-foot:";
 
+fn uppercase_first_inline(inlines: &mut [Inline]) -> bool {
+    for inline in inlines {
+        let changed = match inline {
+            Inline::Text(text) => {
+                if let Some((pos, first)) =
+                    text.value.char_indices().find(|(_, c)| c.is_alphabetic())
+                {
+                    let end = pos + first.len_utf8();
+                    text.value
+                        .replace_range(pos..end, &first.to_uppercase().collect::<String>());
+                    true
+                } else {
+                    false
+                }
+            }
+            Inline::Emphasis(value) => uppercase_first_inline(&mut value.inlines),
+            Inline::FontSize(value) => uppercase_first_inline(&mut value.inlines),
+            Inline::Colored(value) => uppercase_first_inline(&mut value.inlines),
+            Inline::Link(value) => uppercase_first_inline(&mut value.inlines),
+            _ => false,
+        };
+        if changed {
+            return true;
+        }
+    }
+    false
+}
+
 /// A block-level declaration scope (`\color{c}` / `{\bfseries}` unbraced).
+#[derive(Clone)]
 enum Mark {
     Color(Option<String>),
     Emph(&'static str),
+    FontSize(i64),
+    NormalFont,
+    MediumSeries,
+    UprightShape,
+    RomanFamily,
+}
+
+fn typewriter_scope(initial: bool, marks: &[(usize, Mark)]) -> bool {
+    marks.iter().fold(initial, |current, (_, mark)| match mark {
+        Mark::Emph("typewriter") => true,
+        Mark::NormalFont | Mark::RomanFamily => false,
+        _ => current,
+    })
+}
+
+fn font_size_scope(marks: &[(usize, Mark)]) -> Option<i64> {
+    marks.iter().rev().find_map(|(_, mark)| match mark {
+        Mark::FontSize(size) => Some(*size),
+        _ => None,
+    })
+}
+
+// A reset inside a short bare group must be evaluated against the enclosing
+// declarations, rather than wrapped inside them after inline conversion.
+fn has_scoped_font_reset(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match &node.kind {
+        NodeKind::Macro { macroname, .. } => matches!(
+            macroname.as_str(),
+            "normalcolor"
+                | "normalfont"
+                | "mdseries"
+                | "upshape"
+                | "rmfamily"
+                | "sffamily"
+                | "rm"
+                | "sf"
+                | "bf"
+                | "it"
+                | "sl"
+                | "sc"
+                | "tt"
+        ),
+        NodeKind::Group { nodelist, .. } => has_scoped_font_reset(nodelist),
+        _ => false,
+    })
 }
 
 /// One `\includegraphics` panel of a figure: image, caption, label, numbered.
@@ -45,6 +119,8 @@ struct Panel {
 }
 
 pub(crate) struct Builder {
+    pub(crate) heading_owners: HashSet<String>,
+    pending_heading_owner: Option<String>,
     pub report: ConversionReport,
     pub meta: DocumentMeta,
     pub bib_files: Vec<String>,
@@ -52,11 +128,24 @@ pub(crate) struct Builder {
     /// an explicit \bibliographystyle was seen
     pub bibstyle_set: bool,
     pub thebib_items: Dict<CSLItem>,
+    pub(crate) bib_scopes: Vec<super::bibliography::Scope>,
+    pub(crate) active_bib_scope: Option<usize>,
+    pub(crate) appendix_bibunits: bool,
+    pub(crate) appendix_bib_prefix: bool,
+    appendix_bib_count: usize,
+    explicit_bib_count: usize,
     pub colors: ColorTable,
     /// glossaries/acronyms: label -> (short, long)
     pub acronyms: Dict<(String, String)>,
     /// plain glossary terms (\newglossaryentry): label -> name
-    pub glossary: Dict<String>,
+    pub glossary: super::glossary::Glossary,
+    /// units: \unit[quantity]{unit}; siunitx uses options in those brackets.
+    pub units_quantity_syntax: bool,
+    pub(super) siunitx_ranges: super::siunitx_ranges::RangeState,
+    /// No explicit font/encoding/catcode override invalidates the default
+    /// texttt font-slot proof. This is deliberately not a Unicode encoding.
+    pub(crate) char_default_fonts: bool,
+    char_typewriter: bool,
     acr_seen: HashSet<String>,
     /// \nocite{key} / \nocite{*}
     pub nocite_keys: Vec<String>,
@@ -79,6 +168,7 @@ pub(crate) struct Builder {
     pub tcb_envs: Dict<TcbEnv>,
     pub tcb_styles: HashMap<String, String>,
     pub drawing_sources: HashMap<String, String>,
+    pub conditional_sources: HashMap<String, String>,
     pub input_listings: HashMap<String, CodeBlock>,
     /// the walker context (for parsing option fragments such as a title)
     pub ctx: Option<Arc<ContextDb>>,
@@ -101,6 +191,25 @@ pub(crate) struct Builder {
     pub(crate) title_style: super::title_style::SourceTitleStyle,
     /// the document class (`article`, `letter`, `moderncv`, …)
     pub doc_class: String,
+    pub(crate) article_twocolumn_abstract: bool,
+    pub(crate) article_columns: i64,
+    pub(crate) thuthesis_abstract_semantics: bool,
+    pub(crate) thuthesis_abstract_warning: Option<String>,
+    pub(crate) thuthesis_pages: Option<super::thuthesis_pages::Pages>,
+    pub(crate) thuthesis_pages_warning: Option<String>,
+    pub(super) thuthesis_cover: Option<super::thuthesis_cover::CoverData>,
+    pub(super) thuthesis_cover_warning: Option<String>,
+    pub(super) thuthesis_committee_calls: HashMap<String, super::thuthesis_committee::Call>,
+    pub(super) thuthesis_backmatter_calls: HashMap<String, super::thuthesis_backmatter::Call>,
+    in_thuthesis_committee: bool,
+    pub(crate) chapter_page_break_before: bool,
+    pub(crate) chapter_pagination_warning: Option<String>,
+    pub(crate) chapter_heading_style: Option<super::chapter_pagination::ChapterStyle>,
+    chapter_count: usize,
+    pub(crate) contents_page_break_before: Option<bool>,
+    pub(crate) contents_pagination_warning: Option<String>,
+    pub(crate) list_page_break_before: Option<bool>,
+    pub(crate) list_pagination_warning: Option<String>,
     /// (label, caption, numbered) of an lstlisting, for the next code block
     pending_listing: Option<(Option<String>, Option<Vec<Inline>>, bool)>,
     /// past \maketitle: a \thanks is a plain footnote
@@ -111,22 +220,38 @@ pub(crate) struct Builder {
     pub(crate) fn_marks: Dict<String>,
     /// front matter: ICML affiliation keys, in author order
     pub(crate) icml_keys: Vec<String>,
+    pub(crate) cas_frontmatter: super::frontmatter::CasFrontMatter,
     pub(crate) letter_from: Option<Vec<Inline>>,
     pub(crate) letter_signature: Option<Vec<Inline>>,
+    /// Recursive `blocks()` depth; only floats in the document body root flow
+    /// can opt into the bounded top-table scheduler.
+    block_nesting: usize,
 }
 
 impl Builder {
     pub fn new(report: ConversionReport) -> Self {
         Builder {
+            heading_owners: HashSet::new(),
+            pending_heading_owner: None,
             report,
             meta: DocumentMeta::default(),
             bib_files: Vec::new(),
             bib_style: "plain".into(),
             bibstyle_set: false,
             thebib_items: Dict::new(),
+            bib_scopes: Vec::new(),
+            active_bib_scope: None,
+            appendix_bibunits: false,
+            appendix_bib_prefix: false,
+            appendix_bib_count: 0,
+            explicit_bib_count: 0,
             colors: ColorTable::new(),
             acronyms: Dict::new(),
-            glossary: Dict::new(),
+            glossary: super::glossary::Glossary::default(),
+            units_quantity_syntax: false,
+            siunitx_ranges: super::siunitx_ranges::RangeState::default(),
+            char_default_fonts: false,
+            char_typewriter: false,
             acr_seen: HashSet::new(),
             nocite_keys: Vec::new(),
             book_mode: false,
@@ -142,6 +267,7 @@ impl Builder {
             tcb_envs: Dict::new(),
             tcb_styles: HashMap::new(),
             drawing_sources: HashMap::new(),
+            conditional_sources: HashMap::new(),
             input_listings: HashMap::new(),
             ctx: None,
             in_figure_body: false,
@@ -157,13 +283,76 @@ impl Builder {
             title_mark_counter: 0,
             title_style: super::title_style::SourceTitleStyle::default(),
             doc_class: "article".into(),
+            article_twocolumn_abstract: false,
+            article_columns: 1,
+            thuthesis_abstract_semantics: false,
+            thuthesis_abstract_warning: None,
+            thuthesis_pages: None,
+            thuthesis_pages_warning: None,
+            thuthesis_cover: None,
+            thuthesis_cover_warning: None,
+            thuthesis_committee_calls: HashMap::new(),
+            thuthesis_backmatter_calls: HashMap::new(),
+            in_thuthesis_committee: false,
+            chapter_page_break_before: false,
+            chapter_pagination_warning: None,
+            chapter_heading_style: None,
+            chapter_count: 0,
+            contents_page_break_before: None,
+            contents_pagination_warning: None,
+            list_page_break_before: None,
+            list_pagination_warning: None,
             pending_listing: None,
             title_done: false,
             theorem_within: HashMap::new(),
             fn_marks: Dict::new(),
             icml_keys: Vec::new(),
+            cas_frontmatter: super::frontmatter::CasFrontMatter::default(),
             letter_from: None,
             letter_signature: None,
+            block_nesting: 0,
+        }
+    }
+
+    fn begin_bib_scope(&mut self, id: String, prefix: Option<String>) {
+        self.active_bib_scope = Some(self.bib_scopes.len());
+        self.bib_scopes.push(super::bibliography::Scope {
+            id,
+            label_prefix: prefix,
+            style: String::new(),
+            ..Default::default()
+        });
+    }
+
+    fn bib_key(&self, key: &str) -> String {
+        self.active_bib_scope.map_or_else(
+            || key.to_string(),
+            |index| tex2word_bib::render::scoped_key(&self.bib_scopes[index].id, key),
+        )
+    }
+
+    fn add_bib_file(&mut self, name: &str) {
+        if let Some(index) = self.active_bib_scope {
+            self.bib_scopes[index].files.push(name.to_string());
+        } else {
+            self.bib_files.push(name.to_string());
+        }
+    }
+
+    fn bibliography_placeholder(&self, font_size_half_points: Option<i64>) -> Block {
+        match self.active_bib_scope {
+            Some(index) => Block::Bibliography(Bibliography {
+                entries: Vec::new(),
+                style: tex2word_bib::render::scope_marker(&self.bib_scopes[index].id),
+                font_size_half_points,
+            }),
+            None => {
+                let Block::Bibliography(mut bibliography) = numeric_bibliography() else {
+                    unreachable!()
+                };
+                bibliography.font_size_half_points = font_size_half_points;
+                Block::Bibliography(bibliography)
+            }
         }
     }
 
@@ -209,7 +398,7 @@ impl Builder {
             };
         }
         let saved = self.labelable;
-        let blocks = self.blocks(nodes);
+        let blocks = self.range_scoped_blocks(nodes);
         self.labelable = saved;
         Footnote {
             inlines: Vec::new(),
@@ -346,6 +535,19 @@ impl Builder {
                     self.resolve_inlines(&mut h.inlines);
                 }
                 Block::Paragraph(p) => self.resolve_inlines(&mut p.inlines),
+                Block::LayoutRegion(region) => self.resolve_blocks(&mut region.blocks),
+                Block::AbstractSection(section) => {
+                    self.resolve_opt_inlines(&mut section.title);
+                    self.resolve_blocks(&mut section.blocks);
+                }
+                Block::ClassPage(page) => {
+                    self.resolve_inlines(&mut page.title);
+                    self.resolve_blocks(&mut page.blocks);
+                }
+                Block::EquationGroup(group) => {
+                    self.resolve_label(&mut group.label);
+                    self.resolve_blocks(&mut group.blocks);
+                }
                 Block::MathBlock(m) => self.resolve_label(&mut m.label),
                 Block::ItemList(l) => {
                     for item in l.items.iter_mut() {
@@ -400,7 +602,9 @@ impl Builder {
     // -- inline ----------------------------------------------------------- //
 
     pub fn inlines(&mut self, nodes: &[Node]) -> Vec<Inline> {
+        let range_scope = self.siunitx_ranges.clone();
         let out = self.scoped_inlines(nodes);
+        self.siunitx_ranges = range_scope;
         clean_inlines(out, false)
     }
 
@@ -415,11 +619,30 @@ impl Builder {
     /// Build inlines, honouring `\color` (and font-size/emphasis
     /// declarations) as a scope switch over the following siblings.
     fn scoped_inlines(&mut self, nodes: &[Node]) -> Vec<Inline> {
+        self.scoped_inlines_with_paragraph_start(nodes, None)
+    }
+
+    /// Bare groups share paragraph-start state with their enclosing body,
+    /// while macro arguments parsed through `inlines` have their own scope.
+    fn scoped_inlines_with_paragraph_start(
+        &mut self,
+        nodes: &[Node],
+        mut paragraph_start: Option<&mut ParagraphStart>,
+    ) -> Vec<Inline> {
         let mut out = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             if let Some(name) = node.macroname() {
+                if matches!(name, "indent" | "noindent") {
+                    if let Some(start) = paragraph_start.as_deref_mut() {
+                        start.command(name);
+                    }
+                    continue;
+                }
                 if name == "color" || name == "normalcolor" {
-                    let rest = self.scoped_inlines(&nodes[i + 1..]);
+                    let rest = self.scoped_inlines_with_paragraph_start(
+                        &nodes[i + 1..],
+                        paragraph_start.as_deref_mut(),
+                    );
                     let fg = if name == "color" {
                         self.color_of(node)
                     } else {
@@ -437,7 +660,10 @@ impl Builder {
                     return out;
                 }
                 if let Some(hp) = font_size_hp(name) {
-                    let rest = self.scoped_inlines(&nodes[i + 1..]);
+                    let rest = self.scoped_inlines_with_paragraph_start(
+                        &nodes[i + 1..],
+                        paragraph_start.as_deref_mut(),
+                    );
                     if hp == 20 {
                         out.extend(rest); // \normalsize -- no span needed
                     } else {
@@ -449,15 +675,51 @@ impl Builder {
                     return out;
                 }
                 if let Some(kind) = emphasis_decl(name) {
-                    let rest = self.scoped_inlines(&nodes[i + 1..]); // {\bfseries ...}
+                    // The legacy declarations use normalfont before their
+                    // shape/series switch; unlike bfseries/itshape they can
+                    // leave an enclosing typewriter family.
+                    let previous = self.char_typewriter;
+                    if matches!(name, "bf" | "it" | "sl" | "sc") {
+                        self.char_typewriter = false;
+                    }
+                    let rest = self.scoped_inlines_with_paragraph_start(
+                        &nodes[i + 1..],
+                        paragraph_start.as_deref_mut(),
+                    ); // {\bfseries ...}
+                    self.char_typewriter = previous;
                     out.push(Inline::Emphasis(Emphasis {
                         inlines: rest,
                         kind: kind.into(),
                     }));
                     return out;
                 }
+                if matches!(name, "rmfamily" | "sffamily" | "normalfont" | "rm" | "sf") {
+                    let previous = self.char_typewriter;
+                    self.char_typewriter = false;
+                    let rest = self.scoped_inlines_with_paragraph_start(
+                        &nodes[i + 1..],
+                        paragraph_start.as_deref_mut(),
+                    );
+                    self.char_typewriter = previous;
+                    out.extend(rest);
+                    return out;
+                }
             }
-            self.inline_node(node, &mut out);
+            if let NodeKind::Group { nodelist, .. } = &node.kind {
+                let range_scope = self.siunitx_ranges.clone();
+                out.extend(
+                    self.scoped_inlines_with_paragraph_start(
+                        nodelist,
+                        paragraph_start.as_deref_mut(),
+                    ),
+                );
+                self.siunitx_ranges = range_scope;
+            } else {
+                self.inline_node(node, &mut out);
+            }
+            if let Some(start) = paragraph_start.as_deref_mut() {
+                start.observe(&out);
+            }
         }
         out
     }
@@ -484,15 +746,22 @@ impl Builder {
     fn inline_node(&mut self, node: &Node, out: &mut Vec<Inline>) {
         match &node.kind {
             NodeKind::Chars { chars } => {
-                let text = normalize_ws(chars);
+                let text = text_chars(chars, self.char_typewriter);
                 if !text.is_empty() {
                     out.push(Inline::text(text));
                 }
             }
             NodeKind::Comment { .. } => {}
             NodeKind::Math { displaytype, .. } => {
-                let latex = strip_math_delims(node.latex_verbatim(), "math");
-                let marker = if displaytype == "inline" {
+                let (verbatim, opaque) =
+                    self.restore_math_conditional_sources(node.latex_verbatim());
+                let latex = strip_math_delims(&verbatim, "math");
+                let latex = if opaque {
+                    latex
+                } else {
+                    self.glossary.math(&latex, &mut self.report)
+                };
+                let marker = if !opaque && displaytype == "inline" {
                     script_marker(&latex)
                 } else {
                     None
@@ -513,7 +782,9 @@ impl Builder {
                 out.push(Inline::Math(Math { latex }));
             }
             NodeKind::Group { nodelist, .. } => {
+                let range_scope = self.siunitx_ranges.clone();
                 let inner = self.scoped_inlines(nodelist); // contain \color scope
+                self.siunitx_ranges = range_scope;
                 out.extend(inner);
             }
             NodeKind::Specials { specials_chars, .. } => inline_special(specials_chars, out),
@@ -527,8 +798,21 @@ impl Builder {
     /// its text: rows on separate lines, cells separated by spaces. Any other
     /// environment contributes its content.
     fn inline_env(&mut self, node: &Node, out: &mut Vec<Inline>) {
+        let range_scope = self.siunitx_ranges.clone();
+        self.siunitx_ranges.enter_environment(node);
+        self.inline_env_in_scope(node, out);
+        self.siunitx_ranges = range_scope;
+    }
+
+    fn inline_env_in_scope(&mut self, node: &Node, out: &mut Vec<Inline>) {
         let name = node.environmentname().unwrap_or("");
         let base = name.trim_end_matches('*');
+        if name == "widetext" {
+            self.report.warn(
+                "layout-region",
+                "widetext layout degraded in inline context: section changes are supported only at document body level; inline content is retained",
+            );
+        }
         if is_tabular_env(base) {
             let Block::Table(table) = self.tabular(node) else {
                 return;
@@ -559,21 +843,88 @@ impl Builder {
 
     fn inline_macro(&mut self, node: &Node, out: &mut Vec<Inline>) {
         let name = node.macroname().unwrap_or("");
+        self.siunitx_ranges.class_command(node);
+        if self.siunitx_ranges.observe(node) {
+            return;
+        }
+        if name == crate::conditionals::CONDITIONAL_SOURCE_MACRO {
+            let (latex, reason) = self.conditional_raw(node);
+            out.push(Inline::RawInline(RawInline {
+                latex,
+                reason,
+                ..Default::default()
+            }));
+            return;
+        }
+        if self.doc_class == "thuthesis" && name == super::thuthesis_committee::SOURCE_MACRO {
+            let (latex, reason) = self.committee_raw(node);
+            self.report.warn("committee", reason.clone());
+            out.push(Inline::RawInline(RawInline {
+                latex,
+                reason,
+                ..Default::default()
+            }));
+            return;
+        }
+        if self.doc_class == "thuthesis" && name == super::thuthesis_backmatter::SOURCE_MACRO {
+            if let Some((latex, reason)) = self.backmatter_raw(node) {
+                self.report.warn("thuthesis-backmatter", reason.clone());
+                out.push(Inline::RawInline(RawInline {
+                    latex,
+                    reason,
+                    ..Default::default()
+                }));
+            }
+            return;
+        }
         if self.front_inline(node, out) {
             return;
         }
         if is_font_reset(name) {
             // \textrm/\textnormal/... -> upright passthrough
+            let previous = self.char_typewriter;
+            if matches!(name, "textrm" | "textsf" | "textnormal" | "text") {
+                self.char_typewriter = false;
+            }
             let inner = self.inlines(&group_nodes(node));
+            self.char_typewriter = previous;
             out.extend(inner);
             return;
         }
         if let Some(kind) = emphasis_kind(name) {
+            let previous = self.char_typewriter;
+            if name == "texttt" {
+                self.char_typewriter = true;
+            }
             let inner = self.inlines(&group_nodes(node));
+            self.char_typewriter = previous;
             out.push(Inline::Emphasis(Emphasis {
                 inlines: inner,
                 kind: kind.into(),
             }));
+            return;
+        }
+        if name == "char" {
+            // XeLaTeX TU and the standard OT1/T1 typewriter fonts agree on
+            // slot 92. No other slot or font context is inferred here.
+            if self.char_default_fonts
+                && self.char_typewriter
+                && node.nodeargd().and_then(|a| a.char_code) == Some(92)
+            {
+                out.push(Inline::text("\\"));
+            } else {
+                let reason = "char operand or current font slot is not proven; preserving source";
+                self.report.warn("\\char", reason);
+                out.push(Inline::RawInline(RawInline {
+                    latex: node.latex_verbatim().to_string(),
+                    reason: reason.into(),
+                    // Readability only: the warning and exact source remain
+                    // because the effective font slot is still unproven.
+                    display_fallback: (self.char_typewriter
+                        && node.nodeargd().and_then(|a| a.char_code) == Some(92))
+                    .then(|| "\\".into()),
+                }));
+            }
             return;
         }
         if matches!(name, "textcolor" | "colorbox" | "fcolorbox") {
@@ -584,17 +935,44 @@ impl Builder {
             out.push(Inline::LineBreak(LineBreak {}));
             return;
         }
-        if name == "verb" {
+        if matches!(name, "linebreak" | "nolinebreak") {
+            let priority = optional_group(node)
+                .map(chars_of)
+                .and_then(|value| value.trim().parse::<u8>().ok())
+                .unwrap_or(4);
+            if name == "linebreak" {
+                if priority >= 4 {
+                    out.push(Inline::LineBreak(LineBreak {}));
+                } else {
+                    // A discretionary TeX break is an opportunity, not a
+                    // forced Word line break. A zero-width space retains it.
+                    out.push(Inline::text("\u{200b}"));
+                }
+            } else if priority > 0 {
+                // Keep an explicit no-break boundary without printing TeX's
+                // command or its numeric priority in the document.
+                out.push(Inline::text("\u{2060}"));
+            }
+            return;
+        }
+        if matches!(name, "MakeShortVerb" | "DeleteShortVerb") {
+            // Preprocessing has already applied these declarations in source
+            // order. They have no visible content of their own.
+            return;
+        }
+        if matches!(name, "verb" | "Verb") {
             if let Some(text) = node.nodeargd().and_then(|a| a.verbatim_text.clone()) {
                 out.push(typewriter(text));
                 return;
             }
         }
         if name == "lstinline" || name == "mintinline" {
-            // brace form -> typewriter text (\mintinline{lang}{code}: last group)
+            // The brace form is literal code, including control sequences
+            // and nested braces (\mintinline{lang}{code}: last group).
             let groups = brace_groups(node);
             if let Some(last) = groups.last() {
-                out.push(typewriter(chars_of(last)));
+                let text: String = last.iter().map(Node::latex_verbatim).collect();
+                out.push(typewriter(text));
             }
             return;
         }
@@ -643,7 +1021,7 @@ impl Builder {
                 .split(',')
                 .map(pystr::strip)
                 .filter(|k| !k.is_empty())
-                .map(str::to_string)
+                .map(|key| self.bib_key(key))
                 .collect();
             let (prefix, suffix) = self.cite_locators(node);
             out.push(Inline::Cite(Cite {
@@ -712,6 +1090,12 @@ impl Builder {
         ) {
             // \thanks (title/author note), \marginpar/\sidenote (margin asides)
             // all degrade to a Word footnote -- the closest aside Word offers.
+            if matches!(name, "marginpar" | "sidenote" | "marginnote") {
+                self.report.warn(
+                    &format!("\\{name}"),
+                    "margin note placement degraded to a page-bottom footnote; note text is preserved",
+                );
+            }
             let note = self.note(&group_nodes(node));
             out.push(Inline::Footnote(note));
             return;
@@ -742,6 +1126,7 @@ impl Builder {
                 inlines: vec![Inline::RawInline(RawInline {
                     latex: format!("{FOOT_SLOT}{}:{n}", self.id),
                     reason: String::new(),
+                    ..Default::default()
                 })],
                 ..Default::default()
             }));
@@ -805,14 +1190,39 @@ impl Builder {
         if name == "nicefrac" || name == "sfrac" {
             let groups = brace_groups(node);
             if groups.len() >= 2 {
-                out.push(Inline::text(chars_of(groups[0])));
+                let numerator = chars_of(groups[0]);
+                let denominator = chars_of(groups[1]);
+                if numerator.chars().all(|c| c.is_ascii_digit())
+                    && denominator.chars().all(|c| c.is_ascii_digit())
+                    && out.last().is_some_and(|inline| matches!(
+                        inline, Inline::Text(text) if text.value.chars().last().is_some_and(|c| c.is_ascii_digit())
+                    ))
+                {
+                    // Keep 8 + 1/2 distinguishable from the fraction 81/2.
+                    out.push(Inline::text(" "));
+                }
+                out.push(Inline::text(numerator));
                 out.push(Inline::text("/"));
-                out.push(Inline::text(chars_of(groups[1])));
+                out.push(Inline::text(denominator));
             }
             return;
         }
         if name == "si" || name == "unit" {
-            out.push(Inline::text(siunitx::units_to_text(&group_nodes(node))));
+            // Preserve the actual quantity in units syntax without printing
+            // siunitx's formatting options as document content.
+            if name == "unit" && self.units_quantity_syntax {
+                if let Some(value) = optional_group(node) {
+                    out.extend(self.inlines(value));
+                    out.push(Inline::text(" "));
+                }
+            }
+            let units = group_nodes(node);
+            let text = if name == "unit" && self.units_quantity_syntax {
+                siunitx::free_text_units_to_text(&units)
+            } else {
+                siunitx::units_to_text(&units)
+            };
+            out.push(Inline::text(text));
             return;
         }
         if name == "SI" || name == "qty" {
@@ -840,20 +1250,16 @@ impl Builder {
             return;
         }
         if matches!(name, "numrange" | "SIrange" | "qtyrange") {
-            // a to b [unit]
-            let groups = brace_groups(node);
-            if groups.len() >= 2 {
-                let a = siunitx::num_to_text(&chars_of(groups[0]));
-                let b = siunitx::num_to_text(&chars_of(groups[1]));
-                let unit = groups
-                    .get(2)
-                    .map_or(String::new(), |g| siunitx::units_to_text(g));
-                let tail = if unit.is_empty() {
-                    String::new()
-                } else {
-                    format!("{}{unit}", siunitx::THIN)
-                };
-                out.push(Inline::text(format!("{a} to {b}{tail}")));
+            match self.siunitx_ranges.render(node) {
+                Ok(text) => out.push(Inline::text(text)),
+                Err(reason) => {
+                    self.report.warn("siunitx-range", reason.clone());
+                    out.push(Inline::RawInline(RawInline {
+                        latex: node.latex_verbatim().to_string(),
+                        reason,
+                        ..Default::default()
+                    }));
+                }
             }
             return;
         }
@@ -895,7 +1301,9 @@ impl Builder {
         }
         if name == "ensuremath" {
             out.push(Inline::Math(Math {
-                latex: latex_of(&group_nodes(node)),
+                latex: self
+                    .glossary
+                    .math(&latex_of(&group_nodes(node)), &mut self.report),
             }));
             return;
         }
@@ -923,7 +1331,10 @@ impl Builder {
             }));
             return;
         }
-        if matches!(name, "newacronym" | "newglossaryentry" | "acro" | "acrodef") {
+        if matches!(
+            name,
+            "newacronym" | "newglossaryentry" | "newterm" | "acro" | "acrodef"
+        ) {
             return; // definitions are collected separately
         }
         let lower = pystr::lower(name);
@@ -941,6 +1352,36 @@ impl Builder {
         }
         if is_gls_macro(&lower) {
             let label = pystr::strip(&chars_of(&group_nodes(node))).to_string();
+            if self.glossary.contains(&label) {
+                match self.glossary.reference(name, &label) {
+                    Ok(latex) => {
+                        let mut inlines = self.fragment_inlines(&latex);
+                        if starts_upper(name) {
+                            uppercase_first_inline(&mut inlines);
+                        }
+                        out.extend(inlines);
+                    }
+                    Err(reason) => {
+                        self.report.warn(&format!("\\{name}"), reason.clone());
+                        out.push(Inline::RawInline(RawInline {
+                            latex: node.latex_verbatim().to_string(),
+                            reason,
+                            ..Default::default()
+                        }));
+                    }
+                }
+                return;
+            }
+            if !self.acronyms.contains_key(&label) {
+                let reason = format!("undefined glossary or acronym entry {label}");
+                self.report.warn(&format!("\\{name}"), reason.clone());
+                out.push(Inline::RawInline(RawInline {
+                    latex: node.latex_verbatim().to_string(),
+                    reason,
+                    ..Default::default()
+                }));
+                return;
+            }
             let text = self.acronym_text(name, &label);
             out.push(Inline::text(text));
             return;
@@ -999,6 +1440,7 @@ impl Builder {
         out.push(Inline::RawInline(RawInline {
             latex: node.latex_verbatim().to_string(),
             reason: format!("unsupported macro \\{name}"),
+            ..Default::default()
         }));
     }
 
@@ -1006,9 +1448,13 @@ impl Builder {
     fn acronym_text(&mut self, name: &str, label: &str) -> String {
         let Some((short, long)) = self.acronyms.get(label).cloned() else {
             // a plain \newglossaryentry term: \gls/\glspl print its name
-            if let Some(term) = self.glossary.get(label) {
+            if let Some(term) = self.glossary.entries.get(label) {
                 let low = pystr::lower(name);
-                let mut text = format!("{term}{}", if low.ends_with("pl") { "s" } else { "" });
+                let mut text = if low.ends_with("pl") {
+                    term.plural.clone()
+                } else {
+                    term.text.clone()
+                };
                 if starts_upper(name) && !text.is_empty() {
                     text = upper_first(&text);
                 }
@@ -1049,21 +1495,41 @@ impl Builder {
     }
 
     /// \printglossaries/\printacronyms -> a description list of the entries.
-    fn glossary_list(&self) -> Option<Block> {
+    fn glossary_list(&mut self, kind: Option<&str>) -> Option<Block> {
         let mut items = Vec::new();
         let item = |term: &str, body: &str| ListItem {
             blocks: vec![Block::Paragraph(Paragraph {
                 inlines: vec![Inline::text(body)],
                 align: None,
+                indent: None,
             })],
             term: Some(vec![Inline::text(term)]),
             label: None,
         };
-        for (short, long) in self.acronyms.values() {
-            items.push(item(short, long));
+        if kind.is_none_or(|kind| matches!(kind, "acronym" | "abbreviations")) {
+            for (short, long) in self.acronyms.values() {
+                items.push(item(short, long));
+            }
         }
-        for (key, name) in self.glossary.iter() {
-            items.push(item(key, name));
+        let entries: Vec<_> = self
+            .glossary
+            .entries
+            .values()
+            .filter(|entry| kind.is_none_or(|kind| entry.kind == kind))
+            .cloned()
+            .collect();
+        for entry in entries {
+            let name = self.fragment_inlines(&entry.name);
+            let description = self.fragment_inlines(&entry.description);
+            items.push(ListItem {
+                term: Some(name),
+                blocks: vec![Block::Paragraph(Paragraph {
+                    inlines: description,
+                    align: None,
+                    indent: None,
+                })],
+                label: None,
+            });
         }
         if items.is_empty() {
             return None;
@@ -1154,77 +1620,335 @@ impl Builder {
     // -- blocks ----------------------------------------------------------- //
 
     pub fn blocks(&mut self, nodes: &[Node]) -> Vec<Block> {
-        let mut out: Vec<Block> = Vec::new();
-        let mut inline_buf: Vec<Inline> = Vec::new();
-        // block-level declaration scopes: (index into inline_buf, scope)
-        let mut scope_marks: Vec<(usize, Mark)> = Vec::new();
+        // A leading optional title adapter needs an explicit body state when
+        // this same flow later uses persistent declarations. Keep standalone
+        // optional-header documents on their established legacy path.
+        fn has_column_declaration(nodes: &[Node]) -> bool {
+            nodes.iter().any(|node| {
+                if node.macroname() == Some("onecolumn")
+                    || (node.macroname() == Some("twocolumn")
+                        && argnlist(node).iter().flatten().next().is_none())
+                {
+                    return true;
+                }
+                match &node.kind {
+                    // Only these bare groups are flattened into this flow.
+                    // Environments and argument groups keep their own entry.
+                    NodeKind::Group { nodelist, .. }
+                        if has_block_content(nodelist)
+                            || nodelist.iter().any(is_bib_block_macro) =>
+                    {
+                        has_column_declaration(nodelist)
+                    }
+                    _ => false,
+                }
+            })
+        }
+        self.block_nesting += 1;
+        let blocks = self.blocks_in_flow(nodes, has_column_declaration(nodes), true);
+        self.block_nesting -= 1;
+        blocks
+    }
 
+    /// Schedule root-flow figure* / table* blocks at explicit clearpage
+    /// boundaries. TeX's precise top/bottom placement and single-column float
+    /// queues remain outside this bounded scheduling rule.
+    pub(crate) fn flush_root_spanning_floats(&mut self, blocks: Vec<Block>) -> Vec<Block> {
+        fn is_spanning_float(block: &Block) -> bool {
+            matches!(block, Block::Figure(figure) if figure.spanning)
+                || matches!(block, Block::Table(table) if table.spanning)
+        }
+
+        // Only defer a float when this root flow has a later explicit flush
+        // boundary. With no such boundary, retain the established source
+        // order rather than guessing where a trailing float should paginate.
+        let mut clearpage_follows = vec![false; blocks.len()];
+        let mut has_clearpage = false;
+        for (index, block) in blocks.iter().enumerate().rev() {
+            clearpage_follows[index] = has_clearpage;
+            if matches!(block, Block::PageBreak(page) if page.kind == "clearpage") {
+                has_clearpage = true;
+            }
+        }
+
+        let mut out = Vec::with_capacity(blocks.len());
+        let mut pending = VecDeque::new();
+        for (index, block) in blocks.into_iter().enumerate() {
+            if clearpage_follows[index] && is_spanning_float(&block) {
+                pending.push_back(block);
+                continue;
+            }
+            if matches!(&block, Block::PageBreak(page) if page.kind == "clearpage")
+                && !pending.is_empty()
+            {
+                // Native page-break-before on the first float gives WPS a
+                // distinct page for the deferred full-width float queue.
+                out.push(Block::PageBreak(tex2word_ir::PageBreak {
+                    kind: "floatpage".into(),
+                }));
+                out.extend(pending.drain(..));
+            }
+            out.push(block);
+        }
+        debug_assert!(
+            pending.is_empty(),
+            "a deferred float must have a later clearpage"
+        );
+        out
+    }
+
+    pub(crate) fn range_scoped_blocks(&mut self, nodes: &[Node]) -> Vec<Block> {
+        let previous = self.siunitx_ranges.clone();
+        let blocks = self.blocks(nodes);
+        self.siunitx_ranges = previous;
+        blocks
+    }
+
+    fn blocks_in_flow(
+        &mut self,
+        nodes: &[Node],
+        has_column_declaration: bool,
+        leading_flow: bool,
+    ) -> Vec<Block> {
+        let mut out = Vec::new();
+        let mut inline_buf = Vec::new();
+        let mut paragraph_start = ParagraphStart::default();
+        let mut scope_marks = Vec::new();
+        self.blocks_in_flow_into(
+            nodes,
+            FlowMode {
+                has_column_declaration,
+                leading_flow,
+            },
+            &mut out,
+            &mut inline_buf,
+            &mut paragraph_start,
+            &mut scope_marks,
+        );
+        flush(
+            &mut inline_buf,
+            &mut scope_marks,
+            &mut paragraph_start,
+            &mut out,
+        );
+        out
+    }
+
+    /// Bare groups participate in the surrounding paragraph stream. Only
+    /// actual paragraph/block boundaries flush it; braces delimit declarations.
+    fn blocks_in_flow_into(
+        &mut self,
+        nodes: &[Node],
+        mode: FlowMode,
+        out: &mut Vec<Block>,
+        inline_buf: &mut Vec<Inline>,
+        paragraph_start: &mut ParagraphStart,
+        scope_marks: &mut Vec<(usize, Mark)>,
+    ) {
+        let FlowMode {
+            has_column_declaration,
+            leading_flow,
+        } = mode;
         for node in nodes {
+            self.siunitx_ranges.class_command(node);
             let macroname = node.macroname();
             match &node.kind {
                 NodeKind::Chars { chars } => {
                     // split on blank lines (paragraph breaks)
-                    for (idx, part) in chars.split("\n\n").enumerate() {
+                    for (idx, part) in PAR_BREAK_RE.split_str(chars).into_iter().enumerate() {
                         if idx > 0 {
-                            flush(&mut inline_buf, &mut scope_marks, &mut out);
+                            flush(inline_buf, scope_marks, paragraph_start, out);
                         }
-                        let text = normalize_ws(part);
+                        let text =
+                            text_chars(part, typewriter_scope(self.char_typewriter, scope_marks));
                         if !text.is_empty() {
                             inline_buf.push(Inline::text(text));
+                            paragraph_start.observe(inline_buf);
                         }
                     }
                     continue;
                 }
                 NodeKind::Comment { .. } => continue,
                 NodeKind::Math { .. } if is_display(node) => {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     let b = self.math_block(node.latex_verbatim(), "displaymath", false);
                     out.push(b);
+                    paragraph_start.continue_after_display();
                     continue;
                 }
                 NodeKind::Environment { .. } => {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
-                    self.environment(node, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let start = out.len();
+                    self.environment(node, out);
+                    let base = node.environmentname().unwrap_or("").trim_end_matches('*');
+                    if base == "thebibliography" {
+                        for block in &mut out[start..] {
+                            if let Block::Bibliography(bibliography) = block {
+                                bibliography.font_size_half_points = font_size_scope(scope_marks);
+                            }
+                        }
+                    }
+                    if base != "math" && is_math_env(base) {
+                        paragraph_start.continue_after_display();
+                    }
                     continue;
                 }
                 // a bare {...} group wrapping a block environment -> descend
                 NodeKind::Group { nodelist, .. }
-                    if nodelist
-                        .iter()
-                        .any(|n| n.is_environment() || is_bib_block_macro(n)) =>
+                    if has_block_content(nodelist)
+                        || nodelist.iter().any(is_bib_block_macro)
+                        || has_scoped_font_reset(nodelist) =>
                 {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
-                    let inner = self.blocks(nodelist);
-                    out.extend(inner);
+                    let range_scope = self.siunitx_ranges.clone();
+                    let scope_base = scope_marks.len();
+                    self.blocks_in_flow_into(
+                        nodelist,
+                        mode,
+                        out,
+                        inline_buf,
+                        paragraph_start,
+                        scope_marks,
+                    );
+                    self.siunitx_ranges = range_scope;
+                    // Resolve declarations introduced by this group on its
+                    // still-buffered tail, then resume the enclosing scope.
+                    apply_marks(inline_buf, scope_marks);
+                    scope_marks.truncate(scope_base);
+                    // The existing tail has its complete style. Resume the
+                    // enclosing declarations only on subsequently added text.
+                    for (start, _) in scope_marks.iter_mut() {
+                        *start = inline_buf.len();
+                    }
                     continue;
                 }
                 _ => {}
             }
             if let Some(name) = macroname {
+                if name == crate::conditionals::CONDITIONAL_SOURCE_MACRO {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let (latex, reason) = self.conditional_raw(node);
+                    out.push(Block::RawPassthrough(RawPassthrough { latex, reason }));
+                    continue;
+                }
+                if self.doc_class == "thuthesis" && name == super::thuthesis_committee::SOURCE_MACRO
+                {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let (latex, reason) = self.committee_raw(node);
+                    self.report.warn("committee", reason.clone());
+                    out.push(Block::RawPassthrough(RawPassthrough { latex, reason }));
+                    continue;
+                }
+                if self.doc_class == "thuthesis"
+                    && name == super::thuthesis_backmatter::SOURCE_MACRO
+                {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    if let Some((latex, reason)) = self.backmatter_raw(node) {
+                        self.report.warn("thuthesis-backmatter", reason.clone());
+                        out.push(Block::RawPassthrough(RawPassthrough { latex, reason }));
+                    }
+                    continue;
+                }
+                if self.doc_class == "thuthesis" && matches!(name, "copyrightpage" | "statement") {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let optional = optional_group(node).map(latex_of);
+                    let page = self
+                        .thuthesis_pages
+                        .as_ref()
+                        .ok_or_else(|| {
+                            self.thuthesis_pages_warning.clone().unwrap_or_else(|| {
+                                "the local class-page definitions are unproven".into()
+                            })
+                        })
+                        .and_then(|pages| pages.page(name, optional.as_deref()));
+                    match page {
+                        Ok(page) => out.push(Block::ClassPage(page)),
+                        Err(reason) => {
+                            self.report.warn(name, reason.clone());
+                            out.push(Block::Paragraph(Paragraph {
+                                inlines: vec![Inline::RawInline(RawInline {
+                                    latex: node.latex_verbatim().to_string(),
+                                    reason,
+                                    ..Default::default()
+                                })],
+                                ..Default::default()
+                            }));
+                        }
+                    }
+                    continue;
+                }
+                if name == "par" {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    continue;
+                }
+                if name == crate::heading_layout::MARKER {
+                    let owner = chars_of(&group_nodes(node));
+                    if self.heading_owners.remove(&owner) {
+                        self.pending_heading_owner = Some(owner);
+                    } else {
+                        self.pending_heading_owner = None;
+                        self.report.warn(
+                            "source-heading-layout",
+                            "unvalidated or repeated private source heading marker was ignored",
+                        );
+                    }
+                    continue;
+                }
+                if matches!(name, "newpage" | "clearpage") {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    if name == "clearpage" {
+                        self.report.warn("clearpage", "native page break retained; root-flow spanning figures and tables are queued for explicit clearpage, while other TeX float scheduling is not evaluated");
+                    }
+                    out.push(Block::PageBreak(tex2word_ir::PageBreak {
+                        kind: name.into(),
+                    }));
+                    continue;
+                }
+                if matches!(name, "indent" | "noindent") {
+                    paragraph_start.command(name);
+                    continue;
+                }
                 if name == "label" {
                     self.set_label(&chars_of(&group_nodes(node)));
                     continue;
                 }
+                if name == "backmatter" && self.appendix_bibunits {
+                    self.active_bib_scope = None;
+                }
                 if name == "appendix" || name == "beginappendix" {
                     self.in_appendix = true;
+                    self.chapter_count = 0;
                     continue;
                 }
                 if section_level(name.trim_end_matches('*'), false).is_some() {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
-                    self.heading(node, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    self.heading(node, out);
                     continue;
                 }
                 if let Some(kind) = toc_kind(name) {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    if kind == "contents" {
+                        if let Some(warning) = self.contents_pagination_warning.take() {
+                            self.report.warn("toc-pagination", warning);
+                        }
+                    } else if matches!(kind, "figures" | "tables") {
+                        if let Some(warning) = self.list_pagination_warning.take() {
+                            self.report.warn("toc-pagination", warning);
+                        }
+                    }
                     out.push(Block::TableOfContents(TableOfContents {
                         kind: kind.into(),
+                        page_break_before: match kind {
+                            "contents" => self.contents_page_break_before,
+                            "figures" | "tables" => self.list_page_break_before,
+                            _ => None,
+                        },
                     }));
                     continue;
                 }
                 if is_front_matter(name) {
                     if let Some(fm) = self.front_matter(node) {
                         if !fm.is_empty() {
-                            flush(&mut inline_buf, &mut scope_marks, &mut out);
+                            flush(inline_buf, scope_marks, paragraph_start, out);
                             out.extend(fm);
                         }
                         continue;
@@ -1260,6 +1984,37 @@ impl Builder {
                 }
                 if name == "maketitle" {
                     self.title_done = true;
+                    if self.doc_class == "thuthesis" {
+                        flush(inline_buf, scope_marks, paragraph_start, out);
+                        let print_parity = self.thuthesis_cover.as_ref().is_some_and(
+                            super::thuthesis_cover::CoverData::print_parity_unimplemented,
+                        );
+                        let pages = self
+                            .thuthesis_cover
+                            .clone()
+                            .ok_or_else(|| {
+                                self.thuthesis_cover_warning.clone().unwrap_or_else(|| {
+                                    "the local cover definitions or call state are unproven".into()
+                                })
+                            })
+                            .and_then(|cover| cover.pages(self));
+                        match pages {
+                            Ok(pages) => {
+                                out.extend(pages.into_iter().map(Block::ClassPage));
+                                self.report.warn("thuthesis-cover-layout", "native cover text is editable; source-specific cover geometry, vertical filling and font-family layout are not yet fully represented");
+                                if print_parity {
+                                    self.report.warn("thuthesis-cover-parity", "native cover content is restored; print-mode right-page placement and parity-dependent blank pages are not implemented");
+                                }
+                            }
+                            Err(reason) => {
+                                self.report.warn("thuthesis-cover", reason.clone());
+                                out.push(Block::RawPassthrough(RawPassthrough {
+                                    latex: node.latex_verbatim().to_string(),
+                                    reason,
+                                }));
+                            }
+                        }
+                    }
                     continue;
                 }
                 if name == "twlistingcaption" {
@@ -1281,7 +2036,7 @@ impl Builder {
                     if groups.len() == 2 {
                         let id = chars_of(groups[1]);
                         if let Some(mut code) = self.input_listings.get(id.trim()).cloned() {
-                            flush(&mut inline_buf, &mut scope_marks, &mut out);
+                            flush(inline_buf, scope_marks, paragraph_start, out);
                             let caption = self.inlines(groups[0]);
                             code.caption = Some(caption).filter(|c| !c.is_empty());
                             out.push(Block::CodeBlock(code));
@@ -1289,19 +2044,43 @@ impl Builder {
                         }
                     }
                 }
+                if name == "onecolumn"
+                    || (name == "twocolumn" && argnlist(node).iter().flatten().next().is_none())
+                {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    if self.article_twocolumn_abstract {
+                        self.article_columns = if name == "onecolumn" { 1 } else { 2 };
+                    }
+                    out.push(Block::ColumnChange(tex2word_ir::ColumnChange {
+                        columns: if name == "onecolumn" { 1 } else { 2 },
+                    }));
+                    continue;
+                }
                 if name == "twocolumn" {
                     // \twocolumn[full-width header]: the optional argument is content
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let leading = leading_flow && out.is_empty();
+                    if leading && has_column_declaration {
+                        if self.article_twocolumn_abstract {
+                            self.article_columns = 2;
+                        }
+                        out.push(Block::ColumnChange(tex2word_ir::ColumnChange {
+                            columns: 2,
+                        }));
+                    }
+                    if !leading {
+                        self.report.warn("twocolumn", "optional header after body content or a column declaration is not fully supported; legacy header content is retained without a guessed persistent section boundary");
+                    }
                     for arg in argnlist(node).iter().flatten() {
                         if let NodeKind::Group { nodelist, .. } = &arg.kind {
-                            let inner = self.blocks(nodelist);
+                            let inner = self.range_scoped_blocks(nodelist);
                             out.extend(inner);
                         }
                     }
                     continue;
                 }
                 if name == "subjclass" {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     let p = self.subjclass(node);
                     out.push(Block::Paragraph(p));
                     continue;
@@ -1309,8 +2088,8 @@ impl Builder {
                 if name == "parbox" {
                     let groups = brace_groups(node);
                     if let Some(last) = groups.last().filter(|g| has_block_content(g)) {
-                        flush(&mut inline_buf, &mut scope_marks, &mut out);
-                        let inner = self.blocks(last);
+                        flush(inline_buf, scope_marks, paragraph_start, out);
+                        let inner = self.range_scoped_blocks(last);
                         out.extend(inner);
                         continue;
                     }
@@ -1318,19 +2097,19 @@ impl Builder {
                 if is_box_wrapper(name) {
                     // box-scaling wrappers are transparent: process their content as
                     // blocks so nested tabulars/minipages survive (\resizebox{w}{h}{X}).
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     if let Some(last) = brace_groups(node).last() {
-                        let inner = self.blocks(last);
+                        let inner = self.range_scoped_blocks(last);
                         out.extend(inner);
                     }
                     continue;
                 }
                 if name == "includegraphics" {
                     // mid-paragraph -> inline image; otherwise a bare Figure
-                    if has_visible(&inline_buf) {
-                        self.inline_node(node, &mut inline_buf);
+                    if has_visible(inline_buf) {
+                        self.inline_node(node, inline_buf);
                     } else {
-                        flush(&mut inline_buf, &mut scope_marks, &mut out);
+                        flush(inline_buf, scope_marks, paragraph_start, out);
                         out.push(Block::Figure(Figure {
                             image: Some(make_image(node)),
                             source: node.latex_verbatim().to_string(),
@@ -1342,59 +2121,91 @@ impl Builder {
                 if name == "bibliographystyle" {
                     let style = chars_of(&group_nodes(node));
                     if !style.is_empty() {
-                        self.bib_style = style;
+                        if let Some(index) = self.active_bib_scope {
+                            self.bib_scopes[index].style = style;
+                        } else {
+                            self.bib_style = style;
+                            self.bibstyle_set = true;
+                        }
                     }
-                    self.bibstyle_set = true;
                     continue;
                 }
                 if name == "nocite" {
                     for key in chars_of(&group_nodes(node)).split(',') {
                         if !pystr::strip(key).is_empty() {
-                            self.nocite_keys.push(pystr::strip(key).to_string());
+                            let key = pystr::strip(key).to_string();
+                            if let Some(index) = self.active_bib_scope {
+                                self.bib_scopes[index].nocite_keys.push(key);
+                            } else {
+                                self.nocite_keys.push(key);
+                            }
                         }
                     }
                     continue;
                 }
                 if name == "bibliography" {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     for n in chars_of(&group_nodes(node)).split(',') {
                         if !pystr::strip(n).is_empty() {
-                            self.bib_files.push(pystr::strip(n).to_string());
+                            self.add_bib_file(pystr::strip(n));
                         }
                     }
-                    out.push(numeric_bibliography());
+                    out.push(self.bibliography_placeholder(font_size_scope(scope_marks)));
                     continue;
                 }
                 if name == "addbibresource" {
                     for n in chars_of(&group_nodes(node)).split(',') {
                         if !pystr::strip(n).is_empty() {
-                            self.bib_files.push(pystr::strip(n).to_string());
+                            self.add_bib_file(pystr::strip(n));
                         }
                     }
                     continue;
                 }
+                if name == "putbib" {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    if let Some(names) = optional_group(node) {
+                        for name in chars_of(names)
+                            .split(',')
+                            .filter(|name| !name.trim().is_empty())
+                        {
+                            self.add_bib_file(name.trim());
+                        }
+                    }
+                    out.push(self.bibliography_placeholder(font_size_scope(scope_marks)));
+                    continue;
+                }
                 if name == "printbibliography" {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
-                    out.push(numeric_bibliography());
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    out.push(self.bibliography_placeholder(font_size_scope(scope_marks)));
                     continue;
                 }
                 if name == "printindex" {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     out.push(Block::Index(Index {}));
                     continue;
                 }
                 if PRINTGLOSSARY_MACROS.contains(&name) {
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
-                    if let Some(g) = self.glossary_list() {
+                    flush(inline_buf, scope_marks, paragraph_start, out);
+                    let options = optional_group(node).map(latex_of).unwrap_or_default();
+                    let fields = super::glossary::fields(&options);
+                    let default_kind = match name {
+                        "printglossary" | "printnoidxglossary" => Some("main"),
+                        "printacronyms" => Some("acronym"),
+                        "printabbreviations" => Some("abbreviations"),
+                        _ => None,
+                    };
+                    let kind = fields.get("type").map(String::as_str).or(default_kind);
+                    self.report.warn(name, "glossary layout is simplified; custom styles, sorting and location lists are not preserved");
+                    if let Some(g) = self.glossary_list(kind) {
                         out.push(g);
                     }
                     continue;
                 }
                 if matches!(name, "blockquote" | "blockcquote" | "foreignblockquote") {
                     // csquotes block quote -> a Quote block (last {} group)
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     let body = match brace_groups(node).last() {
-                        Some(g) => self.blocks(g),
+                        Some(g) => self.range_scoped_blocks(g),
                         None => Vec::new(),
                     };
                     let body = if body.is_empty() {
@@ -1411,7 +2222,7 @@ impl Builder {
                 if name == "epigraph" {
                     // \epigraph{quote}{source} -> a Quote with a right-aligned
                     // italic attribution line underneath
-                    flush(&mut inline_buf, &mut scope_marks, &mut out);
+                    flush(inline_buf, scope_marks, paragraph_start, out);
                     let groups = brace_groups(node);
                     let quote = match groups.first() {
                         Some(g) => self.inlines(g),
@@ -1420,6 +2231,7 @@ impl Builder {
                     let mut blocks = vec![Block::Paragraph(Paragraph {
                         inlines: quote,
                         align: None,
+                        indent: None,
                     })];
                     if groups.len() > 1 {
                         let src = self.inlines(groups[1]);
@@ -1431,6 +2243,7 @@ impl Builder {
                                     kind: "italic".into(),
                                 })],
                                 align: Some("right".into()),
+                                indent: None,
                             }));
                         }
                     }
@@ -1451,15 +2264,45 @@ impl Builder {
                     continue;
                 }
                 if let Some(kind) = emphasis_decl(name) {
+                    // Legacy LaTeX font commands select normalfont before
+                    // their requested axis, unlike the NFSS declarations.
+                    if matches!(name, "bf" | "it" | "sl" | "sc" | "tt") {
+                        scope_marks.push((inline_buf.len(), Mark::NormalFont));
+                    }
                     scope_marks.push((inline_buf.len(), Mark::Emph(kind)));
+                    continue;
+                }
+                if let Some(half_points) = font_size_hp(name) {
+                    scope_marks.push((inline_buf.len(), Mark::FontSize(half_points)));
+                    continue;
+                }
+                let reset = match name {
+                    "normalfont" | "rm" | "sf" => Some(Mark::NormalFont),
+                    "mdseries" => Some(Mark::MediumSeries),
+                    "upshape" => Some(Mark::UprightShape),
+                    "rmfamily" | "sffamily" => Some(Mark::RomanFamily),
+                    _ => None,
+                };
+                if let Some(reset) = reset {
+                    scope_marks.push((inline_buf.len(), reset));
                     continue;
                 }
             }
             // otherwise inline content
-            self.inline_node(node, &mut inline_buf);
+            let previous_typewriter = self.char_typewriter;
+            self.char_typewriter = typewriter_scope(previous_typewriter, scope_marks);
+            if let NodeKind::Group { nodelist, .. } = &node.kind {
+                let range_scope = self.siunitx_ranges.clone();
+                inline_buf.extend(
+                    self.scoped_inlines_with_paragraph_start(nodelist, Some(&mut *paragraph_start)),
+                );
+                self.siunitx_ranges = range_scope;
+            } else {
+                self.inline_node(node, inline_buf);
+                paragraph_start.observe(inline_buf);
+            }
+            self.char_typewriter = previous_typewriter;
         }
-        flush(&mut inline_buf, &mut scope_marks, &mut out);
-        out
     }
 
     pub(crate) fn meta_macro(&mut self, node: &Node) {
@@ -1544,14 +2387,59 @@ impl Builder {
 
     fn heading(&mut self, node: &Node, out: &mut Vec<Block>) {
         let name = node.macroname().unwrap_or("").trim_end_matches('*');
-        let level = section_level(name, self.book_mode).unwrap_or(1);
+        if name == "chapter" {
+            if let Some(warning) = self.chapter_pagination_warning.take() {
+                self.report.warn("chapter-pagination", warning);
+            }
+        }
+        if self.appendix_bibunits && self.in_appendix && name == "chapter" && !has_star(node) {
+            self.appendix_bib_count += 1;
+            let letter = super::bibliography::appendix_letter(self.appendix_bib_count);
+            let prefix = self
+                .appendix_bib_prefix
+                .then(|| format!("{}.", letter.to_uppercase()));
+            self.begin_bib_scope(format!("appendix-{letter}"), prefix);
+        }
+        let committee_section = self.in_thuthesis_committee && name == "section";
+        let level = if committee_section {
+            2
+        } else {
+            section_level(name, self.book_mode).unwrap_or(1)
+        };
+        // A label in the heading argument belongs to this heading, not the
+        // previously emitted target. Establish its slot before reading it.
+        let label = self.label_target(None);
         let inner = self.inlines(&group_nodes(node));
         let inner = clean_inlines(inner, true);
         // \chapter..\subsubsection are numbered by default; starred forms and
         // the run-in \paragraph/\subparagraph are not; \part has its own flag
         let is_part = name == "part";
-        let numbered = !has_star(node) && (is_numbered_section(name) || is_part);
-        let label = self.label_target(None);
+        let numbered =
+            !committee_section && !has_star(node) && (is_numbered_section(name) || is_part);
+        let chapter_style = (name == "chapter")
+            .then_some(self.chapter_heading_style)
+            .flatten();
+        let chapter_label = if numbered && chapter_style.is_some() {
+            self.chapter_count += 1;
+            let number = if self.in_appendix {
+                super::bibliography::appendix_letter(self.chapter_count).to_ascii_uppercase()
+            } else {
+                self.chapter_count.to_string()
+            };
+            Some(if self.in_appendix {
+                format!("Appendix {number}")
+            } else {
+                format!("Chapter {number}")
+            })
+        } else {
+            None
+        };
+        let (chapter_profile, chapter_class_size) = chapter_style.map_or((None, None), |style| {
+            (
+                Some(super::chapter_pagination::NATIVE_CHAPTER_PROFILE.to_string()),
+                Some(style.class_size),
+            )
+        });
         out.push(Block::Heading(Heading {
             level,
             inlines: inner,
@@ -1559,11 +2447,34 @@ impl Builder {
             numbered,
             appendix: self.in_appendix && numbered && !is_part,
             part: is_part,
+            source_command: (name == "chapter").then(|| "chapter".to_string()),
+            page_break_before: name == "chapter" && self.chapter_page_break_before,
+            chapter_profile,
+            chapter_label,
+            chapter_class_size,
+            source_layout: self.pending_heading_owner.take().map(|owner_id| {
+                tex2word_ir::SourceHeadingLayout {
+                    owner_id,
+                    ..Default::default()
+                }
+            }),
         }));
     }
 
     fn math_block(&mut self, verbatim: &str, env: &str, numbered: bool) -> Block {
-        let latex = strip_math_delims(verbatim, env);
+        let (verbatim, opaque) = self.restore_math_conditional_sources(verbatim);
+        let latex = strip_math_delims(&verbatim, env);
+        if opaque {
+            let label = self.label_target(None);
+            return Block::MathBlock(MathBlock {
+                latex,
+                numbered,
+                label,
+                env: env.into(),
+                line_labels: Vec::new(),
+            });
+        }
+        let latex = self.glossary.math(&latex, &mut self.report);
         // Per-line labels, aligned with the lines the math engine renders
         let mut line_labels: Vec<Option<String>> = Vec::new();
         if latex.contains("\\label") {
@@ -1594,7 +2505,310 @@ impl Builder {
         })
     }
 
+    fn restore_math_conditional_sources(&mut self, source: &str) -> (String, bool) {
+        // Math nodes retain verbatim text instead of visiting their child
+        // macros. Restore generated islands here, before the math cascade,
+        // without scanning replacement source for another canonical marker.
+        let bytes = source.as_bytes();
+        let (mut pos, mut copied) = (0usize, 0usize);
+        let mut output = String::new();
+        let mut restored = false;
+        while pos < source.len() {
+            match bytes[pos] {
+                b'%' => {
+                    pos = source[pos..]
+                        .find('\n')
+                        .map_or(source.len(), |offset| pos + offset + 1);
+                }
+                b'\\' => {
+                    let start = pos;
+                    pos += 1;
+                    let name_start = pos;
+                    while bytes
+                        .get(pos)
+                        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+                    {
+                        pos += 1;
+                    }
+                    if pos == name_start {
+                        if let Some(symbol) = source[pos..].chars().next() {
+                            pos += symbol.len_utf8();
+                        }
+                        continue;
+                    }
+                    if &source[name_start..pos] != crate::conditionals::CONDITIONAL_SOURCE_MACRO
+                        || bytes.get(pos) != Some(&b'{')
+                    {
+                        continue;
+                    }
+                    let id_start = pos + 1;
+                    let Some(close) = source[id_start..].find('}') else {
+                        continue;
+                    };
+                    let end = id_start + close + 1;
+                    let Some(raw) = self.conditional_sources.get(&source[id_start..end - 1]) else {
+                        continue;
+                    };
+                    output.push_str(&source[copied..start]);
+                    output.push_str(raw);
+                    copied = end;
+                    pos = end;
+                    restored = true;
+                }
+                _ => {
+                    pos += source[pos..].chars().next().unwrap().len_utf8();
+                }
+            }
+        }
+        output.push_str(&source[copied..]);
+        let latex =
+            crate::conditionals::restore_conditional_sources(&output, &self.conditional_sources);
+        let opaque = restored || latex != output;
+        if opaque {
+            self.report.warn(
+                "conditional-definition-unknown",
+                "command-definition query in math depends on unproven external class or package semantics; preserving the complete original conditional without selecting either branch",
+            );
+        }
+        (latex, opaque)
+    }
+
+    fn conditional_raw(&mut self, node: &Node) -> (String, String) {
+        // Only a literal generated ID may acquire a source binding. Flattening
+        // nested groups or macros here could make a forged marker alias it.
+        let id = match argnlist(node) {
+            [Some(argument)] => group_parts(argument).and_then(|(children, delimiters)| {
+                (delimiters.0 == "{"
+                    && delimiters.1 == "}"
+                    && children
+                        .iter()
+                        .all(|child| matches!(&child.kind, NodeKind::Chars { .. })))
+                .then(|| {
+                    children
+                        .iter()
+                        .map(Node::latex_verbatim)
+                        .collect::<String>()
+                })
+            }),
+            _ => None,
+        };
+        let (latex, reason) = match id.as_deref().and_then(|id| self.conditional_sources.get(id)) {
+            Some(source) => (crate::conditionals::restore_conditional_sources(source, &self.conditional_sources),
+                "command-definition query depends on unproven external class or package semantics; preserving the complete original conditional without selecting either branch".to_string()),
+            None => (node.latex_verbatim().to_string(),
+                "unbound or malformed conditional source marker; preserving literal source without interpreting it".to_string()),
+        };
+        self.report
+            .warn("conditional-definition-unknown", reason.clone());
+        (latex, reason)
+    }
+
+    fn backmatter_raw(&mut self, node: &Node) -> Option<(String, String)> {
+        let id = chars_of(&group_nodes(node));
+        match self.thuthesis_backmatter_calls.get(&id) {
+            Some(call) if matches!(call.title, Ok(None)) => {
+                if self.appendix_bibunits {
+                    self.active_bib_scope = None;
+                }
+                None
+            }
+            Some(call) => Some((
+                call.original.clone(),
+                call.title.as_ref().err().cloned().unwrap_or_else(|| {
+                    "backmatter environment is not supported in this context".into()
+                }),
+            )),
+            None => Some((
+                node.latex_verbatim().into(),
+                "unbound backmatter source marker".into(),
+            )),
+        }
+    }
+
+    fn backmatter(&mut self, node: &Node, out: &mut Vec<Block>) {
+        let options = optional_group(node).map(latex_of).unwrap_or_default();
+        let call = super::thuthesis_backmatter::source_id(&options)
+            .and_then(|id| self.thuthesis_backmatter_calls.get(id))
+            .cloned();
+        let Some(call) = call else {
+            let reason = "backmatter environment lost its audited source binding";
+            self.report.warn("thuthesis-backmatter", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: node.latex_verbatim().into(),
+                reason: reason.into(),
+            }));
+            return;
+        };
+        let spec = call.native_spec();
+        let title = match call.title {
+            Ok(Some(title)) => title,
+            Ok(None) => return,
+            Err(reason) => {
+                self.report.warn("thuthesis-backmatter", reason.clone());
+                out.push(Block::RawPassthrough(RawPassthrough {
+                    latex: call.original,
+                    reason,
+                }));
+                return;
+            }
+        };
+        let Some(spec) = spec else {
+            let reason = "backmatter source command has no exact native profile";
+            self.report.warn("thuthesis-backmatter", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: call.original,
+                reason: reason.into(),
+            }));
+            return;
+        };
+        // Audited backmatter helpers end the appendix reference unit before
+        // body parsing (and comments/resolution before graduate filtering).
+        if self.appendix_bibunits {
+            self.active_bib_scope = None;
+        }
+        if !super::thuthesis_backmatter::supported_nodes(node.nodelist().unwrap_or(&[])) {
+            let reason = "backmatter body contains unsupported nodes or state changes";
+            self.report.warn("thuthesis-backmatter", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: call.original,
+                reason: reason.into(),
+            }));
+            return;
+        }
+        let warnings = self.report.warnings().len();
+        let blocks = self.blocks(node.nodelist().unwrap_or(&[]));
+        if !super::thuthesis_backmatter::supported_blocks(&blocks)
+            || self.report.warnings().len() != warnings
+        {
+            let reason = "backmatter body contains unsupported or unproven native constructs";
+            self.report.warn("thuthesis-backmatter", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: call.original,
+                reason: reason.into(),
+            }));
+            return;
+        }
+        self.report.warn("thuthesis-backmatter-pagination", "audited backmatter page boundaries retained; TeX float-queue flushing is not reproduced");
+        if call.command == super::thuthesis_acknowledgements::COMMAND {
+            self.report.warn("thuthesis-acknowledgements-spacing", "the audited title gap is editable EM SPACE; exact TeX quad width in WPS remains unverified");
+        }
+        out.push(Block::ClassPage(tex2word_ir::ClassPage {
+            profile: spec.profile.into(),
+            source_command: call.command,
+            title: vec![Inline::text(title)],
+            blocks,
+            page_break_before: spec.page_break_before,
+            page_break_after: spec.page_break_after,
+        }));
+    }
+
+    fn committee_raw(&self, node: &Node) -> (String, String) {
+        let id = chars_of(&group_nodes(node));
+        self.thuthesis_committee_calls.get(&id).map_or_else(
+            || (node.latex_verbatim().into(), "unbound committee source marker; retaining source".into()),
+            |call| (call.original.clone(), call.title.as_ref().err().cloned()
+                .unwrap_or_else(|| "committee source cannot be rendered in this context; retaining the whole environment".into())),
+        )
+    }
+
+    fn committee(&mut self, node: &Node, out: &mut Vec<Block>) {
+        let options = optional_group(node).map(latex_of).unwrap_or_default();
+        let call = super::thuthesis_committee::source_id(&options)
+            .and_then(|id| self.thuthesis_committee_calls.get(id))
+            .cloned();
+        let Some(call) = call else {
+            let reason =
+                "committee use has no audited source binding; retaining the whole environment";
+            self.report.warn("committee", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: node.latex_verbatim().into(),
+                reason: reason.into(),
+            }));
+            return;
+        };
+        let title = match call.title {
+            Ok(ref title) => title.clone(),
+            Err(ref reason) => {
+                self.report.warn("committee", reason.clone());
+                out.push(Block::RawPassthrough(RawPassthrough {
+                    latex: call.original,
+                    reason: reason.clone(),
+                }));
+                return;
+            }
+        };
+        let was_committee = self.in_thuthesis_committee;
+        self.in_thuthesis_committee = true;
+        let warnings = self.report.warnings().len();
+        let mut blocks = self.blocks(node.nodelist().unwrap_or(&[]));
+        self.in_thuthesis_committee = was_committee;
+        let checked =
+            super::thuthesis_committee_tables::apply(&call.body, &mut blocks).and_then(|_| {
+                if super::thuthesis_committee::supported_blocks(&blocks)
+                    && self.report.warnings().len() == warnings
+                {
+                    Ok(())
+                } else {
+                    Err("committee body contains unsupported or unproven native constructs".into())
+                }
+            });
+        if let Err(reason) = checked {
+            self.report.warn("committee", reason.clone());
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: call.original,
+                reason,
+            }));
+            return;
+        }
+        self.report.warn("committee-pagination", "audited committee page boundaries retained; parity-dependent blank pages and TeX float-queue flushing are not reproduced");
+        out.push(Block::ClassPage(tex2word_ir::ClassPage {
+            source_command: "committee".into(),
+            profile: "thuthesis-graduate-committee-v1".into(),
+            title: vec![Inline::text(title)],
+            blocks,
+            page_break_before: true,
+            page_break_after: true,
+        }));
+    }
+
     fn environment(&mut self, node: &Node, out: &mut Vec<Block>) {
+        let range_scope = self.siunitx_ranges.clone();
+        self.siunitx_ranges.enter_environment(node);
+        self.environment_in_scope(node, out);
+        self.siunitx_ranges = range_scope;
+    }
+
+    fn environment_in_scope(&mut self, node: &Node, out: &mut Vec<Block>) {
+        if super::siunitx_ranges::bibliography_configuration(node) {
+            let reason = "range configuration across bibliography items is unproven; preserving the complete environment".to_string();
+            self.report.warn("siunitx-range", reason.clone());
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: node.latex_verbatim().to_string(),
+                reason,
+            }));
+            return;
+        }
+        if node.environmentname() == Some("committee") && self.doc_class == "thuthesis" {
+            self.committee(node, out);
+            return;
+        }
+        if node.environmentname() == Some(super::thuthesis_backmatter::NATIVE_ENV)
+            && self.doc_class == "thuthesis"
+        {
+            self.backmatter(node, out);
+            return;
+        }
+        if self.doc_class == "thuthesis"
+            && matches!(node.environmentname(), Some("comments" | "resolution"))
+        {
+            let reason = "generated backmatter environment has no audited source binding; retaining the complete environment";
+            self.report.warn("thuthesis-backmatter", reason);
+            out.push(Block::RawPassthrough(RawPassthrough {
+                latex: node.latex_verbatim().into(),
+                reason: reason.into(),
+            }));
+            return;
+        }
         if self.front_env(node, out) {
             return;
         }
@@ -1602,6 +2816,46 @@ impl Builder {
         let base = name.trim_end_matches('*');
         let starred = name.ends_with('*');
         let nodelist = node.nodelist().unwrap_or(&[]);
+        if base == "bibunit" {
+            if !super::bibliography::unit_is_started(nodelist) {
+                out.extend(self.blocks(nodelist));
+                return;
+            }
+            let previous = self.active_bib_scope;
+            if previous.is_some() {
+                self.report
+                    .warn("bibunit", "nested bibunit environments are unsupported");
+            }
+            self.explicit_bib_count += 1;
+            self.begin_bib_scope(format!("bu{}", self.explicit_bib_count), None);
+            if let Some(style) = optional_group(node) {
+                let style = chars_of(style);
+                if !style.trim().is_empty() {
+                    self.bib_scopes[self.active_bib_scope.unwrap()].style = style;
+                }
+            }
+            out.extend(self.blocks(nodelist));
+            self.active_bib_scope = previous;
+            return;
+        }
+        if base == "subequations" {
+            // An initial label belongs to the parent; labels following a
+            // display belong to that display, exactly as outside the group.
+            let label = self.label_target(None);
+            let parent_target = self.labelable;
+            let blocks = self.blocks(nodelist);
+            self.labelable = parent_target;
+            out.push(Block::EquationGroup(EquationGroup { label, blocks }));
+            return;
+        }
+        if name == "widetext" {
+            out.push(Block::LayoutRegion(LayoutRegion {
+                blocks: self.blocks(nodelist),
+                source_environment: name.into(),
+                columns: 1,
+            }));
+            return;
+        }
         if is_math_env(base) {
             let numbered = !is_unnumbered_math_env(base) && !starred;
             let b = self.math_block(&verbatim_inner(node), base, numbered);
@@ -1613,14 +2867,29 @@ impl Builder {
             out.push(l);
             return;
         }
-        if matches!(base, "figure" | "wrapfigure" | "sidewaysfigure") {
-            self.figure(node, out, starred);
+        if matches!(
+            base,
+            "figure" | "wrapfigure" | "sidewaysfigure" | "marginfigure" | "teaserfigure"
+        ) {
+            if base == "marginfigure" {
+                self.report.warn(
+                    name,
+                    "margin figure placement degraded to a body figure; side-margin positioning and optional vertical offset are not preserved",
+                );
+            }
+            self.figure(node, out, starred || base == "teaserfigure");
             return;
         }
         if matches!(
             base,
-            "table" | "wraptable" | "sidewaystable" | "threeparttable"
+            "table" | "wraptable" | "sidewaystable" | "threeparttable" | "margintable"
         ) {
+            if base == "margintable" {
+                self.report.warn(
+                    name,
+                    "margin table placement degraded to a body table; side-margin positioning and optional vertical offset are not preserved",
+                );
+            }
             self.table_float(node, out, starred || base == "sidewaystable");
             return;
         }
@@ -1686,8 +2955,39 @@ impl Builder {
             return;
         }
         if base == "abstract" {
-            let blocks = self.blocks(nodelist);
-            self.meta.abstract_ = Some(blocks);
+            if self.doc_class == "thuthesis" {
+                if let Some(reason) = self.thuthesis_abstract_warning.take() {
+                    self.report.warn("thuthesis-abstract-semantics", format!(
+                        "{reason}; preserving each source abstract block without guessing its title or pagination"
+                    ));
+                }
+                let blocks = self.thuthesis_abstract_blocks(nodelist, starred);
+                out.push(Block::AbstractSection(AbstractSection {
+                    source_environment: if starred { "abstract*" } else { "abstract" }.into(),
+                    title: self
+                        .thuthesis_abstract_semantics
+                        .then(|| vec![Inline::text(if starred { "Abstract" } else { "摘 要" })]),
+                    blocks,
+                    page_break_before: self.thuthesis_abstract_semantics,
+                }));
+            } else if name == "abstract"
+                && self.article_twocolumn_abstract
+                && self.article_columns == 2
+            {
+                let blocks = self.blocks(nodelist);
+                out.push(Block::AbstractSection(AbstractSection {
+                    source_environment: "abstract".into(),
+                    title: Some(vec![Inline::text("Abstract")]),
+                    blocks,
+                    page_break_before: false,
+                }));
+            } else {
+                let blocks = self.blocks(nodelist);
+                self.meta
+                    .abstract_
+                    .get_or_insert_with(Vec::new)
+                    .extend(blocks);
+            }
             return;
         }
         if matches!(base, "center" | "flushleft" | "flushright" | "minipage")
@@ -1789,6 +3089,7 @@ impl Builder {
                         Block::Paragraph(Paragraph {
                             inlines: lead,
                             align: None,
+                            indent: None,
                         }),
                     ),
                 }
@@ -1818,21 +3119,34 @@ impl Builder {
                 }
             }
             let mut keywords = Vec::new();
-            for (i, part) in parts.iter().enumerate() {
-                if i > 0 {
+            for part in &parts {
+                let inl = clean_inlines(self.inlines(part), true);
+                if inl.is_empty() {
+                    continue;
+                }
+                if !keywords.is_empty() {
                     keywords.push(Inline::text("; "));
                 }
-                let inl = self.inlines(part);
                 keywords.extend(inl);
             }
-            self.meta.keywords = Some(clean_inlines(keywords, true));
+            self.meta.keywords = Some(clean_inlines(keywords, true)).filter(|k| !k.is_empty());
             return;
         }
         // Otherwise treat the unknown environment as a transparent wrapper
-        self.report.warn(
-            name,
-            format!("unknown environment {name}: treated as transparent"),
-        );
+        if name == "resume" && self.doc_class == "thuthesis" && self.thuthesis_pages.is_some() {
+            // The complete audited class starts resume with \thu@chapter*.
+            // Its break belongs here, not to the preceding statement command.
+            out.push(Block::PageBreak(tex2word_ir::PageBreak {
+                kind: "newpage".into(),
+            }));
+            self.report.warn(name,
+                "audited thuthesis resume starts on a new page; its class-generated heading and formatting remain unsupported, and its body is treated as transparent");
+        } else {
+            self.report.warn(
+                name,
+                format!("unknown environment {name}: treated as transparent"),
+            );
+        }
         let blocks = self.blocks(nodelist);
         out.extend(blocks);
     }
@@ -1943,26 +3257,44 @@ impl Builder {
         let mut key: Option<String> = None;
         let mut buf: Vec<Node> = Vec::new();
         let mut order: i64 = 0;
-        let flush_item =
-            |b: &mut Self, key: &Option<String>, buf: &mut Vec<Node>, order: &mut i64| {
-                if let Some(k) = key {
-                    let inl = b.inlines(buf);
-                    let text = inlines_to_text_with(&inl, &|i| b.footmark_content(i));
-                    *order += 1;
-                    let mut fields = Dict::new();
-                    fields.insert("note", Value::Str(text));
-                    fields.insert("_order", Value::Int(*order));
-                    b.thebib_items.insert(
-                        k.clone(),
-                        CSLItem {
-                            id: k.clone(),
-                            item_type: "document".into(),
-                            csl_fields: fields,
-                        },
-                    );
+        let flush_item = |b: &mut Self,
+                          key: &Option<String>,
+                          buf: &mut Vec<Node>,
+                          order: &mut i64| {
+            if let Some(k) = key {
+                let inl = b.inlines(buf);
+                let text = tex2word_bib::render::formatted_inlines_text(&inl)
+                    .map(|text| pystr::collapse_ws(&text))
+                    .unwrap_or_else(|| inlines_to_text_with(&inl, &|i| b.footmark_content(i)));
+                *order += 1;
+                let mut fields = Dict::new();
+                fields.insert("note", Value::Str(text));
+                fields.insert("_order", Value::Int(*order));
+                let mut item = CSLItem {
+                    id: k.clone(),
+                    item_type: "document".into(),
+                    csl_fields: fields,
+                    ..CSLItem::default()
+                };
+                let formatted = super::bibliography::keep_formatted(inl, &item, false);
+                if formatted.is_none() {
+                    b.report.warn(r"\bibliography", format!(
+                            "entry '{k}': native inline formatting could not be preserved safely; the authoritative plain reference was retained",
+                        ));
                 }
-                buf.clear();
-            };
+                item.formatted_inlines = formatted.filter(|inlines| {
+                    inlines
+                        .iter()
+                        .any(|inline| !matches!(inline, Inline::Text(_)))
+                });
+                if let Some(index) = b.active_bib_scope {
+                    b.bib_scopes[index].inline_items.insert(k.clone(), item);
+                } else {
+                    b.thebib_items.insert(k.clone(), item);
+                }
+            }
+            buf.clear();
+        };
         for child in node.nodelist().unwrap_or(&[]) {
             if child.macroname() == Some("bibitem") {
                 flush_item(self, &key, &mut buf, &mut order);
@@ -1972,10 +3304,10 @@ impl Builder {
             }
         }
         flush_item(self, &key, &mut buf, &mut order);
-        numeric_bibliography()
+        self.bibliography_placeholder(None)
     }
 
-    fn list(&mut self, node: &Node, ordered: bool, description: bool) -> Block {
+    pub(crate) fn list(&mut self, node: &Node, ordered: bool, description: bool) -> Block {
         let mut items: Vec<ListItem> = Vec::new();
         let mut current: Vec<Node> = Vec::new();
         let mut term: Option<Vec<Inline>> = None;
@@ -2003,8 +3335,12 @@ impl Builder {
                 term = self.item_term(child);
             } else if started {
                 current.push(child.clone());
+            } else {
+                // Declarations before the first item belong to the list's
+                // environment scope, not to a separate synthetic item.
+                self.siunitx_ranges.observe(child);
             }
-            // content before the first \item is discarded
+            // Other content before the first \item is discarded
         }
         if started {
             flush_item(self, &mut items, &mut current, &mut term);
@@ -2030,7 +3366,33 @@ impl Builder {
         None
     }
 
+    /// An inline native body block does not implement a TeX float queue.
+    /// Read the request from the parsed optional argument, rather than
+    /// silently treating different placement requests as equivalent layout.
+    fn warn_float_placement(&mut self, node: &Node, top_table_candidate: bool) {
+        let Some(environment @ ("figure" | "figure*" | "table" | "table*")) =
+            node.environmentname()
+        else {
+            return;
+        };
+        let request = optional_group(node)
+            .map(|nodes| format!("[{}]", latex_of(nodes)))
+            .unwrap_or_else(|| " (class/package default placement)".into());
+        let handling = if top_table_candidate {
+            "a root-flow table[t] request is retained and scheduled only as the first table in a titled two-column document with an abstract and non-section-relative table numbering; other float queue placement is not evaluated"
+        } else if environment.ends_with('*') {
+            "document-body spanning floats are deferred in source order only when a later root-flow clearpage exists; otherwise they retain source order; exact [t]/[b] placement and nested float scheduling are not evaluated"
+        } else {
+            "placement degraded to source-order body content; TeX float position selection and queue scheduling are not evaluated"
+        };
+        self.report.warn(
+            "float-placement",
+            format!("{environment}{request}: {handling}"),
+        );
+    }
+
     fn figure(&mut self, node: &Node, out: &mut Vec<Block>, spanning: bool) {
+        self.warn_float_placement(node, false);
         let nodelist = node.nodelist().unwrap_or(&[]);
         let mut fig = Figure {
             image: None,
@@ -2042,6 +3404,33 @@ impl Builder {
         // leading caption-only entry)
         let mut panels: Vec<Panel> = Vec::new();
         self.collect_figure_parts(nodelist, &mut fig, Some(&mut panels));
+        // ACM's Description is accessibility metadata for the whole float,
+        // not caption prose. Keep it on every represented graphic even when
+        // the command precedes includegraphics or the float has panels.
+        if let Some(description) = self.figure_description(nodelist) {
+            if let Some(image) = &mut fig.image {
+                image.alt = description.clone();
+            }
+            for image in panels.iter_mut().filter_map(|panel| panel.image.as_mut()) {
+                image.alt = description.clone();
+            }
+            for image in fig
+                .subfigures
+                .iter_mut()
+                .filter_map(|sub| sub.image.as_mut())
+            {
+                // A subfigure's own Description takes precedence.
+                if image.alt == image.path {
+                    image.alt = description.clone();
+                }
+            }
+            if fig.image.is_none() && fig.subfigures.iter().all(|sub| sub.image.is_none()) {
+                self.report.warn(
+                    "Description",
+                    "figure description has no native image target; preserved in figure source/body instead of image alternative text",
+                );
+            }
+        }
         if has_opaque_env(&fig.source) && fig.subfigures.is_empty() {
             // Saveboxes and local drawing-command definitions may contain
             // includegraphics too. They are inputs to the drawing, not
@@ -2261,6 +3650,63 @@ impl Builder {
         }
     }
 
+    /// A float-wide ACM Description, excluding nested subfigures and drawings.
+    fn figure_description(&mut self, nodes: &[Node]) -> Option<String> {
+        fn description_text(inlines: &[Inline]) -> String {
+            let mut text = String::new();
+            for inline in inlines {
+                match inline {
+                    Inline::Text(node) => text.push_str(&node.value),
+                    Inline::Math(node) => text.push_str(&node.latex),
+                    Inline::RawInline(node) => text.push_str(&node.latex),
+                    Inline::Ref(node) => text.push_str(&format!("\\ref{{{}}}", node.key)),
+                    Inline::Cite(node) => text.push_str(
+                        &node
+                            .rendered
+                            .clone()
+                            .unwrap_or_else(|| format!("\\cite{{{}}}", node.keys.join(","))),
+                    ),
+                    Inline::LineBreak(_) => text.push(' '),
+                    _ => {
+                        if let Some(children) = inline.inlines() {
+                            text.push_str(&description_text(children));
+                        }
+                    }
+                }
+            }
+            pystr::collapse_ws(&text)
+        }
+        let mut descriptions = Vec::new();
+        for node in nodes {
+            match &node.kind {
+                NodeKind::Macro { macroname, .. } if macroname == "Description" => {
+                    let inlines = self.inlines(&group_nodes(node));
+                    descriptions.push(description_text(&inlines));
+                }
+                NodeKind::Group { nodelist, .. } => {
+                    if let Some(description) = self.figure_description(nodelist) {
+                        descriptions.push(description);
+                    }
+                }
+                NodeKind::Environment {
+                    environmentname,
+                    nodelist,
+                    ..
+                } if environmentname.trim_end_matches('*') != "subfigure"
+                    && !OPAQUE_ENVS.contains(&environmentname.trim_end_matches('*')) =>
+                {
+                    if let Some(description) = self.figure_description(nodelist) {
+                        descriptions.push(description);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (!descriptions.is_empty())
+            .then(|| descriptions.join(" "))
+            .filter(|text| !text.is_empty())
+    }
+
     /// Walk a figure body, pulling out the parent image/caption/label and any
     /// subfigures; top-level parts are also recorded into `panels`.
     fn collect_figure_parts(
@@ -2300,6 +3746,10 @@ impl Builder {
                     }
                     "subfloat" | "subfigure" => {
                         let s = self.subfigure_from_macro(child);
+                        fig.subfigures.push(s);
+                    }
+                    "subcaptionbox" => {
+                        let s = self.subfigure_from_captionbox(child);
                         fig.subfigures.push(s);
                     }
                     "includegraphics" => {
@@ -2360,6 +3810,12 @@ impl Builder {
                 _ => {}
             }
         }
+        if let (Some(image), Some(description)) = (
+            sub.image.as_mut(),
+            self.figure_description(node.nodelist().unwrap_or(&[])),
+        ) {
+            image.alt = description;
+        }
         sub
     }
 
@@ -2399,6 +3855,49 @@ impl Builder {
         sub
     }
 
+    fn subfigure_from_captionbox(&mut self, node: &Node) -> SubFigure {
+        // \subcaptionbox[short]{caption}[width][inner-pos]{content}.
+        // The two mandatory groups own the caption and image respectively;
+        // the optional layout arguments are not part of either caption.
+        let mandatory: Vec<&[Node]> = argnlist(node)
+            .iter()
+            .flatten()
+            .filter_map(group_parts)
+            .filter(|(_, delimiters)| delimiters.0 == "{")
+            .map(|(nodes, _)| nodes)
+            .collect();
+        let saved_target = self.labelable;
+        let mut sub = SubFigure {
+            label: self.label_target(None),
+            ..SubFigure::default()
+        };
+        if let Some(caption) = mandatory.first() {
+            sub.caption = Some(self.inlines(caption));
+        }
+        if let Some(content) = mandatory.get(1) {
+            for child in walk_macros(content) {
+                match child.macroname() {
+                    Some("includegraphics") => sub.image = Some(make_image(child)),
+                    Some("label") => self.set_label(&chars_of(&group_nodes(child))),
+                    _ => {}
+                }
+            }
+            if let (Some(image), Some(description)) =
+                (sub.image.as_mut(), self.figure_description(content))
+            {
+                image.alt = description;
+            }
+        }
+        self.labelable = saved_target;
+        if has_star(node) {
+            self.report.warn(
+                "subcaptionbox*",
+                "unnumbered subcaptionbox is rendered with a native lettered subcaption; unnumbered caption formatting is not preserved",
+            );
+        }
+        sub
+    }
+
     fn table_float(&mut self, node: &Node, out: &mut Vec<Block>, spanning: bool) {
         // Pull the float's own caption/label, then process the rest as blocks --
         // which descends \resizebox/\scalebox and minipage so nested tabulars (a
@@ -2413,6 +3912,7 @@ impl Builder {
             })
             .collect();
         if panels.len() >= 2 {
+            self.warn_float_placement(node, false);
             self.table_panels(node, &panels, out, spanning);
             return;
         }
@@ -2421,10 +3921,21 @@ impl Builder {
         let mut label: Option<String> = None;
         let mut content: Vec<Node> = Vec::new();
         let mut font_size = None;
+        let mut table_alignment = None;
+        let mut table_alignments = Vec::new();
         for child in &unwrap_table_layout(node.nodelist().unwrap_or(&[])) {
             if let Some(size) = child.macroname().and_then(font_size_hp) {
                 font_size = Some(size);
                 continue;
+            }
+            match child.macroname() {
+                Some("centering") => table_alignment = Some("center".to_string()),
+                Some("raggedright") => table_alignment = Some("left".to_string()),
+                Some("raggedleft") => table_alignment = Some("right".to_string()),
+                _ => {}
+            }
+            if child.environmentname().is_some_and(is_tabular_env) {
+                table_alignments.push(table_alignment.clone());
             }
             match child.macroname() {
                 Some("caption") => {
@@ -2454,6 +3965,22 @@ impl Builder {
             }
         }
         let mut sub_blocks = self.blocks(&content);
+        // Only directly observed tabulars can inherit the float's current
+        // declaration. A later centering command must not retroactively move
+        // an earlier table, and nested unsupported wrappers are not guessed.
+        if sub_blocks
+            .iter()
+            .filter(|block| matches!(block, Block::Table(_)))
+            .count()
+            == table_alignments.len()
+        {
+            let mut alignments = table_alignments.into_iter();
+            for block in &mut sub_blocks {
+                if let Block::Table(table) = block {
+                    table.align = alignments.next().flatten();
+                }
+            }
+        }
         if let Some(half_points) = font_size {
             for block in &mut sub_blocks {
                 if let Block::Table(table) = block {
@@ -2461,6 +3988,13 @@ impl Builder {
                 }
             }
         }
+        let requested_top = node.environmentname() == Some("table")
+            && optional_group(node).is_some_and(|nodes| latex_of(nodes).trim() == "t");
+        let top_table_candidate = self.block_nesting == 1
+            && requested_top
+            && sub_blocks.len() == 1
+            && matches!(sub_blocks.first(), Some(Block::Table(_)));
+        self.warn_float_placement(node, top_table_candidate);
         let Some(first) = sub_blocks.iter().position(|b| matches!(b, Block::Table(_))) else {
             self.report.warn("table", "table float without tabular");
             out.push(Block::RawPassthrough(RawPassthrough {
@@ -2476,6 +4010,9 @@ impl Builder {
             t.caption_numbered = caption_numbered;
             t.label = slot;
             t.spanning = spanning;
+            if top_table_candidate {
+                t.float_placement = Some("t".into());
+            }
         }
         out.extend(sub_blocks);
     }
@@ -2566,6 +4103,7 @@ impl Builder {
                         Block::Paragraph(Paragraph {
                             inlines: inl,
                             align: Some("center".into()),
+                            indent: None,
                         }),
                     );
                 }
@@ -2832,6 +4370,7 @@ impl Builder {
         let (mut shade, mut cell_nodes) = self.strip_cellcolor(cell_nodes);
         let mut align = align.to_string();
         let (mut colspan, mut rowspan) = (1, 1);
+        let mut vertical_align = None;
         let mut preamble_marks = Vec::new();
         // Peel \multicolumn / \multirow wrappers (they nest in either order)
         let mut peeled = true;
@@ -2867,16 +4406,22 @@ impl Builder {
                     next = Some(rest);
                     break;
                 }
-                if name == "multirow" && groups.len() >= 2 {
-                    // \multirow{n}{width}{content}: span from the first group,
-                    // content from the last; a negative span can't merge
-                    let span = int_or_default(&chars_of(groups[0]), 1);
-                    if span > 1 {
-                        rowspan = span;
+                if name == "multirow" {
+                    // A wrapper cannot discard neighbouring authored cell text.
+                    let isolated = cell_nodes.iter().all(|other| std::ptr::eq(other, m)
+                        || matches!(&other.kind, NodeKind::Chars { chars } if chars.trim().is_empty())
+                        || matches!(other.kind, NodeKind::Comment { .. }));
+                    if isolated {
+                        if let Ok((span, position, content)) = multirow_parts(m) {
+                            rowspan = span;
+                            vertical_align = Some(position.into());
+                            let (inner_shade, rest) = self.strip_cellcolor(content);
+                            shade = shade.filter(|s| !s.is_empty()).or(inner_shade);
+                            next = Some(rest);
+                        }
                     }
-                    let (inner_shade, rest) = self.strip_cellcolor(groups[groups.len() - 1]);
-                    shade = shade.filter(|s| !s.is_empty()).or(inner_shade);
-                    next = Some(rest);
+                    // The normal inline fallback retains the complete parsed
+                    // macro and diagnoses it if the native subset is unproven.
                     break;
                 }
             }
@@ -2885,7 +4430,7 @@ impl Builder {
                 peeled = true;
             }
         }
-        let mut blocks = self.blocks(&cell_nodes);
+        let mut blocks = self.range_scoped_blocks(&cell_nodes);
         for block in &mut blocks {
             if let Block::Paragraph(paragraph) = block {
                 for kind in preamble_marks.iter().rev() {
@@ -2901,6 +4446,7 @@ impl Builder {
             colspan,
             rowspan,
             align,
+            vertical_align,
             shade,
             border_bottom: false,
         }
@@ -2928,31 +4474,102 @@ fn apply_table_font_size(table: &mut Table, half_points: i64) {
     }
 }
 
+/// Apply declarations without ending their TeX scope. Used by paragraph
+/// flush and by a bare group's closing boundary on its buffered tail.
+fn apply_marks(inline_buf: &mut Vec<Inline>, scope_marks: &[(usize, Mark)]) {
+    if scope_marks.is_empty() {
+        return;
+    }
+    #[derive(Default)]
+    struct Style {
+        color: Option<String>,
+        bold: bool,
+        shape: Option<&'static str>,
+        typewriter: bool,
+        size: Option<i64>,
+    }
+    impl Style {
+        fn change(&mut self, mark: &Mark) {
+            match mark {
+                Mark::Color(color) => self.color = color.clone().filter(|color| !color.is_empty()),
+                Mark::Emph("bold") => self.bold = true,
+                Mark::Emph("typewriter") => self.typewriter = true,
+                Mark::Emph(kind) => self.shape = Some(kind),
+                Mark::FontSize(size) => self.size = (*size != 20).then_some(*size),
+                Mark::NormalFont => {
+                    self.bold = false;
+                    self.shape = None;
+                    self.typewriter = false;
+                }
+                Mark::MediumSeries => self.bold = false,
+                Mark::UprightShape => self.shape = None,
+                Mark::RomanFamily => self.typewriter = false,
+            }
+        }
+
+        fn append(&self, segment: &[Inline], out: &mut Vec<Inline>) {
+            if segment.is_empty() {
+                return;
+            }
+            let mut inlines = segment.to_vec();
+            for kind in [
+                self.typewriter.then_some("typewriter"),
+                self.shape,
+                self.bold.then_some("bold"),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                inlines = vec![Inline::Emphasis(Emphasis {
+                    inlines,
+                    kind: kind.into(),
+                })];
+            }
+            if let Some(half_points) = self.size {
+                inlines = vec![Inline::FontSize(FontSize {
+                    inlines,
+                    half_points,
+                })];
+            }
+            if let Some(fg) = &self.color {
+                inlines = vec![Inline::Colored(Colored {
+                    inlines,
+                    fg: Some(fg.clone()),
+                    bg: None,
+                })];
+            }
+            out.extend(inlines);
+        }
+    }
+
+    // Materialize disjoint runs in source order. Nesting the complete suffix
+    // for every declaration would make a later font/color reset inherit the
+    // earlier wrapper, including after a paragraph boundary.
+    let original = std::mem::take(inline_buf);
+    let mut style = Style::default();
+    let mut cursor = 0;
+    for (start, mark) in scope_marks {
+        let start = (*start).min(original.len());
+        style.append(&original[cursor..start], inline_buf);
+        style.change(mark);
+        cursor = start;
+    }
+    style.append(&original[cursor..], inline_buf);
+}
+
 /// Flush the buffered inline run into a paragraph, applying any block-level
 /// declaration scopes (`\color{c}` / `\bfseries` used unbraced).
-fn flush(inline_buf: &mut Vec<Inline>, scope_marks: &mut Vec<(usize, Mark)>, out: &mut Vec<Block>) {
-    for (idx, mark) in scope_marks.drain(..).rev() {
-        if idx >= inline_buf.len() {
-            continue;
-        }
-        match mark {
-            Mark::Color(Some(fg)) if !fg.is_empty() => {
-                let seg = inline_buf.split_off(idx);
-                inline_buf.push(Inline::Colored(Colored {
-                    inlines: seg,
-                    fg: Some(fg),
-                    bg: None,
-                }));
-            }
-            Mark::Emph(kind) => {
-                let seg = inline_buf.split_off(idx);
-                inline_buf.push(Inline::Emphasis(Emphasis {
-                    inlines: seg,
-                    kind: kind.into(),
-                }));
-            }
-            Mark::Color(_) => {}
-        }
+fn flush(
+    inline_buf: &mut Vec<Inline>,
+    scope_marks: &mut [(usize, Mark)],
+    paragraph_start: &mut ParagraphStart,
+    out: &mut Vec<Block>,
+) {
+    let indent = std::mem::take(paragraph_start).indent;
+    apply_marks(inline_buf, scope_marks);
+    // A paragraph ends here; declarations remain active until group exit.
+    for (start, _) in scope_marks.iter_mut() {
+        *start = 0;
     }
     if has_visible(inline_buf) {
         let cleaned = clean_inlines(inline_buf.clone(), true);
@@ -2960,17 +4577,64 @@ fn flush(inline_buf: &mut Vec<Inline>, scope_marks: &mut Vec<(usize, Mark)>, out
             out.push(Block::Paragraph(Paragraph {
                 inlines: cleaned,
                 align: None,
+                indent,
             }));
         }
     }
     inline_buf.clear();
 }
 
+/// State belongs to one buffered paragraph, never to the document builder.
+#[derive(Clone, Copy)]
+struct FlowMode {
+    has_column_declaration: bool,
+    leading_flow: bool,
+}
+
+#[derive(Default)]
+struct ParagraphStart {
+    indent: Option<bool>,
+    started: bool,
+}
+
+impl ParagraphStart {
+    fn continue_after_display(&mut self) {
+        self.indent = Some(false);
+        self.started = true;
+    }
+
+    fn command(&mut self, name: &str) {
+        if !self.started {
+            self.indent = Some(name == "indent");
+            self.started = true;
+        }
+    }
+
+    fn observe(&mut self, inlines: &[Inline]) {
+        self.started = self.started || inlines.iter().any(paragraph_start_content);
+    }
+}
+
+fn paragraph_start_content(inline: &Inline) -> bool {
+    match inline {
+        Inline::Text(text) => !pystr::strip(&text.value).is_empty(),
+        Inline::Emphasis(span) => span.inlines.iter().any(paragraph_start_content),
+        Inline::Colored(span) => span.inlines.iter().any(paragraph_start_content),
+        Inline::FontSize(span) => span.inlines.iter().any(paragraph_start_content),
+        Inline::Comment(_) | Inline::IndexEntry(_) => false,
+        _ => true,
+    }
+}
+
 /// Any inline that isn't whitespace-only text.
 fn has_visible(inlines: &[Inline]) -> bool {
-    inlines
-        .iter()
-        .any(|x| !matches!(x, Inline::Text(t) if pystr::strip(&t.value).is_empty()))
+    inlines.iter().any(|inline| match inline {
+        Inline::Text(text) => !pystr::strip(&text.value).is_empty(),
+        Inline::Emphasis(span) => has_visible(&span.inlines),
+        Inline::Colored(span) => has_visible(&span.inlines),
+        Inline::FontSize(span) => has_visible(&span.inlines),
+        _ => true,
+    })
 }
 
 fn inline_special(spec: &str, out: &mut Vec<Inline>) {
@@ -3004,6 +4668,7 @@ fn numeric_bibliography() -> Block {
     Block::Bibliography(Bibliography {
         entries: Vec::new(),
         style: "numeric".into(),
+        ..Bibliography::default()
     })
 }
 
@@ -3057,5 +4722,93 @@ fn upper_first(s: &str) -> String {
     match chars.next() {
         Some(c) => c.to_uppercase().chain(chars).collect(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod class_page_slot_tests {
+    use super::*;
+    use tex2word_ir::ClassPage;
+
+    #[test]
+    fn class_page_slots_recurse_into_title_nested_pages_and_table_cell_targets() {
+        let mut builder = Builder::new(ConversionReport::new());
+        let unclaimed = builder.label_target(None);
+        let labelled = builder.label_target(None);
+        builder.set_label("sec:cell");
+        builder.set_label("sec:cell-alias");
+        builder
+            .footmarks
+            .push(Some(vec![Inline::text("Resolved title note.")]));
+        builder.footmark_fallbacks.push(None);
+        let mut blocks = vec![Block::ClassPage(ClassPage {
+            title: vec![Inline::Emphasis(Emphasis {
+                kind: "bold".into(),
+                inlines: vec![Inline::Footnote(Footnote {
+                    inlines: vec![Inline::RawInline(RawInline {
+                        latex: format!("{FOOT_SLOT}{}:0", builder.id),
+                        ..Default::default()
+                    })],
+                    ..Default::default()
+                })],
+            })],
+            blocks: vec![Block::ClassPage(ClassPage {
+                blocks: vec![
+                    Block::Heading(Heading {
+                        label: unclaimed,
+                        ..Default::default()
+                    }),
+                    Block::Table(Table {
+                        rows: vec![TableRow {
+                            cells: vec![TableCell {
+                                blocks: vec![Block::Heading(Heading {
+                                    label: labelled,
+                                    ..Default::default()
+                                })],
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            })],
+            ..Default::default()
+        })];
+        builder.resolve_blocks(&mut blocks);
+        let Block::ClassPage(outer) = &blocks[0] else {
+            unreachable!()
+        };
+        let Inline::Emphasis(span) = &outer.title[0] else {
+            unreachable!()
+        };
+        let Inline::Footnote(note) = &span.inlines[0] else {
+            unreachable!()
+        };
+        assert_eq!(note.inlines, [Inline::text("Resolved title note.")]);
+        let Block::ClassPage(inner) = &outer.blocks[0] else {
+            unreachable!()
+        };
+        let Block::Heading(unclaimed) = &inner.blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(unclaimed.label, None);
+        let Block::Table(table) = &inner.blocks[1] else {
+            unreachable!()
+        };
+        let Block::Heading(labelled) = &table.rows[0].cells[0].blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(labelled.label.as_deref(), Some("sec:cell"));
+        assert_eq!(
+            builder
+                .label_aliases
+                .get("sec:cell-alias")
+                .map(String::as_str),
+            Some("sec:cell")
+        );
+        assert!(!format!("{blocks:?}").contains("t2w-label:"));
+        assert!(!format!("{blocks:?}").contains("t2w-foot:"));
     }
 }

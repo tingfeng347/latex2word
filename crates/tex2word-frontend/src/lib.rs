@@ -6,6 +6,7 @@ pub mod colors;
 pub mod conditionals;
 pub mod counters;
 pub mod docx_reader;
+pub mod heading_layout;
 mod input_listings;
 pub mod latexml;
 pub mod macros;

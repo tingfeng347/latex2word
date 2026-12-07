@@ -48,6 +48,26 @@ First & 1 & 2\\
 }
 
 #[test]
+fn float_alignment_is_scoped_to_each_observed_tabular() {
+    for (declaration, expected) in [
+        ("\\centering", "center"),
+        ("\\raggedright", "left"),
+        ("\\raggedleft", "right"),
+    ] {
+        let table = parse_table(&format!(
+            r"\begin{{table}}{declaration}\begin{{tabular}}{{c}}Value\\\end{{tabular}}\end{{table}}"
+        ));
+        assert_eq!(table.align.as_deref(), Some(expected));
+    }
+    let table =
+        parse_table(r"\begin{table}\begin{tabular}{c}Value\\\end{tabular}\centering\end{table}");
+    assert!(
+        table.align.is_none(),
+        "a declaration after the tabular must not move it"
+    );
+}
+
+#[test]
 fn wide_tabular_produces_an_editable_table() {
     let table = parse_table(
         r"\begin{table*}

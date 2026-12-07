@@ -9,17 +9,20 @@ use std::collections::HashMap;
 use tex2word_ir::crossref::{figure_bookmark, sanitize_bookmark};
 use tex2word_ir::pyos;
 use tex2word_ir::pystr;
+use tex2word_ir::walk::{self, NodeRef};
 use tex2word_ir::{
-    Algorithm, Bibliography, Block, CSLItem, Cite, CodeBlock, Comment, ConversionReport, Dict,
-    Document, DocumentMeta, Emphasis, Endnote, Figure, Footnote, Heading, Image, Inline, ItemList,
-    Link, ListItem, Math, MathBlock, Paragraph, Quote, Ref, Table, TableCell, TableOfContents,
-    Text, Theorem,
+    AbstractSection, Algorithm, Bibliography, Block, CSLItem, Cite, ClassPage, CodeBlock, Comment,
+    ConversionReport, Dict, Document, DocumentMeta, Emphasis, Endnote, EquationGroup, Figure,
+    Footnote, Heading, Image, Inline, ItemList, LayoutRegion, Link, ListItem, Math, MathBlock,
+    Paragraph, Quote, Ref, Table, TableCell, TableOfContents, Text, Theorem,
 };
 use tex2word_math::cascade::{ImageMathRenderer, MathCascade, MathResult};
+use tex2word_math::SymbolStyleContext;
+use tex2word_ooxml::symbol_font::{is_symbol_glyph, SYMBOL_FONT};
 use tex2word_ooxml::xml::{el, preserve_space, qn, serialize, sub, text_el, Element, XmlError};
 
 use crate::package::{
-    BULLET_NUM_ID, FIRST_LIST_NUM_ID, HEADING_APPENDIX_NUM_ID, HEADING_NUM_ID, PART_NUM_ID,
+    ListNumbering, FIRST_LIST_NUM_ID, HEADING_APPENDIX_NUM_ID, HEADING_NUM_ID, PART_NUM_ID,
 };
 use crate::{fields, images, raster, tikz, zotero};
 
@@ -44,7 +47,7 @@ fn toc_spec(kind: &str) -> (&'static str, &'static str) {
     match kind {
         "figures" => ("List of Figures", "TOC \\h \\z \\c \"Figure\""),
         "tables" => ("List of Tables", "TOC \\h \\z \\c \"Table\""),
-        _ => ("Contents", "TOC \\o \"1-3\" \\h \\z \\u"),
+        _ => ("Contents", crate::templates::CONTENTS_TOC_CODE),
     }
 }
 
@@ -54,6 +57,32 @@ const IMAGE_REL_TYPE: &str =
 /// `w:sdt` tags marking regions for faithful round-trip recovery.
 pub const BIB_SDT_TAG: &str = "tex2word:bibliography";
 pub const FIG_SDT_TAG: &str = "tex2word:figure";
+/// Versioned owner for native figures whose source declaration spans columns.
+pub const FIG_SPANNING_SDT_TAG: &str = "tex2word:figure:1:spanning";
+/// Editable owner for the narrowly supported root-flow `table[t]` case.
+pub const TOP_TABLE_SDT_PREFIX: &str = "tex2word:table:1:top:";
+/// Only this controlled layout request is supported by the reader/writer.
+pub const WIDETEXT_SDT_TAG: &str = "tex2word:layout:widetext:1";
+pub const EQUATION_GROUP_SDT_TAG: &str = "tex2word:equation-group";
+/// Native paragraph pagination plus source-command metadata for round trips.
+pub const PAGE_BREAK_SDT_PREFIX: &str = "tex2word:page-break:";
+pub use tex2word_ooxml::column_state::{COLUMN_CHANGE_SDT_PREFIX, INITIAL_COLUMNS_SDT_PREFIX};
+pub const ABSTRACT_SECTION_SDT_PREFIX: &str = "tex2word:abstract-section:1:";
+pub const ABSTRACT_SECTION_TITLE_SDT_TAG: &str = "tex2word:abstract-section-title:1";
+pub const CLASS_PAGE_SDT_PREFIX: &str = "tex2word:class-page:1:";
+pub const CLASS_PAGE_TITLE_SDT_TAG: &str = "tex2word:class-page-title:1";
+pub const CLASS_PAGE_PARAGRAPH_SDT_PREFIX: &str = "tex2word:class-page-paragraph:1:";
+const CLASS_PAGE_AFTER_KIND: &str = "class-page-after";
+pub const SOURCE_HEADING_SDT_PREFIX: &str = "tex2word:heading:1:";
+const SOURCE_HEADING_LAYOUT_SDT_PREFIX: &str = "tex2word:heading-layout:1:";
+const CHAPTER_LABEL_SDT_TAG: &str = "tex2word:chapter-label:1";
+pub const SOURCE_TOC_SDT_PREFIX: &str = "tex2word:toc:1:";
+
+struct EquationGroupState {
+    bookmark: String,
+    suffix_counter: String,
+    started: bool,
+}
 
 /// Accumulated character formatting, applied at the text leaf.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -129,9 +158,15 @@ pub struct WriterOptions {
     /// Directories declared by LaTeX's \\graphicspath.
     pub image_paths: Vec<String>,
     pub image_math_renderer: Option<Box<dyn ImageMathRenderer>>,
+    /// Explicit caller-provided unicode-math symbol styles; None keeps the
+    /// default TeX alphabet and the unproven-project-context diagnostic.
+    pub symbol_styles: Option<SymbolStyleContext>,
     pub number_by_section: bool,
     pub citation_mode: String,
     pub columns: i64,
+    /// Resolved spacing between text columns, in Word twips.
+    /// None preserves the historical half-inch default.
+    pub column_gap_twips: Option<i64>,
     /// page geometry from a `--reference-doc` (ordered attributes)
     pub page_pgsz: Option<Vec<(String, String)>>,
     pub page_pgmar: Option<Vec<(String, String)>>,
@@ -146,6 +181,12 @@ pub struct WriterOptions {
     pub run_in_heading_levels: Vec<i64>,
     /// Source body alignment, used only when a paragraph has no explicit one.
     pub body_alignment: Option<String>,
+    /// Direct first-line indentation for top-level, implicitly aligned prose.
+    /// Does not change Normal or nested paragraphs (cells, floats, notes, lists).
+    pub body_first_line_indent_twips: Option<i64>,
+    /// Executed first-paragraph indentation for each represented heading level.
+    /// Missing decisions leave the first following paragraph unchanged.
+    pub after_heading_indents: HashMap<i64, bool>,
 }
 
 impl Default for WriterOptions {
@@ -154,9 +195,11 @@ impl Default for WriterOptions {
             base_dir: ".".into(),
             image_paths: Vec::new(),
             image_math_renderer: None,
+            symbol_styles: None,
             number_by_section: false,
             citation_mode: "static".into(),
             columns: 1,
+            column_gap_twips: None,
             page_pgsz: None,
             page_pgmar: None,
             header_footer_refs: Vec::new(),
@@ -164,6 +207,8 @@ impl Default for WriterOptions {
             title_rules: [None, None],
             run_in_heading_levels: Vec::new(),
             body_alignment: None,
+            body_first_line_indent_twips: None,
+            after_heading_indents: HashMap::new(),
         }
     }
 }
@@ -171,15 +216,20 @@ impl Default for WriterOptions {
 /// Builds `word/document.xml` and the notes/comments/media parts.
 pub struct DocumentWriter<'r> {
     report: &'r mut ConversionReport,
+    language: Option<String>,
+    contents_toc_code: String,
     base_dir: String,
     image_paths: Vec<String>,
     preamble: String,
     title_rules: [Option<(f64, f64)>; 2],
     run_in_heading_levels: Vec<i64>,
     body_alignment: Option<String>,
+    body_first_line_indent_twips: Option<i64>,
+    after_heading_indents: HashMap<i64, bool>,
     number_by_section: bool,
     citation_mode: String,
     columns: i64,
+    column_gap_twips: i64,
     page_pgsz: Option<Vec<(String, String)>>,
     page_pgmar: Option<Vec<(String, String)>>,
     /// the output page's text column (EMU)
@@ -193,6 +243,7 @@ pub struct DocumentWriter<'r> {
     pub document_rels: Vec<String>,
     image_counter: usize,
     drawing_counter: usize,
+    native_shape_counter: usize,
     media_by_hash: HashMap<Vec<u8>, (String, usize)>,
     footnotes: Vec<Element>,
     footnote_counter: usize,
@@ -203,15 +254,36 @@ pub struct DocumentWriter<'r> {
     math: MathCascade,
     /// (numId, ilvl, start) of every ordered list's own numbering instance
     pub list_restarts: Vec<(i64, i64, i64)>,
+    list_numbering: Vec<ListNumbering>,
     /// number of Heading 1 paragraphs so far, and per SEQ counter the value
     /// it had at that counter's last section-relative number
     section_epoch: i64,
     seq_epoch: HashMap<String, i64>,
+    equation_group: Option<EquationGroupState>,
+    equation_group_counter: usize,
 }
 
 enum Region {
     Title,
+    TopTable(usize),
     Block(usize),
+}
+
+#[derive(Clone, Copy, Default)]
+struct ListContext {
+    level: i64,
+    enumeration_depth: i64,
+    itemize_depth: i64,
+}
+
+impl ListContext {
+    fn nested(self, ordered: Option<bool>) -> Self {
+        Self {
+            level: self.level + 1,
+            enumeration_depth: self.enumeration_depth + i64::from(ordered == Some(true)),
+            itemize_depth: self.itemize_depth + i64::from(ordered == Some(false)),
+        }
+    }
 }
 
 fn attrs(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -226,19 +298,562 @@ fn get_ppr(p: &mut Element) -> &mut Element {
         .expect("styled paragraph has a pPr")
 }
 
+fn page_break_marker(kinds: &str) -> Element {
+    let mut sdt = el("w:sdt", &[]);
+    let properties = sub(&mut sdt, "w:sdtPr", &[]);
+    sub(
+        properties,
+        "w:tag",
+        &[("w:val", &format!("{PAGE_BREAK_SDT_PREFIX}{kinds}"))],
+    );
+    sub(&mut sdt, "w:sdtContent", &[]);
+    sdt
+}
+
+/// TeX suppresses the positive part of a section heading's before-skip at the
+/// top of a page. Word applies a paragraph style's before spacing even when
+/// pageBreakBefore starts a new page, so carry the top-of-page decision on
+/// the native heading paragraph itself.
+fn suppress_page_heading_before_spacing(paragraph: &mut Element, source_section_owned: bool) {
+    let style = paragraph
+        .find(&qn("w:pPr"))
+        .and_then(|properties| properties.find(&qn("w:pStyle")))
+        .and_then(|style| style.get(&qn("w:val")));
+    let numbered = matches!(
+        style,
+        Some("Heading1" | "Heading2" | "Heading3" | "Heading4" | "Heading5")
+    );
+    let local_starred_section = source_section_owned
+        && matches!(
+            style,
+            Some("UnnumberedHeading1" | "UnnumberedHeading2" | "UnnumberedHeading3")
+        );
+    if !numbered && !local_starred_section {
+        return;
+    }
+
+    let properties = get_ppr(paragraph);
+    if let Some(spacing) = properties.find_mut(&qn("w:spacing")) {
+        spacing.set(&qn("w:before"), "0");
+        return;
+    }
+    let index = properties
+        .children
+        .iter()
+        .position(|property| {
+            ["w:ind", "w:jc", "w:outlineLvl", "w:sectPr", "w:pPrChange"]
+                .iter()
+                .any(|name| property.is(&qn(name)))
+        })
+        .unwrap_or(properties.children.len());
+    properties.insert(index, el("w:spacing", &[("w:before", "0")]));
+}
+
+fn column_state_marker(tag: &str) -> Element {
+    let mut sdt = el("w:sdt", &[]);
+    let properties = sub(&mut sdt, "w:sdtPr", &[]);
+    sub(properties, "w:tag", &[("w:val", tag)]);
+    sub(&mut sdt, "w:sdtContent", &[]);
+    sdt
+}
+
+fn set_first_section_start(element: &mut Element, start: &str) -> bool {
+    if element.is(&qn("w:sectPr")) {
+        if let Some(kind) = element.find_mut(&qn("w:type")) {
+            kind.set(&qn("w:val"), start);
+        } else {
+            let index = element
+                .children
+                .iter()
+                .position(|child| {
+                    !child.is(&qn("w:headerReference")) && !child.is(&qn("w:footerReference"))
+                })
+                .unwrap_or(element.children.len());
+            element.insert(index, el("w:type", &[("w:val", start)]));
+        }
+        return true;
+    }
+    element
+        .children
+        .iter_mut()
+        .any(|child| set_first_section_start(child, start))
+}
+
+fn set_first_section_vertical_alignment(element: &mut Element, alignment: &str) -> bool {
+    if element.is(&qn("w:sectPr")) {
+        if let Some(value) = element.find_mut(&qn("w:vAlign")) {
+            value.set(&qn("w:val"), alignment);
+        } else {
+            let index = element
+                .children
+                .iter()
+                .position(|child| {
+                    [
+                        "w:noEndnote",
+                        "w:titlePg",
+                        "w:textDirection",
+                        "w:bidi",
+                        "w:rtlGutter",
+                        "w:docGrid",
+                        "w:printerSettings",
+                    ]
+                    .iter()
+                    .any(|name| child.is(&qn(name)))
+                })
+                .unwrap_or(element.children.len());
+            element.insert(index, el("w:vAlign", &[("w:val", alignment)]));
+        }
+        return true;
+    }
+    element
+        .children
+        .iter_mut()
+        .any(|child| set_first_section_vertical_alignment(child, alignment))
+}
+
+fn has_rendered_content(element: &Element) -> bool {
+    if [
+        "w:pPr",
+        "w:rPr",
+        "w:instrText",
+        "w:delText",
+        "w:del",
+        "w:moveFrom",
+    ]
+    .iter()
+    .any(|name| element.is(&qn(name)))
+    {
+        return false;
+    }
+    if element.is(&qn("w:r"))
+        && element
+            .find(&qn("w:rPr"))
+            .and_then(|properties| properties.find(&qn("w:vanish")))
+            .is_some_and(|hidden| !matches!(hidden.get(&qn("w:val")), Some("0" | "false" | "off")))
+    {
+        return false;
+    }
+    if element.is(&qn("w:t")) {
+        return element
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
+    }
+    if [
+        "w:drawing",
+        "w:pict",
+        "w:object",
+        "w:sym",
+        "w:br",
+        "w:footnoteReference",
+        "w:endnoteReference",
+        "m:oMath",
+        "m:oMathPara",
+    ]
+    .iter()
+    .any(|name| element.is(&qn(name)))
+    {
+        return true;
+    }
+    element.children.iter().any(has_rendered_content)
+}
+
+fn first_content_paragraph(element: &mut Element) -> Option<&mut Element> {
+    first_content_paragraph_with_geometry_owner(element, false, false)
+        .map(|(paragraph, _, _)| paragraph)
+}
+
+fn is_class_page(element: &Element) -> bool {
+    element.is(&qn("w:sdt"))
+        && element
+            .find(&qn("w:sdtPr"))
+            .and_then(|properties| properties.find(&qn("w:tag")))
+            .and_then(|tag| tag.get(&qn("w:val")))
+            .is_some_and(|tag| tag.starts_with(CLASS_PAGE_SDT_PREFIX))
+}
+
+/// Preserve audited class-page geometry and the identity of source-bound
+/// displayed sections while locating the native page-control paragraph.
+fn first_content_paragraph_with_geometry_owner(
+    element: &mut Element,
+    class_owned: bool,
+    source_section_owned: bool,
+) -> Option<(&mut Element, bool, bool)> {
+    let class_owned = class_owned || is_class_page(element);
+    let source_section_owned = source_section_owned
+        || (element.is(&qn("w:sdt"))
+            && element
+                .find(&qn("w:sdtPr"))
+                .and_then(|properties| properties.find(&qn("w:tag")))
+                .and_then(|tag| tag.get(&qn("w:val")))
+                .is_some_and(|tag| tag.starts_with(SOURCE_HEADING_LAYOUT_SDT_PREFIX)));
+    if element.is(&qn("w:p")) {
+        return has_rendered_content(element).then_some((
+            element,
+            class_owned,
+            source_section_owned,
+        ));
+    }
+    for child in &mut element.children {
+        if let Some(target) =
+            first_content_paragraph_with_geometry_owner(child, class_owned, source_section_owned)
+        {
+            return Some(target);
+        }
+    }
+    None
+}
+
+fn first_class_paragraph(element: &mut Element) -> Option<&mut Element> {
+    if element.is(&qn("w:p")) {
+        return Some(element);
+    }
+    element.children.iter_mut().find_map(first_class_paragraph)
+}
+
+fn class_signature_tabs(copyright: bool, date: bool) -> Vec<(i64, bool)> {
+    let (left, positions): (i64, &[(i64, bool)]) = if !copyright {
+        (
+            3061,
+            &[(520, false), (2647, true), (3107, false), (4951, true)],
+        )
+    } else if date {
+        (
+            860,
+            &[
+                (720, false),
+                (1300, false),
+                (2980, true),
+                (3980, false),
+                (4700, false),
+                (5280, false),
+                (6960, true),
+            ],
+        )
+    } else {
+        (
+            860,
+            &[
+                (1300, false),
+                (2980, true),
+                (3980, false),
+                (5280, false),
+                (6960, true),
+            ],
+        )
+    };
+    positions
+        .iter()
+        .map(|(position, underline)| (left + position, *underline))
+        .collect()
+}
+
+fn page_break_kinds(element: &Element) -> Option<Vec<String>> {
+    element.is(&qn("w:sdt")).then_some(())?;
+    let content = element.find(&qn("w:sdtContent"))?;
+    if !content.children.is_empty() {
+        return None;
+    }
+    let tag = element
+        .find(&qn("w:sdtPr"))?
+        .find(&qn("w:tag"))?
+        .get(&qn("w:val"))?;
+    Some(
+        tag.strip_prefix(PAGE_BREAK_SDT_PREFIX)?
+            .split(',')
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+fn is_spanning_figure(element: &Element) -> bool {
+    element.is(&qn("w:sdt"))
+        && element
+            .find(&qn("w:sdtPr"))
+            .and_then(|properties| properties.find(&qn("w:tag")))
+            .and_then(|tag| tag.get(&qn("w:val")))
+            == Some(FIG_SPANNING_SDT_TAG)
+}
+
+fn retain_trailing_page_breaks(element: &mut Element, pending: &[String]) {
+    if !pending.is_empty() {
+        let index = element
+            .children
+            .iter()
+            .position(|child| child.is(&qn("w:sectPr")))
+            .unwrap_or(element.children.len());
+        element.insert(index, page_break_marker(&pending.join(",")));
+    }
+}
+
+/// Merge adjacent requests already resolved inside a transparent wrapper.
+/// Nesting two metadata wrappers around one control would make the reader
+/// mistake the inner request for a user-deleted native control.
+fn merge_first_page_break_marker(element: &mut Element, pending: &[String]) -> bool {
+    if element.is(&qn("w:sdt")) {
+        if let Some(tag) = element
+            .find_mut(&qn("w:sdtPr"))
+            .and_then(|pr| pr.find_mut(&qn("w:tag")))
+        {
+            // An abstract owns its reading-order boundary. A request before
+            // it may share the native control, but must not be merged into
+            // a source request inside its body.
+            if tag.get(&qn("w:val")).is_some_and(|tag| {
+                tag.starts_with(ABSTRACT_SECTION_SDT_PREFIX)
+                    || tag.starts_with(CLASS_PAGE_SDT_PREFIX)
+            }) {
+                return false;
+            }
+            if let Some(kinds) = tag
+                .get(&qn("w:val"))
+                .and_then(|tag| tag.strip_prefix(PAGE_BREAK_SDT_PREFIX))
+            {
+                let combined = format!("{PAGE_BREAK_SDT_PREFIX}{},{}", pending.join(","), kinds);
+                tag.set(&qn("w:val"), &combined);
+                return true;
+            }
+        }
+    }
+    for child in &mut element.children {
+        if first_content_paragraph(child).is_some() {
+            return merge_first_page_break_marker(child, pending);
+        }
+    }
+    false
+}
+
+/// Apply a source request to the next real paragraph instead of creating an
+/// empty break paragraph whose mark would consume a line at the new page top.
+fn resolve_page_break_markers(element: &mut Element, report: &mut ConversionReport) {
+    let pending = resolve_page_break_flow(element, report, false, false);
+    // An empty trailing request does not force an extra TeX page.
+    retain_trailing_page_breaks(element, &pending);
+}
+
+fn resolve_table_cell_breaks(
+    element: &mut Element,
+    report: &mut ConversionReport,
+    in_class_page: bool,
+) {
+    if element.is(&qn("w:tc")) {
+        let pending = resolve_page_break_flow(element, report, true, in_class_page);
+        if !pending.is_empty() {
+            report.warn("page-break", "trailing page request in a table cell retained as metadata; no outer-flow pagination was guessed");
+            retain_trailing_page_breaks(element, &pending);
+        }
+    } else {
+        for child in &mut element.children {
+            resolve_table_cell_breaks(child, report, in_class_page);
+        }
+    }
+}
+
+/// SDTs are transparent to body flow, but table cells are separate flows.
+/// Return unconsumed tail requests so the outer flow can target its next text.
+fn resolve_page_break_flow(
+    element: &mut Element,
+    report: &mut ConversionReport,
+    in_table: bool,
+    in_class_page: bool,
+) -> Vec<String> {
+    let mut pending = Vec::new();
+    let mut resolved = Vec::new();
+    let mut after_floatpage_figures = false;
+    for mut child in std::mem::take(&mut element.children) {
+        if let Some(kinds) = page_break_kinds(&child) {
+            pending.extend(kinds);
+            continue;
+        }
+        if after_floatpage_figures {
+            if is_spanning_figure(&child) {
+                resolved.push(child);
+                continue;
+            }
+            // End the spanning float region with a page-start boundary.
+            // WPS then leaves the preceding two-column body unbalanced,
+            // while the figure group begins on the following page. Putting
+            // pageBreakBefore on the first figure makes WPS balance the
+            // preceding columns first and can move body text into the other
+            // column.
+            if set_first_section_start(&mut child, "nextPage") {
+                // TeX float-only pages distribute the queued float group
+                // through the page's vertical glue. A dedicated Word
+                // section can express the same page-level alignment while
+                // keeping each drawing and caption editable.
+                set_first_section_vertical_alignment(&mut child, "center");
+                resolved.push(child);
+            } else if let Some(paragraph) = first_content_paragraph(&mut child) {
+                if paragraph.find(&qn("w:pPr")).is_none() {
+                    paragraph.insert(0, el("w:pPr", &[]));
+                }
+                let properties = get_ppr(paragraph);
+                if properties.find(&qn("w:pageBreakBefore")).is_none() {
+                    properties.insert(0, el("w:pageBreakBefore", &[]));
+                }
+                resolved.push(child);
+            } else {
+                resolved.push(child);
+            }
+            after_floatpage_figures = false;
+            continue;
+        }
+        let class_owned = in_class_page || is_class_page(&child);
+        let trailing = if child.is(&qn("w:sdt")) {
+            child
+                .find_mut(&qn("w:sdtContent"))
+                .map(|content| resolve_page_break_flow(content, report, in_table, class_owned))
+                .unwrap_or_default()
+        } else {
+            if child.is(&qn("w:tbl")) {
+                resolve_table_cell_breaks(&mut child, report, in_class_page);
+            }
+            Vec::new()
+        };
+        if pending.is_empty() {
+            resolved.push(child);
+            pending.extend(trailing);
+            continue;
+        }
+        if pending.len() == 1 && pending[0] == "floatpage" && is_spanning_figure(&child) {
+            // Keep an empty source marker before the float group. Its native
+            // target is the section boundary after the group, not a break
+            // before the first figure paragraph. The DOCX reader verifies
+            // that section boundary before restoring the source request.
+            resolved.push(page_break_marker("floatpage"));
+            resolved.push(child);
+            pending.clear();
+            pending.extend(trailing);
+            after_floatpage_figures = true;
+            continue;
+        }
+        let table_target = child.is(&qn("w:tbl"));
+        let Some((paragraph, class_owned, source_section_owned)) =
+            first_content_paragraph_with_geometry_owner(&mut child, in_class_page, false)
+        else {
+            resolved.push(child);
+            pending.extend(trailing);
+            continue;
+        };
+        if paragraph.find(&qn("w:pPr")).is_none() {
+            paragraph.insert(0, el("w:pPr", &[]));
+        }
+        let properties = get_ppr(paragraph);
+        if let Some(control) = properties.find_mut(&qn("w:pageBreakBefore")) {
+            control.set(&qn("w:val"), "1");
+        } else {
+            let index = properties
+                .children
+                .iter()
+                .position(|property| {
+                    !["w:pStyle", "w:keepNext", "w:keepLines"]
+                        .iter()
+                        .any(|name| property.is(&qn(name)))
+                })
+                .unwrap_or(properties.children.len());
+            properties.insert(index, el("w:pageBreakBefore", &[]));
+        }
+        if !class_owned {
+            suppress_page_heading_before_spacing(paragraph, source_section_owned);
+        }
+        if table_target || in_table {
+            report.warn("page-break", "pageBreakBefore targets the first table-cell paragraph; target-renderer table pagination requires verification");
+        }
+        if merge_first_page_break_marker(&mut child, &pending) {
+            resolved.push(child);
+        } else {
+            let mut wrapper = page_break_marker(&pending.join(","));
+            wrapper.find_mut(&qn("w:sdtContent")).unwrap().append(child);
+            resolved.push(wrapper);
+        }
+        pending.clear();
+        pending.extend(trailing);
+    }
+    element.children = resolved;
+    pending
+}
+
+fn suppress_first_line_indent(p: &mut Element) {
+    let ppr = get_ppr(p);
+    if let Some(indent) = ppr.children.iter_mut().find(|child| child.is(&qn("w:ind"))) {
+        indent.remove_attr(&qn("w:hanging"));
+        indent.remove_attr(&qn("w:firstLineChars"));
+        indent.remove_attr(&qn("w:hangingChars"));
+        indent.set(&qn("w:firstLine"), "0");
+    } else {
+        let position = ppr
+            .children
+            .iter()
+            .position(|child| child.is(&qn("w:jc")))
+            .unwrap_or(ppr.children.len());
+        ppr.insert(position, el("w:ind", &[("w:firstLine", "0")]));
+    }
+}
+
+/// The audited committee overrides chapter/section geometry locally. The
+/// UnnumberedHeading styles retain source-resolved CJK sans fonts; explicit
+/// Latin sans and non-bold runs avoid inheriting an unrelated template face.
+fn committee_heading_properties(paragraph: &mut Element, title: bool) {
+    let properties = get_ppr(paragraph);
+    properties
+        .children
+        .retain(|child| !child.is(&qn("w:spacing")) && !child.is(&qn("w:numPr")));
+    sub(
+        properties,
+        "w:spacing",
+        &[
+            ("w:before", if title { "540" } else { "520" }),
+            ("w:after", if title { "980" } else { "190" }),
+            ("w:line", "400"),
+            ("w:lineRule", "exact"),
+        ],
+    );
+    set_align(paragraph, "center");
+    suppress_first_line_indent(paragraph);
+}
+
+fn committee_sans_defaults(element: &mut Element, half_points: i64) {
+    if element.is(&qn("w:r")) {
+        if element.find(&qn("w:rPr")).is_none() {
+            element.insert(0, el("w:rPr", &[]));
+        }
+        let properties = element.find_mut(&qn("w:rPr")).unwrap();
+        if properties.find(&qn("w:rFonts")).is_none() {
+            properties.insert(
+                0,
+                el("w:rFonts", &[("w:ascii", "Arial"), ("w:hAnsi", "Arial")]),
+            );
+        }
+        if properties.find(&qn("w:b")).is_none() {
+            sub(properties, "w:b", &[("w:val", "0")]);
+        }
+        if properties.find(&qn("w:sz")).is_none() {
+            sub(properties, "w:sz", &[("w:val", &half_points.to_string())]);
+            sub(properties, "w:szCs", &[("w:val", &half_points.to_string())]);
+        }
+    }
+    for child in &mut element.children {
+        committee_sans_defaults(child, half_points);
+    }
+}
+
 impl<'r> DocumentWriter<'r> {
     pub fn new(report: &'r mut ConversionReport, opts: WriterOptions) -> Self {
         let mut w = DocumentWriter {
             report,
+            language: None,
+            contents_toc_code: crate::templates::CONTENTS_TOC_CODE.into(),
             base_dir: opts.base_dir,
             image_paths: opts.image_paths,
             preamble: opts.preamble,
             title_rules: opts.title_rules,
             run_in_heading_levels: opts.run_in_heading_levels,
             body_alignment: opts.body_alignment,
+            body_first_line_indent_twips: opts.body_first_line_indent_twips,
+            after_heading_indents: opts.after_heading_indents,
             number_by_section: opts.number_by_section,
             citation_mode: opts.citation_mode,
             columns: opts.columns.max(1),
+            column_gap_twips: opts.column_gap_twips.unwrap_or(720).max(0),
             page_pgsz: opts.page_pgsz,
             page_pgmar: opts.page_pgmar,
             text_width_emu: 0,
@@ -249,6 +864,7 @@ impl<'r> DocumentWriter<'r> {
             document_rels: Vec::new(),
             image_counter: 0,
             drawing_counter: 0,
+            native_shape_counter: 0,
             media_by_hash: HashMap::new(),
             footnotes: Vec::new(),
             footnote_counter: 0,
@@ -258,10 +874,14 @@ impl<'r> DocumentWriter<'r> {
             comment_counter: 0,
             math: MathCascade::new(opts.image_math_renderer),
             list_restarts: Vec::new(),
+            list_numbering: Vec::new(),
             section_epoch: 0,
             seq_epoch: HashMap::new(),
+            equation_group: None,
+            equation_group_counter: 0,
         };
-        let (tw, th) = w.text_box_emu();
+        w.math.symbol_styles = opts.symbol_styles;
+        let (tw, th) = w.text_box_emu(w.columns);
         w.text_width_emu = tw;
         w.text_height_emu = th;
         fields::reset_bookmark_ids();
@@ -270,9 +890,45 @@ impl<'r> DocumentWriter<'r> {
 
     // -- public ----------------------------------------------------------- //
 
+    /// Use the reference template's actual style names in a native TOC field.
+    pub fn set_toc_styles(&mut self, styles_xml: &[u8]) {
+        self.contents_toc_code = crate::templates::contents_toc_code(styles_xml);
+    }
+
     /// Build `word/document.xml`.
     pub fn build(&mut self, doc: &Document) -> Result<Vec<u8>, XmlError> {
+        let mut invalid_class_page = None;
+        let mut invalid_table_merge = None;
+        let mut validate = |node: NodeRef<'_>| {
+            if let NodeRef::Block(Block::Table(table)) = node {
+                if let Err(error) = validate_merge_placeholders(table) {
+                    invalid_table_merge = Some(error);
+                }
+            }
+            if let NodeRef::Block(Block::ClassPage(page)) = node {
+                if !page.has_supported_profile() {
+                    invalid_class_page = Some(format!(
+                        "unsupported class-page source/profile {:?}/{:?}", page.source_command, page.profile
+                    ));
+                } else if !page.has_supported_blocks() {
+                    invalid_class_page = Some("class-page contains a body structure unsupported by its audited profile".into());
+                } else if page.blocks.iter().any(|block| matches!(block, Block::Paragraph(paragraph)
+                    if paragraph.align.as_deref().is_some_and(|align| !matches!(align, "left" | "right" | "center" | "justify")))) {
+                    invalid_class_page = Some("class-page has an unsupported paragraph alignment".into());
+                }
+            }
+        };
+        walk::for_each_node(&doc.blocks, &mut validate);
+        walk::meta_for_each_node(&doc.meta, &mut validate);
+        if let Some(error) = invalid_class_page {
+            return Err(XmlError(error));
+        }
+        if let Some(error) = invalid_table_merge {
+            self.report.warn("table-merge", error.clone());
+            return Err(XmlError(error));
+        }
         zotero::reset_ids();
+        self.language = doc.meta.language.clone();
         // CJK glyphs inside math get the document's East-Asian font (xeCJK)
         self.math.cjk_font = doc
             .meta
@@ -280,32 +936,76 @@ impl<'r> DocumentWriter<'r> {
             .clone()
             .filter(|f| !f.is_empty())
             .or_else(|| doc.meta.cjk_sans_font.clone().filter(|f| !f.is_empty()));
-        for block in &doc.blocks {
-            if let Block::Bibliography(b) = block {
-                self.cite_items = b
-                    .entries
-                    .iter()
-                    .map(|e| (e.id.clone(), e.clone()))
-                    .collect();
+        self.cite_items.clear();
+        walk::for_each_node(&doc.blocks, |node| {
+            if let NodeRef::Block(Block::Bibliography(b)) = node {
+                for item in &b.entries {
+                    self.cite_items.insert(item.id.clone(), item.clone());
+                }
+            }
+        });
+        let max_body_columns = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::ColumnChange(change) => Some(change.columns),
+                _ => None,
+            })
+            .fold(self.columns, i64::max);
+        if max_body_columns > 1 {
+            let mut has_newpage = false;
+            let mut detect = |node: NodeRef<'_>| {
+                if matches!(node, NodeRef::Block(Block::PageBreak(page)) if page.kind == "newpage")
+                {
+                    has_newpage = true;
+                }
+            };
+            walk::for_each_node(&doc.blocks, &mut detect);
+            walk::meta_for_each_node(&doc.meta, &mut detect);
+            if has_newpage {
+                self.report.warn("newpage", format!(
+                    "multi-column target ({} columns): native physical page break retained; TeX column-break semantics are not evaluated, so source layout equivalence is not guaranteed",
+                    max_body_columns,
+                ));
             }
         }
         let mut body = el("w:body", &[]);
         self.emit_body(doc, &mut body);
+        resolve_page_break_markers(&mut body, self.report);
+        for note in self.footnotes.iter_mut().chain(self.endnotes.iter_mut()) {
+            resolve_page_break_markers(note, self.report);
+        }
         // real cached numbers for SEQ/STYLEREF/REF (viewers that don't update
         // fields would otherwise show "Figure 1" everywhere and "see 0")
+        let numbering = self.numbering_xml();
         crate::field_results::fill_field_results(
             &mut body,
-            &crate::package::numbering_xml(&self.list_restarts),
+            &numbering,
             self.footnotes.iter_mut().chain(self.endnotes.iter_mut()),
         )?;
+        crate::field_results::fill_toc_cache(&mut body, &numbering)?;
+        tex2word_ooxml::column_state::bind(&mut body).map_err(XmlError)?;
         let mut document = el("w:document", &[]);
         document.append(body);
         serialize(&document)
     }
 
+    /// The exact numbering definitions used by this document and its fields.
+    pub fn numbering_xml(&self) -> Vec<u8> {
+        crate::package::numbering_xml_for_lists(&self.list_numbering)
+    }
+
     /// Continuous section breaks let `figure*`/`table*` (and a multi-column
     /// paper's title/abstract) span the page while text flows in N columns.
     fn emit_body(&mut self, doc: &Document, body: &mut Element) {
+        if doc
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::ColumnChange(_)))
+        {
+            self.emit_column_body(doc, body);
+            return;
+        }
         let n = self.columns;
         let m = &doc.meta;
         let has_title = m.title.as_ref().is_some_and(|t| !t.is_empty())
@@ -316,62 +1016,354 @@ impl<'r> DocumentWriter<'r> {
             || m.keywords.as_ref().is_some_and(|k| !k.is_empty())
             || m.subtitle.as_ref().is_some_and(|s| !s.is_empty())
             || !m.front_notes.is_empty();
+        let has_abstract = m
+            .abstract_
+            .as_ref()
+            .is_some_and(|abstract_| !abstract_.is_empty())
+            || doc.blocks.iter().any(|block| {
+                matches!(
+                    block,
+                    Block::AbstractSection(section)
+                        if section.source_environment == "abstract" && !section.blocks.is_empty()
+                )
+            });
+        let first_table = doc
+            .blocks
+            .iter()
+            .position(|block| matches!(block, Block::Table(_)));
+        let top_table_index = doc.blocks.iter().enumerate().find_map(|(index, block)| {
+            matches!(block, Block::Table(table) if table.float_placement.as_deref() == Some("t"))
+                .then_some(index)
+        }).filter(|index| {
+            *index == first_table.unwrap_or(usize::MAX)
+                && n == 2
+                && m.title.as_ref().is_some_and(|title| !title.is_empty())
+                && has_abstract
+                && !self.number_by_section
+        });
+        // A stock two-column article's abstract belongs to the body. Its
+        // ordinary table[t] shares that column, not the page-wide title box.
+        // Keep the legacy metadata-abstract path unchanged for other classes.
+        let column_top_table = top_table_index.filter(|_| {
+            m.abstract_.as_ref().is_none_or(Vec::is_empty)
+                && doc.blocks.iter().any(|block| {
+                    matches!(block,
+                    Block::AbstractSection(section) if section.source_environment == "abstract"
+                        && !section.page_break_before && !section.blocks.is_empty())
+                })
+        });
         let mut regions: Vec<(i64, Region)> = Vec::new();
         if has_title {
-            regions.push((if n > 1 { 1 } else { n }, Region::Title));
+            // A page-wide table inside a narrow column does not reserve
+            // vertical space in the other columns: WPS clips its right side
+            // under the body. Use a real single-column title section.
+            regions.push((1, Region::Title));
+        }
+        if let Some(index) = column_top_table {
+            regions.push((n, Region::TopTable(index)));
         }
         for (i, block) in doc.blocks.iter().enumerate() {
+            if Some(i) == top_table_index {
+                continue;
+            }
             let spanning = match block {
                 Block::Table(t) => t.spanning,
                 Block::Figure(f) => f.spanning,
+                Block::LayoutRegion(region) => {
+                    region.source_environment == "widetext" && region.columns == 1
+                }
                 _ => false,
             };
             regions.push((if n > 1 && spanning { 1 } else { n }, Region::Block(i)));
         }
         let mut prev: Option<i64> = None;
+        let mut previous_was_title = false;
+        let mut has_column_transition = false;
         for (cols, region) in regions {
+            let is_title = matches!(&region, Region::Title);
             if let Some(p) = prev {
                 if cols != p {
-                    let brk = self.column_break_para(p);
-                    body.append(brk);
+                    if previous_was_title
+                        && body.children.last().is_some_and(|node| node.is(&qn("w:p")))
+                    {
+                        // Close the title section on its actual last
+                        // paragraph. Both adjacent starts are continuous,
+                        // so WPS can place the body below it on this page.
+                        let section = self.sect_pr(Some(p), true);
+                        get_ppr(body.children.last_mut().unwrap()).append(section);
+                    } else {
+                        let brk = self.column_break_para(p);
+                        body.append(brk);
+                    }
+                    has_column_transition = true;
                 }
             }
+            // Every width-sensitive child uses its active region, rather
+            // than the page-wide text box. A spanning float/title restores
+            // the full width only for the duration of that region.
+            let (width, height) = self.text_box_emu(cols);
+            self.text_width_emu = width;
+            self.text_height_emu = height;
             match region {
-                Region::Title => self.title_block(&doc.meta, body),
-                Region::Block(i) => {
-                    self.block(&doc.blocks[i], body, "Normal");
-                    if self.is_run_in_pair(&doc.blocks, i) {
-                        if let Some(heading) = body.children.last_mut() {
-                            // A native Word style separator hides only the
-                            // paragraph mark. The heading, its bookmark and its
-                            // paragraph style remain available to navigation
-                            // and the round-trip reader.
-                            let ppr = get_ppr(heading);
-                            sub(ppr, "w:spacing", &[("w:after", "0")]);
-                            let rpr = sub(ppr, "w:rPr", &[]);
-                            sub(rpr, "w:vanish", &[]);
-                            sub(rpr, "w:specVanish", &[]);
-                        }
-                    } else if i > 0 && self.is_run_in_pair(&doc.blocks, i - 1) {
-                        if let Some(paragraph) = body.children.last_mut() {
-                            // The negative one-em after-skip is horizontal
-                            // space in the body's font, not an extra paragraph.
-                            // Tag this layout-only space so the round-trip
-                            // reader never treats it as edited source prose.
-                            let mut gap = el("w:sdt", &[]);
-                            let properties = sub(&mut gap, "w:sdtPr", &[]);
-                            sub(properties, "w:tag", &[("w:val", "tex2word:run-in-gap")]);
-                            sub(&mut gap, "w:sdtContent", &[])
-                                .append(run("\u{2003}", &RunStyle::default()));
-                            paragraph.insert(1, gap);
-                        }
+                Region::Title => self.title_block(
+                    &doc.meta,
+                    top_table_index
+                        .filter(|index| Some(*index) != column_top_table)
+                        .and_then(|index| match &doc.blocks[index] {
+                            Block::Table(table) => Some(table),
+                            _ => None,
+                        }),
+                    body,
+                ),
+                Region::TopTable(index) => {
+                    if let Block::Table(table) = &doc.blocks[index] {
+                        self.top_table(table, body);
                     }
+                }
+                Region::Block(i) => {
+                    if let Block::LayoutRegion(region) = &doc.blocks[i] {
+                        self.layout_region(region, body, "Normal", true);
+                    } else {
+                        self.block(&doc.blocks[i], body, "Normal");
+                    }
+                    self.postprocess_body_block(&doc.blocks, i, body);
                 }
             }
             prev = Some(cols);
+            previous_was_title = is_title;
         }
-        let sect = self.sect_pr(Some(prev.unwrap_or(n)), false);
+        // A section's type determines how that section starts. The final
+        // body's sectPr must retain the continuous start too; omitting it
+        // defaults the body after a full-width title/float to a new page.
+        let sect = self.sect_pr(Some(prev.unwrap_or(n)), has_column_transition);
         body.append(sect);
+    }
+
+    /// Reuse the established scoped-region writer within each persistent
+    /// column segment. A source declaration starts the next nonempty segment
+    /// on a new page; title and spanning regions inside it remain continuous.
+    fn emit_column_body(&mut self, doc: &Document, body: &mut Element) {
+        let original_columns = self.columns;
+        body.append(column_state_marker(&format!(
+            "{INITIAL_COLUMNS_SDT_PREFIX}{original_columns}"
+        )));
+        let mut active_columns = original_columns;
+        let mut start = 0;
+        let mut metadata_emitted = false;
+        let mut has_physical_segment = false;
+        for end in 0..=doc.blocks.len() {
+            let change = match doc.blocks.get(end) {
+                Some(Block::ColumnChange(change)) => Some(change),
+                None => None,
+                _ => continue,
+            };
+            let mut content_end = end;
+            let mut shared_breaks = Vec::new();
+            if change.is_some() {
+                while let Some(Block::PageBreak(page)) = content_end
+                    .checked_sub(1)
+                    .filter(|index| *index >= start)
+                    .and_then(|index| doc.blocks.get(index))
+                {
+                    if !matches!(page.kind.as_str(), "newpage" | "clearpage") {
+                        break;
+                    }
+                    shared_breaks.push(page.kind.clone());
+                    content_end -= 1;
+                }
+                shared_breaks.reverse();
+            }
+            // Leading declarations set the first real segment's width; they
+            // must not flush title metadata into an otherwise empty segment.
+            let include_metadata = !metadata_emitted && (content_end > start || change.is_none());
+            let segment = Document {
+                blocks: doc.blocks[start..content_end].to_vec(),
+                meta: if include_metadata {
+                    doc.meta.clone()
+                } else {
+                    DocumentMeta::default()
+                },
+                ..Document::default()
+            };
+            self.columns = active_columns;
+            let mut content = el("w:body", &[]);
+            self.emit_body(&segment, &mut content);
+            if has_rendered_content(&content) {
+                if has_physical_segment {
+                    // The final body sectPr describes the preceding section.
+                    // Move it onto its actual last paragraph before appending
+                    // the next section, rather than leaving two body sectPrs.
+                    let index = body
+                        .children
+                        .iter()
+                        .rposition(|node| node.is(&qn("w:sectPr")))
+                        .unwrap();
+                    let section = body.children.remove(index);
+                    let last = body
+                        .children
+                        .iter()
+                        .rposition(has_rendered_content)
+                        .unwrap();
+                    if body.children[last].is(&qn("w:p")) {
+                        if body.children[last].find(&qn("w:pPr")).is_none() {
+                            body.children[last].insert(0, el("w:pPr", &[]));
+                        }
+                        get_ppr(&mut body.children[last]).append(section);
+                    } else {
+                        // Word requires a paragraph carrier after a table or
+                        // an SDT. Its paragraph mark must not consume a normal
+                        // line at the bottom of the previous page.
+                        let mut carrier = el("w:p", &[]);
+                        let properties = sub(&mut carrier, "w:pPr", &[]);
+                        sub(
+                            properties,
+                            "w:spacing",
+                            &[
+                                ("w:before", "0"),
+                                ("w:after", "0"),
+                                ("w:line", "1"),
+                                ("w:lineRule", "exact"),
+                            ],
+                        );
+                        let run = sub(properties, "w:rPr", &[]);
+                        sub(run, "w:sz", &[("w:val", "2")]);
+                        properties.append(section);
+                        body.insert(last + 1, carrier);
+                    }
+                    if let Some((paragraph, class_owned, source_section_owned)) =
+                        first_content_paragraph_with_geometry_owner(&mut content, false, false)
+                    {
+                        if !class_owned {
+                            suppress_page_heading_before_spacing(paragraph, source_section_owned);
+                        }
+                    }
+                    set_first_section_start(&mut content, "nextPage");
+                }
+                let section = content.children.pop().expect("body section");
+                debug_assert!(section.is(&qn("w:sectPr")));
+                body.children.extend(content.children);
+                // Keep section last even when a trailing declaration has no
+                // visible following content and therefore no new Word page.
+                body.children.push(section);
+                has_physical_segment = true;
+                metadata_emitted |= include_metadata;
+            } else {
+                // Empty segments can still own trailing source pagination
+                // metadata. Preserve it without creating an empty section.
+                let position = body
+                    .children
+                    .iter()
+                    .position(|node| node.is(&qn("w:sectPr")))
+                    .unwrap_or(body.children.len());
+                for node in content
+                    .children
+                    .into_iter()
+                    .filter(|node| !node.is(&qn("w:sectPr")))
+                    .rev()
+                {
+                    body.insert(position, node);
+                }
+            }
+            if let Some(change) = change {
+                if matches!(change.columns, 1 | 2) {
+                    active_columns = change.columns;
+                } else {
+                    self.report.warn(
+                        "column-change",
+                        format!(
+                            "unsupported body column count {}; the previous columns are retained",
+                            change.columns
+                        ),
+                    );
+                }
+                let marker = column_state_marker(&format!(
+                    "{COLUMN_CHANGE_SDT_PREFIX}{}:{}",
+                    change.columns,
+                    shared_breaks.join(",")
+                ));
+                let position = body
+                    .children
+                    .iter()
+                    .position(|node| node.is(&qn("w:sectPr")))
+                    .unwrap_or(body.children.len());
+                body.insert(position, marker);
+            }
+            start = end + 1;
+        }
+        if !has_physical_segment {
+            body.append(self.sect_pr(Some(active_columns), false));
+        }
+        self.columns = original_columns;
+    }
+
+    fn postprocess_body_block(&self, blocks: &[Block], index: usize, body: &mut Element) {
+        // Source paragraph defaults belong to ordinary body
+        // paragraphs, not to a shared style inherited by cells,
+        // captions, headings, abstracts or nested environments.
+        if let Block::Paragraph(p) = &blocks[index] {
+            let indent = match p.indent {
+                Some(false) => Some(0),
+                // TeX's heading everypar handler removes the indentation box
+                // even when it was inserted by an explicit \indent.
+                _ => match (
+                    blocks.get(index.wrapping_sub(1)),
+                    self.body_first_line_indent_twips,
+                ) {
+                    (Some(Block::Heading(_)), Some(_))
+                        if self.is_run_in_pair(blocks, index - 1) =>
+                    {
+                        Some(0)
+                    }
+                    (Some(Block::Heading(heading)), Some(indent)) if indent > 0 => self
+                        .after_heading_indents
+                        .get(&heading.level)
+                        .map(|apply| if *apply { indent } else { 0 }),
+                    (_, indent) => indent,
+                },
+            }
+            .filter(|_| p.align.is_none());
+            if let (Some(indent), Some(paragraph)) = (indent, body.children.last_mut()) {
+                let ppr = get_ppr(paragraph);
+                if ppr.find(&qn("w:ind")).is_none() {
+                    let position = ppr
+                        .children
+                        .iter()
+                        .position(|child| child.is(&qn("w:jc")))
+                        .unwrap_or(ppr.children.len());
+                    let (attribute, value) = if indent < 0 {
+                        ("w:hanging", indent.saturating_abs())
+                    } else {
+                        ("w:firstLine", indent)
+                    };
+                    ppr.insert(position, el("w:ind", &[(attribute, &value.to_string())]));
+                }
+            }
+        }
+        if self.is_run_in_pair(blocks, index) {
+            if let Some(heading) = body.children.last_mut() {
+                // A native Word style separator hides only the
+                // paragraph mark. The heading, its bookmark and its
+                // paragraph style remain available to navigation
+                // and the round-trip reader.
+                let ppr = get_ppr(heading);
+                sub(ppr, "w:spacing", &[("w:after", "0")]);
+                let rpr = sub(ppr, "w:rPr", &[]);
+                sub(rpr, "w:vanish", &[]);
+                sub(rpr, "w:specVanish", &[]);
+            }
+        } else if index > 0 && self.is_run_in_pair(blocks, index - 1) {
+            if let Some(paragraph) = body.children.last_mut() {
+                // The negative one-em after-skip is horizontal
+                // space in the body's font, not an extra paragraph.
+                // Tag this layout-only space so the round-trip
+                // reader never treats it as edited source prose.
+                let mut gap = el("w:sdt", &[]);
+                let properties = sub(&mut gap, "w:sdtPr", &[]);
+                sub(properties, "w:tag", &[("w:val", "tex2word:run-in-gap")]);
+                sub(&mut gap, "w:sdtContent", &[]).append(run("\u{2003}", &RunStyle::default()));
+                paragraph.insert(1, gap);
+            }
+        }
     }
 
     fn is_run_in_pair(&self, blocks: &[Block], index: usize) -> bool {
@@ -393,7 +1385,8 @@ impl<'r> DocumentWriter<'r> {
 
     // -- title / meta ----------------------------------------------------- //
 
-    fn title_block(&mut self, meta: &DocumentMeta, body: &mut Element) {
+    fn title_block(&mut self, meta: &DocumentMeta, top_table: Option<&Table>, body: &mut Element) {
+        let target = body;
         if let Some(title) = meta.title.as_ref().filter(|t| !t.is_empty()) {
             let mut p = styled_paragraph("Title");
             if self.title_rules.iter().any(Option::is_some) {
@@ -419,7 +1412,7 @@ impl<'r> DocumentWriter<'r> {
                 }
             }
             self.inlines(title, &mut p);
-            body.append(p);
+            target.append(p);
         }
         if let Some(subtitle) = meta.subtitle.as_ref().filter(|s| !s.is_empty()) {
             let mut p = styled_paragraph("Subtitle");
@@ -428,12 +1421,12 @@ impl<'r> DocumentWriter<'r> {
                 kind: "bold".into(),
             });
             self.inlines(std::slice::from_ref(&em), &mut p);
-            body.append(p);
+            target.append(p);
         }
         for author in &meta.authors {
             let mut p = styled_paragraph("Subtitle");
             self.inlines(author, &mut p);
-            body.append(p);
+            target.append(p);
         }
         for affil in &meta.affiliations {
             let mut p = styled_paragraph("Subtitle");
@@ -442,21 +1435,24 @@ impl<'r> DocumentWriter<'r> {
                 kind: "italic".into(),
             });
             self.inlines(std::slice::from_ref(&em), &mut p);
-            body.append(p);
+            target.append(p);
         }
         for note in &meta.front_notes {
             let mut p = styled_paragraph("Subtitle");
             self.inlines(note, &mut p);
-            body.append(p);
+            target.append(p);
         }
         if let Some(date) = meta.date.as_ref().filter(|d| !d.is_empty()) {
             let mut p = styled_paragraph("Subtitle");
             self.inlines(date, &mut p);
-            body.append(p);
+            target.append(p);
+        }
+        if let Some(table) = top_table {
+            self.top_table(table, target);
         }
         if let Some(abs) = meta.abstract_.as_ref().filter(|a| !a.is_empty()) {
             for block in abs {
-                self.block(block, body, "Abstract");
+                self.block(block, target, "Abstract");
             }
         }
         if let Some(kw) = meta.keywords.as_ref().filter(|k| !k.is_empty()) {
@@ -469,15 +1465,689 @@ impl<'r> DocumentWriter<'r> {
                 },
             ));
             self.inlines(kw, &mut p);
-            body.append(p);
+            target.append(p);
         }
     }
 
     // -- blocks ----------------------------------------------------------- //
 
+    fn class_page(&mut self, page: &ClassPage, body: &mut Element) {
+        if page.is_backmatter() {
+            self.backmatter_page(page, body);
+            return;
+        }
+        if page.cover_roles().is_some() {
+            self.cover_page(page, body);
+            return;
+        }
+        if page.is_committee() {
+            self.committee_page(page, body);
+            return;
+        }
+        let copyright = page.source_command == "copyrightpage";
+        let mut sdt = el("w:sdt", &[]);
+        let properties = sub(&mut sdt, "w:sdtPr", &[]);
+        sub(
+            properties,
+            "w:tag",
+            &[(
+                "w:val",
+                &format!(
+                    "{CLASS_PAGE_SDT_PREFIX}{}:{}",
+                    page.source_command, page.profile
+                ),
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        let mut title = el("w:sdt", &[]);
+        sub(
+            sub(&mut title, "w:sdtPr", &[]),
+            "w:tag",
+            &[("w:val", CLASS_PAGE_TITLE_SDT_TAG)],
+        );
+        let mut paragraph = styled_paragraph(if copyright {
+            "UnnumberedHeading1"
+        } else {
+            "Heading1"
+        });
+        if !copyright {
+            // This source chapter enters the TOC, but owns no chapter number.
+            sub(
+                sub(get_ppr(&mut paragraph), "w:numPr", &[]),
+                "w:numId",
+                &[("w:val", "0")],
+            );
+        } else {
+            sub(
+                get_ppr(&mut paragraph),
+                "w:spacing",
+                &[("w:before", "800"), ("w:after", "720")],
+            );
+        }
+        set_align(&mut paragraph, "center");
+        suppress_first_line_indent(&mut paragraph);
+        let title_style = RunStyle {
+            size: copyright.then_some(44),
+            ..Default::default()
+        };
+        for inline in &page.title {
+            self.emit(inline, &mut paragraph, &title_style);
+        }
+        sub(&mut title, "w:sdtContent", &[]).append(paragraph);
+        content.append(title);
+        let signature_start = page.signature_start();
+        for (index, block) in page.blocks.iter().enumerate() {
+            let Block::Paragraph(source) = block else {
+                self.block(block, content, "Normal");
+                continue;
+            };
+            let signature = index >= signature_start;
+            let role = if !signature {
+                "body"
+            } else if index == signature_start {
+                "signature"
+            } else {
+                "date"
+            };
+            let mut wrapper = el("w:sdt", &[]);
+            sub(
+                sub(&mut wrapper, "w:sdtPr", &[]),
+                "w:tag",
+                &[("w:val", &format!("{CLASS_PAGE_PARAGRAPH_SDT_PREFIX}{role}"))],
+            );
+            let mut paragraph = styled_paragraph("Normal");
+            let (line, before) = if signature {
+                if copyright {
+                    (468, if index == signature_start { 660 } else { 120 })
+                } else {
+                    (360, 1580)
+                }
+            } else {
+                (
+                    if copyright { 520 } else { 420 },
+                    if index == 0 {
+                        if copyright {
+                            260
+                        } else {
+                            240
+                        }
+                    } else {
+                        0
+                    },
+                )
+            };
+            sub(
+                get_ppr(&mut paragraph),
+                "w:spacing",
+                &[
+                    ("w:before", &before.to_string()),
+                    ("w:after", "0"),
+                    ("w:line", &line.to_string()),
+                    ("w:lineRule", "exact"),
+                ],
+            );
+            if signature {
+                sub(
+                    get_ppr(&mut paragraph),
+                    "w:ind",
+                    &[
+                        ("w:left", if copyright { "860" } else { "3061" }),
+                        ("w:firstLine", "0"),
+                    ],
+                );
+                let tabs = sub(get_ppr(&mut paragraph), "w:tabs", &[]);
+                for (position, _) in class_signature_tabs(copyright, role == "date") {
+                    sub(
+                        tabs,
+                        "w:tab",
+                        &[
+                            ("w:val", "left"),
+                            ("w:pos", &position.to_string()),
+                            ("w:leader", "none"),
+                        ],
+                    );
+                }
+            } else {
+                let first_line = if source.indent == Some(false) {
+                    "0"
+                } else if copyright {
+                    "560"
+                } else {
+                    "480"
+                };
+                sub(
+                    get_ppr(&mut paragraph),
+                    "w:ind",
+                    &[("w:firstLine", first_line)],
+                );
+            }
+            if let Some(align) = source.align.as_deref().or(self.body_alignment.as_deref()) {
+                if align == "left" {
+                    sub(get_ppr(&mut paragraph), "w:jc", &[("w:val", "start")]);
+                } else {
+                    set_align(&mut paragraph, align);
+                }
+            }
+            let style = RunStyle {
+                size: Some(if copyright { 28 } else { 24 }),
+                ..Default::default()
+            };
+            for inline in &source.inlines {
+                if signature {
+                    self.class_signature_inline(inline, &mut paragraph, &style);
+                } else {
+                    self.emit(inline, &mut paragraph, &style);
+                }
+            }
+            sub(&mut wrapper, "w:sdtContent", &[]).append(paragraph);
+            content.append(wrapper);
+        }
+        if page.page_break_before {
+            if let Some(paragraph) = first_class_paragraph(content) {
+                sub(get_ppr(paragraph), "w:pageBreakBefore", &[]);
+            }
+        }
+        body.append(sdt);
+        if page.page_break_after {
+            body.append(page_break_marker(CLASS_PAGE_AFTER_KIND));
+        }
+    }
+
+    fn backmatter_page(&mut self, page: &ClassPage, body: &mut Element) {
+        let mut sdt = el("w:sdt", &[]);
+        sub(
+            sub(&mut sdt, "w:sdtPr", &[]),
+            "w:tag",
+            &[(
+                "w:val",
+                &format!(
+                    "{CLASS_PAGE_SDT_PREFIX}{}:{}",
+                    page.source_command, page.profile
+                ),
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        let mut title = el("w:sdt", &[]);
+        sub(
+            sub(&mut title, "w:sdtPr", &[]),
+            "w:tag",
+            &[("w:val", CLASS_PAGE_TITLE_SDT_TAG)],
+        );
+        // These mainmatter=false chapters enter the TOC without numbering.
+        let mut paragraph = styled_paragraph("Heading1");
+        sub(
+            sub(get_ppr(&mut paragraph), "w:numPr", &[]),
+            "w:numId",
+            &[("w:val", "0")],
+        );
+        sub(
+            get_ppr(&mut paragraph),
+            "w:spacing",
+            &[
+                ("w:before", "540"),
+                ("w:after", "540"),
+                ("w:line", "416"),
+                ("w:lineRule", "exact"),
+            ],
+        );
+        set_align(&mut paragraph, "center");
+        suppress_first_line_indent(&mut paragraph);
+        for inline in &page.title {
+            self.emit(
+                inline,
+                &mut paragraph,
+                &RunStyle {
+                    size: Some(32),
+                    ..Default::default()
+                },
+            );
+        }
+        committee_sans_defaults(&mut paragraph, 32);
+        sub(&mut title, "w:sdtContent", &[]).append(paragraph);
+        content.append(title);
+        for block in &page.blocks {
+            let Block::Paragraph(source) = block else {
+                self.block(block, content, "Normal");
+                continue;
+            };
+            let mut wrapper = el("w:sdt", &[]);
+            sub(
+                sub(&mut wrapper, "w:sdtPr", &[]),
+                "w:tag",
+                &[(
+                    "w:val",
+                    &format!("{CLASS_PAGE_PARAGRAPH_SDT_PREFIX}backmatter-body"),
+                )],
+            );
+            let mut paragraph = styled_paragraph("Normal");
+            sub(
+                get_ppr(&mut paragraph),
+                "w:spacing",
+                &[
+                    ("w:before", "0"),
+                    ("w:after", "0"),
+                    ("w:line", "400"),
+                    ("w:lineRule", "exact"),
+                ],
+            );
+            sub(
+                get_ppr(&mut paragraph),
+                "w:ind",
+                &[(
+                    "w:firstLine",
+                    if source.indent == Some(false) {
+                        "0"
+                    } else {
+                        "480"
+                    },
+                )],
+            );
+            if let Some(align) = source.align.as_deref().or(self.body_alignment.as_deref()) {
+                set_align(&mut paragraph, align);
+            }
+            for inline in &source.inlines {
+                self.emit(
+                    inline,
+                    &mut paragraph,
+                    &RunStyle {
+                        size: Some(24),
+                        ..Default::default()
+                    },
+                );
+            }
+            sub(&mut wrapper, "w:sdtContent", &[]).append(paragraph);
+            content.append(wrapper);
+        }
+        if page.page_break_before {
+            if let Some(paragraph) = first_class_paragraph(content) {
+                sub(get_ppr(paragraph), "w:pageBreakBefore", &[]);
+            }
+        }
+        body.append(sdt);
+        if page.page_break_after {
+            body.append(page_break_marker(CLASS_PAGE_AFTER_KIND));
+        }
+    }
+
+    fn cover_page(&mut self, page: &ClassPage, body: &mut Element) {
+        let mut sdt = el("w:sdt", &[]);
+        sub(
+            sub(&mut sdt, "w:sdtPr", &[]),
+            "w:tag",
+            &[(
+                "w:val",
+                &format!(
+                    "{CLASS_PAGE_SDT_PREFIX}{}:{}",
+                    page.source_command, page.profile
+                ),
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        let roles = page.cover_roles().expect("validated cover profile");
+        for (index, role) in std::iter::once("title")
+            .chain(roles.iter().copied())
+            .enumerate()
+        {
+            let (inlines, align) = if index == 0 {
+                (page.title.as_slice(), Some("center"))
+            } else {
+                let Block::Paragraph(paragraph) = &page.blocks[index - 1] else {
+                    unreachable!("validated cover slots")
+                };
+                (paragraph.inlines.as_slice(), paragraph.align.as_deref())
+            };
+            let mut wrapper = el("w:sdt", &[]);
+            let tag = if index == 0 {
+                CLASS_PAGE_TITLE_SDT_TAG.to_string()
+            } else {
+                format!("{CLASS_PAGE_PARAGRAPH_SDT_PREFIX}{role}")
+            };
+            sub(
+                sub(&mut wrapper, "w:sdtPr", &[]),
+                "w:tag",
+                &[("w:val", &tag)],
+            );
+            let target = sub(&mut wrapper, "w:sdtContent", &[]);
+            // Empty optional slots retain identity without consuming a line.
+            // The title paragraph always anchors the native page boundary.
+            if index == 0 || !inlines.is_empty() {
+                let (size, line, before, after, bold) = page.cover_layout(role).unwrap();
+                let mut paragraph = styled_paragraph("Normal");
+                sub(
+                    get_ppr(&mut paragraph),
+                    "w:spacing",
+                    &[
+                        ("w:before", &before.to_string()),
+                        ("w:after", &after.to_string()),
+                        ("w:line", &line.to_string()),
+                        ("w:lineRule", "exact"),
+                    ],
+                );
+                suppress_first_line_indent(&mut paragraph);
+                if let Some(align) = align {
+                    set_align(&mut paragraph, align);
+                }
+                if index == 0 && page.page_break_before {
+                    sub(get_ppr(&mut paragraph), "w:pageBreakBefore", &[]);
+                }
+                let style = RunStyle {
+                    size: Some(size),
+                    bold,
+                    ..Default::default()
+                };
+                for inline in inlines {
+                    self.emit(inline, &mut paragraph, &style);
+                }
+                target.append(paragraph);
+            }
+            content.append(wrapper);
+        }
+        body.append(sdt);
+        if page.page_break_after {
+            body.append(page_break_marker(CLASS_PAGE_AFTER_KIND));
+        }
+    }
+
+    fn committee_page(&mut self, page: &ClassPage, body: &mut Element) {
+        let mut sdt = el("w:sdt", &[]);
+        sub(
+            sub(&mut sdt, "w:sdtPr", &[]),
+            "w:tag",
+            &[(
+                "w:val",
+                &format!(
+                    "{CLASS_PAGE_SDT_PREFIX}{}:{}",
+                    page.source_command, page.profile
+                ),
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        let mut title = el("w:sdt", &[]);
+        sub(
+            sub(&mut title, "w:sdtPr", &[]),
+            "w:tag",
+            &[("w:val", CLASS_PAGE_TITLE_SDT_TAG)],
+        );
+        let mut paragraph = styled_paragraph("UnnumberedHeading1");
+        committee_heading_properties(&mut paragraph, true);
+        for inline in &page.title {
+            self.emit(
+                inline,
+                &mut paragraph,
+                &RunStyle {
+                    size: Some(32),
+                    ..Default::default()
+                },
+            );
+        }
+        committee_sans_defaults(&mut paragraph, 32);
+        sub(&mut title, "w:sdtContent", &[]).append(paragraph);
+        content.append(title);
+        for block in &page.blocks {
+            if matches!(block, Block::PageBreak(_)) {
+                self.block(block, content, "Normal");
+                continue;
+            }
+            let role = match block {
+                Block::Heading(_) => "committee-section",
+                Block::Table(_) => "committee-table",
+                _ => "committee-body",
+            };
+            let mut wrapper = el("w:sdt", &[]);
+            sub(
+                sub(&mut wrapper, "w:sdtPr", &[]),
+                "w:tag",
+                &[("w:val", &format!("{CLASS_PAGE_PARAGRAPH_SDT_PREFIX}{role}"))],
+            );
+            let target = sub(&mut wrapper, "w:sdtContent", &[]);
+            self.block(block, target, "Normal");
+            if let Block::Heading(_) = block {
+                if let Some(paragraph) = target.find_mut(&qn("w:p")) {
+                    committee_heading_properties(paragraph, false);
+                    committee_sans_defaults(paragraph, 28);
+                }
+            }
+            if let Block::Table(table) = block {
+                if let Some(native) = target.find_mut(&qn("w:tbl")) {
+                    let properties = native
+                        .find_mut(&qn("w:tblPr"))
+                        .expect("native table properties");
+                    let alignment_position = properties
+                        .children
+                        .iter()
+                        .position(|property| property.is(&qn("w:tblBorders")))
+                        .unwrap_or(properties.children.len());
+                    properties.insert(alignment_position, el("w:jc", &[("w:val", "center")]));
+                    if !table.colwidths.is_empty()
+                        && table
+                            .colwidths
+                            .iter()
+                            .all(|width| width.is_some_and(|width| width > 0.0))
+                    {
+                        let total: i64 = table
+                            .colwidths
+                            .iter()
+                            .flatten()
+                            .map(|width| (width / 635.0) as i64)
+                            .sum();
+                        let width = properties
+                            .find_mut(&qn("w:tblW"))
+                            .expect("native table width");
+                        width.set(&qn("w:w"), total.to_string());
+                        width.set(&qn("w:type"), "dxa");
+                        let layout_position = properties
+                            .children
+                            .iter()
+                            .position(|property| property.is(&qn("w:tblCellMar")))
+                            .unwrap_or(properties.children.len());
+                        properties
+                            .insert(layout_position, el("w:tblLayout", &[("w:type", "fixed")]));
+                    }
+                }
+            }
+            content.append(wrapper);
+        }
+        if page.page_break_before {
+            if let Some(paragraph) = first_class_paragraph(content) {
+                sub(get_ppr(paragraph), "w:pageBreakBefore", &[]);
+            }
+        }
+        body.append(sdt);
+        if page.page_break_after {
+            body.append(page_break_marker(CLASS_PAGE_AFTER_KIND));
+        }
+    }
+
+    fn class_signature_inline(
+        &mut self,
+        inline: &Inline,
+        paragraph: &mut Element,
+        style: &RunStyle,
+    ) {
+        match inline {
+            Inline::Text(text) => {
+                for (index, piece) in text.value.split('\t').enumerate() {
+                    if index > 0 {
+                        let mut tab = run("", style);
+                        tab.children.retain(|child| !child.is(&qn("w:t")));
+                        sub(&mut tab, "w:tab", &[]);
+                        paragraph.append(tab);
+                    }
+                    if !piece.is_empty() {
+                        append_text_runs(paragraph, piece, style);
+                    }
+                }
+            }
+            Inline::Emphasis(emphasis) => {
+                let style = style.with_flag(&emphasis.kind);
+                for inline in &emphasis.inlines {
+                    self.class_signature_inline(inline, paragraph, &style);
+                }
+            }
+            Inline::FontSize(font) => {
+                let style = RunStyle {
+                    size: Some(font.half_points),
+                    ..style.clone()
+                };
+                for inline in &font.inlines {
+                    self.class_signature_inline(inline, paragraph, &style);
+                }
+            }
+            Inline::Colored(colored) => {
+                let style = RunStyle {
+                    color: colored.fg.clone().or_else(|| style.color.clone()),
+                    shade: colored.bg.clone().or_else(|| style.shade.clone()),
+                    ..style.clone()
+                };
+                for inline in &colored.inlines {
+                    self.class_signature_inline(inline, paragraph, &style);
+                }
+            }
+            _ => self.emit(inline, paragraph, style),
+        }
+    }
+
+    fn abstract_section(&mut self, section: &AbstractSection, body: &mut Element) {
+        let mut sdt = el("w:sdt", &[]);
+        let properties = sub(&mut sdt, "w:sdtPr", &[]);
+        let break_suffix = if section.page_break_before {
+            ":page-break-before"
+        } else {
+            ""
+        };
+        sub(
+            properties,
+            "w:tag",
+            &[(
+                "w:val",
+                &format!(
+                    "{ABSTRACT_SECTION_SDT_PREFIX}{}{break_suffix}",
+                    section.source_environment
+                ),
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        if let Some(title) = &section.title {
+            let article_heading = section.source_environment == "abstract"
+                && !section.page_break_before
+                && matches!(title.as_slice(), [Inline::Text(text)] if text.value == "Abstract");
+            let mut title_sdt = el("w:sdt", &[]);
+            let title_properties = sub(&mut title_sdt, "w:sdtPr", &[]);
+            sub(
+                title_properties,
+                "w:tag",
+                &[("w:val", ABSTRACT_SECTION_TITLE_SDT_TAG)],
+            );
+            let title_content = sub(&mut title_sdt, "w:sdtContent", &[]);
+            // Abstract titles remain native paragraphs without consuming
+            // section or chapter numbering.
+            let mut paragraph = styled_paragraph(if article_heading {
+                "ArticleAbstractHeading"
+            } else {
+                "UnnumberedHeading1"
+            });
+            if !article_heading {
+                set_align(&mut paragraph, "center");
+            }
+            suppress_first_line_indent(&mut paragraph);
+            self.inlines(title, &mut paragraph);
+            title_content.append(paragraph);
+            content.append(title_sdt);
+        }
+        for block in &section.blocks {
+            // The legacy Abstract style is extracted into title metadata by
+            // the reader; scoped abstracts own their body paragraphs instead.
+            self.block(block, content, "Normal");
+        }
+        if section.page_break_before {
+            if let Some(paragraph) = first_content_paragraph(content) {
+                if paragraph.find(&qn("w:pPr")).is_none() {
+                    paragraph.insert(0, el("w:pPr", &[]));
+                }
+                let properties = get_ppr(paragraph);
+                if let Some(control) = properties.find_mut(&qn("w:pageBreakBefore")) {
+                    control.set(&qn("w:val"), "1");
+                } else {
+                    let index = properties
+                        .children
+                        .iter()
+                        .position(|property| {
+                            !["w:pStyle", "w:keepNext", "w:keepLines"]
+                                .iter()
+                                .any(|name| property.is(&qn(name)))
+                        })
+                        .unwrap_or(properties.children.len());
+                    properties.insert(index, el("w:pageBreakBefore", &[]));
+                }
+            }
+        }
+        body.append(sdt);
+    }
+
+    fn layout_region(
+        &mut self,
+        region: &LayoutRegion,
+        body: &mut Element,
+        default_style: &str,
+        body_level: bool,
+    ) {
+        let supported = region.source_environment == "widetext" && region.columns == 1;
+        if !body_level || !supported {
+            self.report.warn(
+                "layout-region",
+                format!(
+                    "layout region {} ({} columns) degraded: {}. Content is retained without a section break",
+                    region.source_environment,
+                    region.columns,
+                    if !body_level {
+                        "section changes are supported only at document body level"
+                    } else {
+                        "only widetext with one column is supported"
+                    }
+                ),
+            );
+        }
+        let mut sdt = el("w:sdt", &[]);
+        let properties = sub(&mut sdt, "w:sdtPr", &[]);
+        // Unknown metadata must never be read back as a trusted layout request.
+        sub(
+            properties,
+            "w:tag",
+            &[(
+                "w:val",
+                if supported {
+                    WIDETEXT_SDT_TAG
+                } else {
+                    "tex2word:layout:unsupported"
+                },
+            )],
+        );
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        for (index, block) in region.blocks.iter().enumerate() {
+            self.block(block, content, default_style);
+            if body_level {
+                self.postprocess_body_block(&region.blocks, index, content);
+            }
+        }
+        if content.children.is_empty() {
+            content.append(styled_paragraph(default_style));
+        }
+        body.append(sdt);
+    }
+
     fn block(&mut self, block: &Block, body: &mut Element, default_style: &str) {
         match block {
+            Block::ColumnChange(_) => self.report.warn("column-change", "persistent column declarations are supported only at document body level; no nested section was guessed"),
+            Block::PageBreak(page) => {
+                if matches!(page.kind.as_str(), "newpage" | "clearpage" | "floatpage") {
+                    body.append(page_break_marker(&page.kind));
+                } else {
+                    self.report.warn("page-break", format!("unsupported page-break kind {:?}; no pagination was guessed", page.kind));
+                }
+            }
             Block::Heading(h) => self.heading(h, body),
+            Block::AbstractSection(section) => self.abstract_section(section, body),
+            Block::ClassPage(page) => self.class_page(page, body),
             Block::Paragraph(para) => {
                 let mut p = styled_paragraph(default_style);
                 if let Some(a) = para
@@ -488,11 +2158,16 @@ impl<'r> DocumentWriter<'r> {
                 {
                     set_align(&mut p, a);
                 }
+                if para.indent == Some(false) {
+                    suppress_first_line_indent(&mut p);
+                }
                 self.inlines(&para.inlines, &mut p);
                 body.append(p);
             }
             Block::MathBlock(m) => self.math_block(m, body),
-            Block::ItemList(l) => self.list(l, body, 0, None),
+            Block::EquationGroup(group) => self.equation_group(group, body, default_style),
+            Block::LayoutRegion(region) => self.layout_region(region, body, default_style, false),
+            Block::ItemList(l) => self.list(l, body, ListContext::default()),
             Block::Table(t) => self.table(t, body),
             Block::Figure(f) => self.figure(f, body),
             Block::CodeBlock(c) => self.code_block(c, body),
@@ -511,7 +2186,18 @@ impl<'r> DocumentWriter<'r> {
             Block::Theorem(t) => self.theorem(t, body),
             Block::Algorithm(a) => self.algorithm(a, body),
             Block::Bibliography(b) => self.bibliography(b, body),
-            Block::TableOfContents(t) => toc(t, body),
+            Block::TableOfContents(t) => {
+                if t.page_break_before.is_some() && !matches!(t.kind.as_str(), "contents" | "figures" | "tables") {
+                    self.report.warn("source-toc", "source TOC pagination has an unsupported kind; no pagination was guessed");
+                }
+                toc(
+                    t,
+                    body,
+                    self.language.as_deref(),
+                    &self.contents_toc_code,
+                    self.text_width_emu / 635,
+                );
+            }
             Block::Index(_) => {
                 let mut p = styled_paragraph("Normal");
                 for r in fields::field("INDEX \\c \"2\" \\z \"1033\"", "") {
@@ -532,12 +2218,47 @@ impl<'r> DocumentWriter<'r> {
         if style == "Heading1" {
             self.section_epoch += 1;
         }
-        let mut p = styled_paragraph(style);
+        let has_profile_label = block
+            .chapter_label
+            .as_deref()
+            .is_some_and(|label| !label.is_empty());
+        let chapter_state_is_valid = if block.numbered {
+            has_profile_label
+        } else {
+            !has_profile_label
+        };
+        let known_chapter_profile = matches!(
+            block.chapter_profile.as_deref(),
+            Some("latex-base-book-report-v1" | "latex-base-book-report-v2")
+        );
+        let legacy_chapter_layout =
+            block.chapter_profile.as_deref() == Some("latex-base-book-report-v1");
+        let native_chapter = block.source_command.as_deref() == Some("chapter")
+            && block.level == 1
+            && !block.part
+            && known_chapter_profile
+            && matches!(block.chapter_class_size, Some(10..=12))
+            && chapter_state_is_valid
+            && (!block.appendix || block.numbered);
+        if known_chapter_profile && !native_chapter {
+            self.report.warn(
+                "chapter-heading-style",
+                "unsupported built-in chapter font-size option; retaining generic heading style",
+            );
+        }
+        // Keep an outline/Heading-derived style for navigation, while a TOC
+        // driven by the exact numbered styles excludes LaTeX starred headings.
+        let unnumbered_style = format!("Unnumbered{style}");
+        let mut p = styled_paragraph(if !block.numbered && (1..=3).contains(&block.level) {
+            &unnumbered_style
+        } else {
+            style
+        });
         if block.part && block.numbered {
             let numpr = sub(get_ppr(&mut p), "w:numPr", &[]);
             sub(numpr, "w:ilvl", &[("w:val", "0")]);
             sub(numpr, "w:numId", &[("w:val", &PART_NUM_ID.to_string())]);
-        } else if block.numbered && (1..=4).contains(&block.level) {
+        } else if block.numbered && (1..=4).contains(&block.level) && !native_chapter {
             let numpr = sub(get_ppr(&mut p), "w:numPr", &[]);
             sub(
                 numpr,
@@ -560,10 +2281,225 @@ impl<'r> DocumentWriter<'r> {
             p.append(s.clone());
         }
         self.inlines(&block.inlines, &mut p);
+        let mut local_heading_spacing = false;
+        if let Some(layout) = &block.source_layout {
+            if let (Some(before), Some(after)) = (layout.before_twips, layout.after_twips) {
+                if (0..=31680).contains(&before) && (0..=31680).contains(&after) {
+                    let properties = get_ppr(&mut p);
+                    if properties.find(&qn("w:spacing")).is_none() {
+                        sub(properties, "w:spacing", &[]);
+                    }
+                    let spacing = properties.find_mut(&qn("w:spacing")).unwrap();
+                    spacing.set(&qn("w:before"), before.to_string());
+                    spacing.set(&qn("w:after"), after.to_string());
+                    local_heading_spacing = true;
+                }
+            }
+        }
+        if native_chapter {
+            let before_twips = if has_profile_label || legacy_chapter_layout {
+                0
+            } else {
+                1520
+            };
+            chapter_paragraph_defaults(&mut p, 50, 600, before_twips, 800, false);
+        }
         if let Some(s) = &start {
             p.append(fields::bookmark_end_for(s));
         }
-        body.append(p);
+        let source_chapter =
+            block.source_command.as_deref() == Some("chapter") && block.level == 1 && !block.part;
+        if source_chapter {
+            if block.page_break_before && !(native_chapter && has_profile_label) {
+                let properties = get_ppr(&mut p);
+                let index = properties
+                    .children
+                    .iter()
+                    .position(|property| {
+                        !["w:pStyle", "w:keepNext", "w:keepLines"]
+                            .iter()
+                            .any(|name| property.is(&qn(name)))
+                    })
+                    .unwrap_or(properties.children.len());
+                properties.insert(index, el("w:pageBreakBefore", &[]));
+            }
+            let mut sdt = el("w:sdt", &[]);
+            let properties = sub(&mut sdt, "w:sdtPr", &[]);
+            let suffix = if block.page_break_before {
+                ":page-break-before"
+            } else {
+                ""
+            };
+            let style_identity = if native_chapter {
+                let state = if block.appendix {
+                    "appendix"
+                } else if block.numbered {
+                    "numbered"
+                } else {
+                    "starred"
+                };
+                format!(
+                    ":{}:{}:{state}",
+                    block.chapter_profile.as_deref().unwrap(),
+                    block.chapter_class_size.unwrap()
+                )
+            } else {
+                String::new()
+            };
+            sub(
+                properties,
+                "w:tag",
+                &[(
+                    "w:val",
+                    &format!("{SOURCE_HEADING_SDT_PREFIX}chapter{style_identity}{suffix}"),
+                )],
+            );
+            let content = sub(&mut sdt, "w:sdtContent", &[]);
+            if native_chapter {
+                if let Some(label) = block.chapter_label.as_deref() {
+                    let mut label_paragraph = styled_paragraph("Normal");
+                    let label_line_twips = if block.chapter_class_size == Some(12) {
+                        600
+                    } else {
+                        500
+                    };
+                    let label_size = if block.chapter_class_size == Some(12) {
+                        50
+                    } else {
+                        40
+                    };
+                    self.inlines(&[Inline::text(label)], &mut label_paragraph);
+                    let before_twips = if legacy_chapter_layout { 1000 } else { 1520 };
+                    chapter_paragraph_defaults(
+                        &mut label_paragraph,
+                        label_size,
+                        label_line_twips,
+                        before_twips,
+                        400,
+                        true,
+                    );
+                    if block.page_break_before {
+                        let properties = get_ppr(&mut label_paragraph);
+                        let index = properties
+                            .children
+                            .iter()
+                            .position(|property| {
+                                !["w:pStyle", "w:keepNext", "w:keepLines"]
+                                    .iter()
+                                    .any(|name| property.is(&qn(name)))
+                            })
+                            .unwrap_or(properties.children.len());
+                        properties.insert(index, el("w:pageBreakBefore", &[]));
+                    }
+                    let mut label_sdt = el("w:sdt", &[]);
+                    let label_properties = sub(&mut label_sdt, "w:sdtPr", &[]);
+                    sub(
+                        label_properties,
+                        "w:tag",
+                        &[("w:val", CHAPTER_LABEL_SDT_TAG)],
+                    );
+                    sub(&mut label_sdt, "w:sdtContent", &[]).append(label_paragraph);
+                    content.append(label_sdt);
+                }
+            }
+            content.append(p);
+            body.append(sdt);
+        } else {
+            if block.source_command.is_some() || block.page_break_before {
+                self.report.warn("source-heading", "unsupported source heading identity; native chapter pagination was not guessed");
+            }
+            if local_heading_spacing {
+                let mut sdt = el("w:sdt", &[]);
+                let properties = sub(&mut sdt, "w:sdtPr", &[]);
+                let owner = &block.source_layout.as_ref().unwrap().owner_id;
+                sub(
+                    properties,
+                    "w:tag",
+                    &[(
+                        "w:val",
+                        &format!("{SOURCE_HEADING_LAYOUT_SDT_PREFIX}{owner}"),
+                    )],
+                );
+                sub(&mut sdt, "w:sdtContent", &[]).append(p);
+                body.append(sdt);
+            } else {
+                body.append(p);
+            }
+        }
+    }
+
+    fn equation_group(&mut self, group: &EquationGroup, body: &mut Element, style: &str) {
+        let previous = self.equation_group.take();
+        if previous.is_some() {
+            self.report.warn(
+                "subequations",
+                "nested subequations numbering is not supported; native content is retained",
+            );
+        }
+        self.equation_group_counter += 1;
+        let bookmark = group
+            .label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .map(bookmark_for)
+            .unwrap_or_else(|| format!("t2wEquationGroup{}", self.equation_group_counter));
+        self.equation_group = Some(EquationGroupState {
+            bookmark,
+            suffix_counter: format!("SubEquation{}", self.equation_group_counter),
+            started: false,
+        });
+        let mut sdt = el("w:sdt", &[]);
+        let pr = sub(&mut sdt, "w:sdtPr", &[]);
+        sub(pr, "w:tag", &[("w:val", EQUATION_GROUP_SDT_TAG)]);
+        if let Some(label) = &group.label {
+            sub(pr, "w:alias", &[("w:val", label)]);
+        }
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        for block in &group.blocks {
+            self.block(block, content, style);
+        }
+        if !self
+            .equation_group
+            .as_ref()
+            .is_some_and(|state| state.started)
+        {
+            self.report.warn("subequations", "subequations without a successfully rendered numbered display cannot establish a parent equation number");
+        }
+        if content.children.is_empty() {
+            content.append(styled_paragraph(style));
+        }
+        body.append(sdt);
+        self.equation_group = previous;
+    }
+
+    fn equation_number_runs(&mut self) -> Vec<Element> {
+        let Some(mut group) = self.equation_group.take() else {
+            return self.number_runs("Equation", self.number_by_section);
+        };
+        let first = !group.started;
+        let mut runs = if first {
+            let mark = fields::bookmark_start(&group.bookmark);
+            let mut runs = vec![mark.clone()];
+            runs.extend(self.number_runs("Equation", self.number_by_section));
+            runs.push(fields::bookmark_end_for(&mark));
+            runs
+        } else {
+            let mut runs = Vec::new();
+            if self.number_by_section {
+                runs.extend(fields::field("STYLEREF 1 \\n", "1"));
+                runs.push(run(".", &RunStyle::default()));
+            }
+            runs.extend(fields::field("SEQ Equation \\c \\* ARABIC", "1"));
+            runs
+        };
+        let reset = if first { " \\r 1" } else { "" };
+        runs.extend(fields::field(
+            &format!("SEQ {}{reset} \\* alphabetic", group.suffix_counter),
+            "a",
+        ));
+        group.started = true;
+        self.equation_group = Some(group);
+        runs
     }
 
     fn math_block(&mut self, block: &MathBlock, body: &mut Element) {
@@ -608,8 +2544,13 @@ impl<'r> DocumentWriter<'r> {
         let mut p = el("w:p", &[]);
         let ppr = sub(&mut p, "w:pPr", &[]);
         let tabs = sub(ppr, "w:tabs", &[]);
-        sub(tabs, "w:tab", &[("w:val", "center"), ("w:pos", "4680")]);
-        sub(tabs, "w:tab", &[("w:val", "right"), ("w:pos", "9360")]);
+        // Tabs are relative to the actual text area, not the default Letter
+        // page's 6.5-inch column. Journal/source margins can be much narrower.
+        let width_twips = self.text_width_emu / 635;
+        let center = (width_twips / 2).to_string();
+        let right = width_twips.to_string();
+        sub(tabs, "w:tab", &[("w:val", "center"), ("w:pos", &center)]);
+        sub(tabs, "w:tab", &[("w:val", "right"), ("w:pos", &right)]);
         // tab -> equation -> tab -> (SEQ)
         p.append(tab_run());
         p.append(omath);
@@ -629,7 +2570,7 @@ impl<'r> DocumentWriter<'r> {
         if let Some(s) = &start {
             p.append(s.clone());
         }
-        for r in self.number_runs("Equation", self.number_by_section) {
+        for r in self.equation_number_runs() {
             p.append(r);
         }
         if let Some(s) = &start {
@@ -639,27 +2580,39 @@ impl<'r> DocumentWriter<'r> {
         p
     }
 
-    fn list(&mut self, block: &ItemList, body: &mut Element, level: i64, parent_num: Option<i64>) {
+    fn list(&mut self, block: &ItemList, body: &mut Element, context: ListContext) {
         if block.description {
             for item in &block.items {
-                self.description_item(item, body, level);
+                self.description_item(item, body, context, context.nested(None));
             }
             return;
         }
-        let num_id = if !block.ordered {
-            BULLET_NUM_ID
-        } else if let Some(parent) = parent_num.filter(|_| block.start == 1) {
-            // nested in an ordered list: the parent's instance, whose deeper
-            // level restarts at each parent item -- (a), (b) under every item
-            parent
-        } else {
-            // its own instance, so the list restarts at 1 (or at its start=)
-            let id = FIRST_LIST_NUM_ID + self.list_restarts.len() as i64;
-            self.list_restarts.push((id, level, block.start));
-            id
-        };
+        // Each source list has its own instance. Counter style depends on
+        // ancestors of the same kind; Word's ilvl still keeps all nesting.
+        let num_id = FIRST_LIST_NUM_ID + self.list_numbering.len() as i64;
+        self.list_numbering.push(ListNumbering {
+            num_id,
+            level: context.level,
+            style_level: if block.ordered {
+                context.enumeration_depth
+            } else {
+                context.itemize_depth
+            },
+            ordered: block.ordered,
+            start: block.start,
+        });
+        if block.ordered {
+            self.list_restarts
+                .push((num_id, context.level, block.start));
+        }
         for item in &block.items {
-            self.list_item(item, body, level, num_id);
+            self.list_item(
+                item,
+                body,
+                context,
+                context.nested(Some(block.ordered)),
+                num_id,
+            );
         }
     }
 
@@ -671,10 +2624,18 @@ impl<'r> DocumentWriter<'r> {
         p
     }
 
-    fn list_item(&mut self, item: &ListItem, body: &mut Element, level: i64, num_id: i64) {
+    fn list_item(
+        &mut self,
+        item: &ListItem,
+        body: &mut Element,
+        context: ListContext,
+        child_context: ListContext,
+        num_id: i64,
+    ) {
+        let level = context.level;
         if item.term.as_ref().is_some_and(|t| !t.is_empty()) {
             // a custom \item[label] -> show the label, suppress the bullet
-            self.description_item(item, body, level);
+            self.description_item(item, body, context, child_context);
             return;
         }
         let mut marked = false;
@@ -690,11 +2651,10 @@ impl<'r> DocumentWriter<'r> {
             body.append(p);
             marked = true;
         }
-        let ordered_parent = num_id != BULLET_NUM_ID;
         for inner in &item.blocks {
             match inner {
                 Block::ItemList(l) => {
-                    self.list(l, body, level + 1, ordered_parent.then_some(num_id));
+                    self.list(l, body, child_context);
                     continue;
                 }
                 Block::Paragraph(para) => {
@@ -711,6 +2671,9 @@ impl<'r> DocumentWriter<'r> {
                             "w:ind",
                             &[("w:left", &((level + 1) * 360).to_string())],
                         );
+                        if para.indent == Some(false) {
+                            suppress_first_line_indent(&mut p);
+                        }
                     }
                     self.inlines(&para.inlines, &mut p);
                     body.append(p);
@@ -725,7 +2688,14 @@ impl<'r> DocumentWriter<'r> {
         }
     }
 
-    fn description_item(&mut self, item: &ListItem, body: &mut Element, level: i64) {
+    fn description_item(
+        &mut self,
+        item: &ListItem,
+        body: &mut Element,
+        context: ListContext,
+        child_context: ListContext,
+    ) {
+        let level = context.level;
         let mut p = styled_paragraph("Normal");
         sub(
             get_ppr(&mut p),
@@ -753,13 +2723,47 @@ impl<'r> DocumentWriter<'r> {
                 continue;
             }
             match inner {
-                Block::ItemList(l) => self.list(l, body, level + 1, None),
+                Block::ItemList(l) => self.list(l, body, child_context),
                 other => self.block(other, body, "Normal"),
             }
         }
     }
 
     fn table(&mut self, block: &Table, body: &mut Element) {
+        body.append(self.table_element(block));
+        if let Some(caption) = &block.caption {
+            let c = self.caption(
+                "Table",
+                caption,
+                block.label.as_deref(),
+                None,
+                block.caption_numbered,
+            );
+            body.append(c);
+        }
+    }
+
+    fn top_table(&mut self, block: &Table, body: &mut Element) {
+        let mut sdt = el("w:sdt", &[]);
+        let properties = sub(&mut sdt, "w:sdtPr", &[]);
+        let numbered = if block.caption_numbered { "1" } else { "0" };
+        let tag = format!("{TOP_TABLE_SDT_PREFIX}{numbered}");
+        sub(properties, "w:tag", &[("w:val", &tag)]);
+        let content = sub(&mut sdt, "w:sdtContent", &[]);
+        if let Some(caption) = &block.caption {
+            content.append(self.caption(
+                "Table",
+                caption,
+                block.label.as_deref(),
+                None,
+                block.caption_numbered,
+            ));
+        }
+        content.append(self.table_element(block));
+        body.append(sdt);
+    }
+
+    fn table_element(&mut self, block: &Table) -> Element {
         let mut tbl = el("w:tbl", &[]);
         let ncols = block
             .rows
@@ -815,6 +2819,14 @@ impl<'r> DocumentWriter<'r> {
                     .map(|w| w.filter(|w| *w != 0.0).map(|w| (w / 635.0) as i64))
                     .collect();
             }
+            if let Some(alignment) = block
+                .align
+                .as_deref()
+                .filter(|alignment| matches!(*alignment, "left" | "center" | "right"))
+            {
+                // CT_TblPr orders jc after tblW and before tblBorders.
+                tpr.insert(1, el("w:jc", &[("w:val", alignment)]));
+            }
             if infer_merged_widths {
                 // Give every column in a merged table a common measurable
                 // grid. Without it some readers assign a spanning header the
@@ -860,7 +2872,7 @@ impl<'r> DocumentWriter<'r> {
             }
         }
         // vertical-merge continuations keyed by starting column index ->
-        // (rows still to merge, colspan of the merged cell)
+        // (rows still to merge, vertical grid span, proven vertical alignment)
         let fixed_width: i64 = widths.iter().flatten().sum();
         let auto_columns = (0..ncols.max(0) as usize)
             .filter(|&i| widths.get(i).copied().flatten().is_none())
@@ -870,7 +2882,7 @@ impl<'r> DocumentWriter<'r> {
         } else {
             0
         };
-        let mut vmerge_pending: HashMap<i64, (i64, i64)> = HashMap::new();
+        let mut vmerge_pending: HashMap<i64, (i64, i64, Option<&str>)> = HashMap::new();
         for row in &block.rows {
             let mut tr = el("w:tr", &[]);
             if row.is_header {
@@ -878,11 +2890,18 @@ impl<'r> DocumentWriter<'r> {
                 sub(trpr, "w:tblHeader", &[]); // repeat header on each page
             }
             let mut col: i64 = 0;
-            for cell in &row.cells {
-                if let Some(&(remaining, merged_colspan)) = vmerge_pending.get(&col) {
+            let mut cell_index = 0;
+            while cell_index < row.cells.len() {
+                let cell = &row.cells[cell_index];
+                if let Some(&(remaining, merged_colspan, vertical_align)) = vmerge_pending.get(&col)
+                {
                     if remaining > 0 {
-                        merge_continue_cell(&mut tr, merged_colspan);
-                        vmerge_pending.insert(col, (remaining - 1, merged_colspan));
+                        let consumed =
+                            merge_placeholder_count(&row.cells[cell_index..], merged_colspan)
+                                .expect("table merge placeholders were validated before export");
+                        merge_continue_cell(&mut tr, merged_colspan, vertical_align);
+                        vmerge_pending.insert(col, (remaining - 1, merged_colspan, vertical_align));
+                        cell_index += consumed;
                         col += merged_colspan;
                         continue;
                     }
@@ -918,23 +2937,18 @@ impl<'r> DocumentWriter<'r> {
                     }
                 }
                 if cell.rowspan > 1 {
-                    vmerge_pending.insert(col, (cell.rowspan - 1, cell.colspan));
+                    let vertical_align = cell
+                        .vertical_align
+                        .as_deref()
+                        .filter(|value| matches!(*value, "top" | "center" | "bottom"));
+                    vmerge_pending.insert(col, (cell.rowspan - 1, cell.colspan, vertical_align));
                 }
                 col += cell.colspan;
+                cell_index += 1;
             }
             tbl.append(tr);
         }
-        body.append(tbl);
-        if let Some(caption) = &block.caption {
-            let c = self.caption(
-                "Table",
-                caption,
-                block.label.as_deref(),
-                None,
-                block.caption_numbered,
-            );
-            body.append(c);
-        }
+        tbl
     }
 
     fn table_cell(
@@ -978,6 +2992,16 @@ impl<'r> DocumentWriter<'r> {
                     &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", shade)],
                 );
             }
+            if let Some(position) = cell.vertical_align.as_deref() {
+                if matches!(position, "top" | "center" | "bottom") {
+                    sub(tcpr, "w:vAlign", &[("w:val", position)]);
+                } else {
+                    self.report.warn(
+                        "table-cell-vertical-align",
+                        "unsupported native cell vertical alignment",
+                    );
+                }
+            }
         }
         // Images and relative widths use the same content box as cell text,
         // including inside a Figure, an inline wrapper or another table.
@@ -989,6 +3013,9 @@ impl<'r> DocumentWriter<'r> {
             if let Block::Paragraph(para) = cb {
                 let mut p = styled_paragraph("Normal");
                 set_align(&mut p, &cell.align);
+                if para.indent == Some(false) {
+                    suppress_first_line_indent(&mut p);
+                }
                 self.inlines(&para.inlines, &mut p);
                 tc.append(p);
                 last_is_para = true;
@@ -1009,14 +3036,30 @@ impl<'r> DocumentWriter<'r> {
         // a tagged block SDT so the round-trip reader recovers one Figure
         let mut sdt = el("w:sdt", &[]);
         let sdtpr = sub(&mut sdt, "w:sdtPr", &[]);
-        sub(sdtpr, "w:tag", &[("w:val", FIG_SDT_TAG)]);
+        sub(
+            sdtpr,
+            "w:tag",
+            &[(
+                "w:val",
+                if block.spanning {
+                    FIG_SPANNING_SDT_TAG
+                } else {
+                    FIG_SDT_TAG
+                },
+            )],
+        );
+        if let Some(owner) = &block.roundtrip_owner {
+            sub(sdtpr, "w:alias", &[("w:val", owner)]);
+        }
         let mut content = el("w:sdtContent", &[]);
         if !block.subfigures.is_empty() {
             self.subfigures(block, &mut content);
         } else if block.image.is_none() && !block.blocks.is_empty() {
             // a graphic-less figure: its body is the figure content
-            for inner in &block.blocks {
-                self.block(inner, &mut content, "Normal");
+            if !self.code_raster(block, &mut content) {
+                for inner in &block.blocks {
+                    self.block(inner, &mut content, "Normal");
+                }
             }
         } else if block.image.is_none() {
             // no convertible graphic: try compiling TikZ, else caption-only
@@ -1042,23 +3085,128 @@ impl<'r> DocumentWriter<'r> {
         body.append(sdt);
     }
 
-    /// Compile a figure's TikZ/PGF pictures to embedded PNGs, one centred
-    /// paragraph per picture (stacked in source order); empty if none render.
-    /// Compile each of a figure's TikZ/PGF pictures to an embedded PNG.
-    ///
-    /// A figure may stack several pictures (two `\input` TikZ files in one
-    /// `figure*`): each becomes its own centred image paragraph, in order.
+    /// Restore an explicitly declared tcolorbox listing raster without
+    /// guessing columns for ordinary sequences of listings. The frontend
+    /// preserves the raster source but flattens its CodeBlocks, so only a
+    /// single raster containing exclusively code has an unambiguous mapping.
+    fn code_raster(&mut self, block: &Figure, body: &mut Element) -> bool {
+        if block.blocks.len() < 2
+            || !block
+                .blocks
+                .iter()
+                .all(|inner| matches!(inner, Block::CodeBlock(_)))
+        {
+            return false;
+        }
+        let raster =
+            tex2word_ir::re::Regex::new(r"\\begin\s*\{tcbraster\}\s*\[(?P<options>[^\]]*)\]");
+        let matches = raster.find_iter(&block.source);
+        let [declaration] = matches.as_slice() else {
+            return false;
+        };
+        let Some(columns) = declaration
+            .name("options")
+            .and_then(|options| {
+                options.split(',').rev().find_map(|option| {
+                    let (key, value) = option.split_once('=')?;
+                    (key.trim() == "raster columns")
+                        .then(|| {
+                            value
+                                .trim()
+                                .trim_matches(['{', '}'])
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                        })
+                        .flatten()
+                })
+            })
+            .filter(|columns| (2..=16).contains(columns))
+        else {
+            return false;
+        };
+        let width = self.text_width_emu / 635;
+        let column_width = width / columns as i64;
+        let widths: Vec<_> = (0..columns)
+            .map(|i| column_width + i64::from((i as i64) < width % columns as i64))
+            .collect();
+        let mut table = el("w:tbl", &[]);
+        let properties = sub(&mut table, "w:tblPr", &[]);
+        sub(
+            properties,
+            "w:tblW",
+            &[("w:w", &width.to_string()), ("w:type", "dxa")],
+        );
+        let borders = sub(properties, "w:tblBorders", &[]);
+        for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+            sub(borders, &format!("w:{edge}"), &[("w:val", "nil")]);
+        }
+        sub(properties, "w:tblLayout", &[("w:type", "fixed")]);
+        let margins = sub(properties, "w:tblCellMar", &[]);
+        for edge in ["top", "left", "bottom", "right"] {
+            sub(
+                margins,
+                &format!("w:{edge}"),
+                &[("w:w", "0"), ("w:type", "dxa")],
+            );
+        }
+        let grid = sub(&mut table, "w:tblGrid", &[]);
+        for width in &widths {
+            sub(grid, "w:gridCol", &[("w:w", &width.to_string())]);
+        }
+        let listing_options = code_raster_listing_options(&block.source);
+        if listing_options.iter().any(code_panel_uses_newtxtt_metrics) {
+            self.report.info("code", "mapped declared newtxtt listing metrics to Courier New at 87% character width; glyph shapes may differ");
+        }
+        for (row_index, row) in block.blocks.chunks(columns).enumerate() {
+            let mut tr = el("w:tr", &[]);
+            // A LaTeX figure raster is one unbreakable float. Keep each row
+            // intact and bind it to the following row; ordinary tables retain
+            // their existing pagination behavior.
+            sub(sub(&mut tr, "w:trPr", &[]), "w:cantSplit", &[]);
+            for (index, width) in widths.iter().enumerate() {
+                let mut cell = el("w:tc", &[]);
+                let properties = sub(&mut cell, "w:tcPr", &[]);
+                sub(
+                    properties,
+                    "w:tcW",
+                    &[("w:w", &width.to_string()), ("w:type", "dxa")],
+                );
+                sub(properties, "w:vAlign", &[("w:val", "top")]);
+                if let Some(Block::CodeBlock(code)) = row.get(index) {
+                    self.code_block(code, &mut cell);
+                    if let Some(options) = listing_options.get(row_index * columns + index) {
+                        style_code_panel(&mut cell, options);
+                    }
+                } else {
+                    // Word requires even an unused trailing cell to end in a paragraph.
+                    cell.append(styled_paragraph("Normal"));
+                }
+                if (row_index + 1) * columns < block.blocks.len() {
+                    for paragraph in &mut cell.children {
+                        if paragraph.is(&qn("w:p")) {
+                            let properties = get_ppr(paragraph);
+                            if properties.find(&qn("w:keepNext")).is_none() {
+                                sub(properties, "w:keepNext", &[]);
+                            }
+                        }
+                    }
+                }
+                tr.append(cell);
+            }
+            table.append(tr);
+        }
+        body.append(table);
+        true
+    }
+
+    /// Convert supported TikZ pictures to editable DrawingML, falling back to
+    /// raster output with a reported reason when native conversion is unsafe.
     fn render_tikz(&mut self, block: &Figure) -> Vec<Element> {
         if block.source.is_empty() {
             return Vec::new();
         }
         let pictures = tikz::extract_pictures(&block.source);
-        let results = tikz::render_figure(
-            &block.source,
-            &self.preamble,
-            &self.base_dir,
-            self.text_width_emu,
-        );
         if pictures.is_empty()
             && !tikz::DRAWING_ENVS
                 .iter()
@@ -1066,43 +3214,159 @@ impl<'r> DocumentWriter<'r> {
         {
             return Vec::new(); // no drawing at all: the parser already reported the figure
         }
-        if pictures.is_empty() || results.iter().any(Option::is_none) {
-            // Be specific about why so the user can fix their setup.
-            let reason = if pictures.is_empty() {
-                "no recognised TikZ/PGF picture in the figure"
-            } else if tikz::available_engines().is_empty() {
-                "no TeX engine on PATH (install e.g. xelatex/pdflatex)"
-            } else if !raster::has_pdf_support() {
-                "install poppler (pdftoppm) to rasterise the compiled figure"
-            } else if tikz::needs_composition(&block.source) && tikz::which("pdfcrop").is_none() {
-                "install pdfcrop to crop the composed figure"
-            } else {
-                "the TikZ compile failed (set TEX2WORD_TIKZ_DEBUG=1 to see the log)"
-            };
-            self.report
-                .warn("figure", format!("TikZ figure not rendered: {reason}"));
+        if pictures.is_empty() {
+            self.report.warn(
+                "figure",
+                "TikZ figure not rendered: no recognized picture could be extracted",
+            );
+            return Vec::new();
         }
+
         let mut out: Vec<Element> = Vec::new();
-        for (data, w, h) in results.into_iter().flatten() {
-            self.report
-                .info("figure", "rendered TikZ figure to an image");
-            let mut p = styled_paragraph("Normal");
-            set_align(&mut p, "center");
-            let mut r = el("w:r", &[]);
-            let info = images::ImageInfo {
-                fmt: "png".into(),
-                width_px: w,
-                height_px: h,
-            };
-            // the PNG is rasterised at DEFAULT_DPI: show it at its printed
-            // size, shrunk to the text width when wider
-            let physical = w * images::EMU_PER_INCH / i64::from(raster::DEFAULT_DPI);
-            let limit = physical.min(self.text_width_emu).max(1);
-            r.append(self.register_and_draw(&data, &info, "tikz.png", Some(limit), None));
-            p.append(r);
-            out.push(p);
+
+        // Shared saved boxes and remembered positions need one TeX drawing
+        // context. Keep those intact as a single raster fallback.
+        if tikz::needs_composition(&block.source) {
+            self.report.warn(
+                "figure",
+                "native editable TikZ conversion skipped because pictures share TeX drawing state; using one composed raster fallback",
+            );
+            let results = tikz::render_figure(
+                &block.source,
+                &self.preamble,
+                &self.base_dir,
+                self.text_width_emu,
+            );
+            if let Some((data, width, height)) = results.into_iter().flatten().next() {
+                out.push(self.tikz_png_paragraph(&data, width, height));
+            } else {
+                self.report.warn(
+                    "figure",
+                    "TikZ figure not rendered: composed PNG fallback failed",
+                );
+            }
+            return out;
+        }
+
+        let composite = pictures.len() > 1;
+        let candidates = if composite {
+            vec![(
+                String::new(),
+                tikz::render_native_figure(
+                    &block.source,
+                    &self.preamble,
+                    &self.base_dir,
+                    self.text_width_emu,
+                ),
+            )]
+        } else {
+            pictures
+                .into_iter()
+                .map(|picture| {
+                    let native = tikz::render_native_picture(
+                        &picture,
+                        &block.source,
+                        &self.preamble,
+                        &self.base_dir,
+                    );
+                    (picture, native)
+                })
+                .collect()
+        };
+        for (picture, converted) in candidates {
+            let converted = converted.and_then(|mut native| {
+                let drawing_id = self
+                    .drawing_counter
+                    .checked_add(1)
+                    .and_then(|id| u32::try_from(id).ok())
+                    .ok_or_else(|| "native TikZ drawing ID space exhausted".to_string())?;
+                let first_shape_id = self
+                    .native_shape_counter
+                    .checked_add(1)
+                    .and_then(|id| u32::try_from(id).ok())
+                    .ok_or_else(|| "native TikZ shape ID space exhausted".to_string())?;
+                let shape_count = usize::try_from(native.set_shape_id_start(first_shape_id)?)
+                    .map_err(|_| "native TikZ shape count exceeds writer limits".to_string())?;
+                let next_shape_counter = self
+                    .native_shape_counter
+                    .checked_add(shape_count)
+                    .ok_or_else(|| "native TikZ shape ID space exhausted".to_string())?;
+                native.set_drawing_id(drawing_id);
+                self.drawing_counter = drawing_id as usize;
+                self.native_shape_counter = next_shape_counter;
+                Ok(native)
+            });
+
+            match converted {
+                Ok(native) => {
+                    let mut paragraph = styled_paragraph("Normal");
+                    set_align(&mut paragraph, "center");
+                    let mut run = el("w:r", &[]);
+                    run.append(native.drawing);
+                    paragraph.append(run);
+                    out.push(paragraph);
+                }
+                Err(reason) => {
+                    self.report.warn(
+                        "figure",
+                        format!(
+                            "native editable TikZ conversion failed; using PNG fallback: {reason}"
+                        ),
+                    );
+                    let fallback = if composite {
+                        tikz::render_composed_fallback(
+                            &block.source,
+                            &self.preamble,
+                            &self.base_dir,
+                            self.text_width_emu,
+                        )
+                    } else {
+                        tikz::render_picture(
+                            &picture,
+                            &block.source,
+                            &self.preamble,
+                            &self.base_dir,
+                        )
+                    };
+                    if let Some((data, width, height)) = fallback {
+                        out.push(self.tikz_png_paragraph(&data, width, height));
+                    } else {
+                        let fallback_reason = if tikz::available_engines().is_empty() {
+                            "no TeX engine is available"
+                        } else if !raster::has_pdf_support() {
+                            "Poppler pdftoppm is unavailable"
+                        } else {
+                            "the PNG fallback compile or rasterization failed"
+                        };
+                        self.report.warn(
+                            "figure",
+                            format!("TikZ picture not rendered: {fallback_reason}"),
+                        );
+                    }
+                }
+            }
         }
         out
+    }
+
+    fn tikz_png_paragraph(&mut self, data: &[u8], width: i64, height: i64) -> Element {
+        self.report
+            .info("figure", "rendered TikZ picture to a PNG fallback");
+        let mut paragraph = styled_paragraph("Normal");
+        set_align(&mut paragraph, "center");
+        let mut run = el("w:r", &[]);
+        let info = images::ImageInfo {
+            fmt: "png".into(),
+            width_px: width,
+            height_px: height,
+        };
+        // Raster size at DEFAULT_DPI retains the TeX picture's physical
+        // dimensions; clamp oversized images to the active text column.
+        let physical = width * images::EMU_PER_INCH / i64::from(raster::DEFAULT_DPI);
+        let limit = physical.min(self.text_width_emu).max(1);
+        run.append(self.register_and_draw(data, &info, "tikz.png", Some(limit), None));
+        paragraph.append(run);
+        paragraph
     }
 
     fn subfigures(&mut self, block: &Figure, body: &mut Element) {
@@ -1309,7 +3573,7 @@ impl<'r> DocumentWriter<'r> {
     }
 
     /// The output page's text column (width, height) in EMU.
-    fn text_box_emu(&self) -> (i64, i64) {
+    fn text_box_emu(&self, columns: i64) -> (i64, i64) {
         const EMU_PER_TWIP: i64 = 635;
         let default_sz = vec![
             ("w:w".to_string(), "12240".to_string()),
@@ -1332,7 +3596,10 @@ impl<'r> DocumentWriter<'r> {
         };
         let w = tw(&pgsz, "w:w") - tw(&pgmar, "w:left") - tw(&pgmar, "w:right");
         let h = tw(&pgsz, "w:h") - tw(&pgmar, "w:top") - tw(&pgmar, "w:bottom");
-        (w.max(1440) * EMU_PER_TWIP, h.max(1440) * EMU_PER_TWIP)
+        let columns = columns.max(1);
+        let gaps = self.column_gap_twips.saturating_mul(columns - 1);
+        let width = (w.max(1440).saturating_sub(gaps) / columns).max(1);
+        (width * EMU_PER_TWIP, h.max(1440) * EMU_PER_TWIP)
     }
 
     /// Final (cx, cy) in EMU: relative sizes against the text box,
@@ -1480,6 +3747,10 @@ impl<'r> DocumentWriter<'r> {
         heading.append(run("References", &RunStyle::default()));
         content.append(heading);
         let zot = self.citation_mode == "zotero";
+        let entry_style = RunStyle {
+            size: block.font_size_half_points,
+            ..RunStyle::default()
+        };
         for (i, item) in block.entries.iter().enumerate() {
             let i = i + 1;
             let mut p = styled_paragraph("Bibliography");
@@ -1491,12 +3762,31 @@ impl<'r> DocumentWriter<'r> {
                 }
             }
             if block.style == "numeric" {
-                p.append(run(&format!("[{i}]\t"), &RunStyle::default()));
+                let label = item
+                    .csl_fields
+                    .get("_label")
+                    .filter(|label| label.py_truthy())
+                    .map_or_else(|| i.to_string(), |label| label.py_str());
+                p.append(run(&format!("[{label}]\t"), &entry_style));
             }
-            p.append(run(
-                &tex2word_bib::render::format_reference(item),
-                &RunStyle::default(),
-            ));
+            let reference = tex2word_bib::render::format_reference(item);
+            let formatted = item.formatted_inlines.as_deref().filter(|inlines| {
+                tex2word_bib::render::formatted_inlines_text(inlines).as_deref()
+                    == Some(reference.as_str())
+            });
+            if let Some(inlines) = formatted {
+                for inline in inlines {
+                    self.emit(inline, &mut p, &entry_style);
+                }
+            } else {
+                if item.formatted_inlines.is_some() {
+                    self.report.warn(r"\bibliography", format!(
+                        "entry '{}': native inline formatting does not match the authoritative plain reference; the plain reference was retained",
+                        item.id,
+                    ));
+                }
+                p.append(run(&reference, &entry_style));
+            }
             p.append(fields::bookmark_end_for(&start));
             content.append(p);
         }
@@ -1770,7 +4060,10 @@ impl<'r> DocumentWriter<'r> {
                     self.emit(child, p, &st2);
                 }
             }
-            Inline::RawInline(r) => p.append(run(&r.latex, &st.italic())),
+            Inline::RawInline(r) => match &r.display_fallback {
+                Some(display) => p.append(run(display, st)),
+                None => p.append(run(&r.latex, &st.italic())),
+            },
             Inline::LineBreak(_) => {
                 let mut r = el("w:r", &[]);
                 sub(&mut r, "w:br", &[]);
@@ -1784,7 +4077,18 @@ impl<'r> DocumentWriter<'r> {
                 }
             }
             Inline::Math(m) => self.inline_math(m, p, st),
-            Inline::Ref(r) => ref_runs(r, p),
+            Inline::Ref(r) => {
+                if r.ref_kind == "page" && r.bookmark.is_some() {
+                    self.report.warn(
+                        "\\pageref",
+                        format!(
+                            "page reference '{}' remains live; its cached page is unknown until target-application pagination updates the field",
+                            r.key
+                        ),
+                    );
+                }
+                ref_runs(r, p);
+            }
             Inline::Cite(c) => self.cite(c, p),
             Inline::Link(l) => self.link(l, p),
             Inline::Footnote(f) => self.footnote(f, p),
@@ -2039,7 +4343,10 @@ impl<'r> DocumentWriter<'r> {
             sub(
                 &mut sect,
                 "w:cols",
-                &[("w:num", &cols.to_string()), ("w:space", "720")],
+                &[
+                    ("w:num", &cols.to_string()),
+                    ("w:space", &self.column_gap_twips.to_string()),
+                ],
             );
         }
         if self.header_footer_refs.iter().any(|(_, t, _)| t == "first") {
@@ -2134,10 +4441,10 @@ fn run_with_symbol_font(text: &str, st: &RunStyle, symbol_font: bool) -> Element
                 rpr,
                 "w:rFonts",
                 &[
-                    ("w:ascii", "Segoe UI Symbol"),
-                    ("w:hAnsi", "Segoe UI Symbol"),
-                    ("w:eastAsia", "Segoe UI Symbol"),
-                    ("w:cs", "Segoe UI Symbol"),
+                    ("w:ascii", SYMBOL_FONT),
+                    ("w:hAnsi", SYMBOL_FONT),
+                    ("w:eastAsia", SYMBOL_FONT),
+                    ("w:cs", SYMBOL_FONT),
                 ],
             );
         } else if st.typewriter {
@@ -2192,78 +4499,6 @@ fn run_with_symbol_font(text: &str, st: &RunStyle, symbol_font: bool) -> Element
     r
 }
 
-/// Unicode stand-ins emitted for FontAwesome/pifont and text symbols.
-fn is_symbol_glyph(c: char) -> bool {
-    matches!(
-        c,
-        '✉' | '☎'
-            | '✓'
-            | '✔'
-            | '☑'
-            | '✗'
-            | '✘'
-            | '★'
-            | '♥'
-            | '→'
-            | '←'
-            | '↑'
-            | '↓'
-            | '⟶'
-            | 'ℹ'
-            | '⚠'
-            | '♪'
-            | '☀'
-            | '☁'
-            | '−'
-            | '≡'
-            | '□'
-            | '●'
-            | '⚑'
-            | '•'
-            | '⓪'
-            | '①'
-            | '②'
-            | '③'
-            | '④'
-            | '⑤'
-            | '⑥'
-            | '⑦'
-            | '⑧'
-            | '⑨'
-            | '⑩'
-            | '⑪'
-            | '⑫'
-            | '⑬'
-            | '⑭'
-            | '⑮'
-            | '⑯'
-            | '⑰'
-            | '⑱'
-            | '⑲'
-            | '⑳'
-            | '❶'
-            | '❷'
-            | '❸'
-            | '❹'
-            | '❺'
-            | '❻'
-            | '❼'
-            | '❽'
-            | '❾'
-            | '❿'
-            | '⓫'
-            | '⓬'
-            | '⓭'
-            | '⓮'
-            | '⓯'
-            | '⓰'
-            | '⓱'
-            | '⓲'
-            | '⓳'
-            | '⓴'
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2295,6 +4530,63 @@ fn styled_paragraph(style: &str) -> Element {
     p
 }
 
+/// Apply class-owned chapter defaults at paragraph scope, leaving authored
+/// inline formatting untouched for native round-trip recovery.
+fn chapter_paragraph_defaults(
+    paragraph: &mut Element,
+    half_points: i64,
+    line_twips: i64,
+    before_twips: i64,
+    after_twips: i64,
+    keep_next: bool,
+) {
+    let properties = get_ppr(paragraph);
+    if keep_next {
+        sub(properties, "w:keepNext", &[]);
+    }
+    sub(
+        properties,
+        "w:spacing",
+        &[
+            ("w:before", &before_twips.to_string()),
+            ("w:after", &after_twips.to_string()),
+            ("w:line", &line_twips.to_string()),
+            ("w:lineRule", "exact"),
+        ],
+    );
+    sub(properties, "w:jc", &[("w:val", "left")]);
+    chapter_run_defaults(paragraph, half_points);
+}
+
+fn chapter_run_defaults(element: &mut Element, half_points: i64) {
+    if element.is(&qn("w:r")) {
+        let properties = if let Some(properties) = element.find_mut(&qn("w:rPr")) {
+            properties
+        } else {
+            element.insert(0, el("w:rPr", &[]));
+            element.find_mut(&qn("w:rPr")).unwrap()
+        };
+        if properties.find(&qn("w:b")).is_none() {
+            sub(properties, "w:b", &[]);
+        }
+        if properties.find(&qn("w:sz")).is_none() {
+            sub(properties, "w:sz", &[("w:val", &half_points.to_string())]);
+        }
+        let size = properties
+            .find(&qn("w:sz"))
+            .and_then(|size| size.get(&qn("w:val")))
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(half_points);
+        if properties.find(&qn("w:szCs")).is_none() {
+            sub(properties, "w:szCs", &[("w:val", &size.to_string())]);
+        }
+        return;
+    }
+    for child in &mut element.children {
+        chapter_run_defaults(child, half_points);
+    }
+}
+
 fn set_align(p: &mut Element, align: &str) {
     if align == "left" {
         return;
@@ -2318,27 +4610,211 @@ fn bookmark_list_item(item: &ListItem, p: &mut Element) {
     p.append(fields::bookmark_end_for(&start));
 }
 
-fn merge_continue_cell(tr: &mut Element, colspan: i64) {
+/// Source rows carry one empty slot per column; native read-back may instead
+/// carry one empty cell spanning the continuation. Consume either form only
+/// when it exactly covers the proven vertical merge and contains no content.
+fn merge_placeholder_count(cells: &[TableCell], colspan: i64) -> Option<usize> {
+    let mut covered = 0_i64;
+    for (index, cell) in cells.iter().enumerate() {
+        if cell.colspan < 1
+            || cell.rowspan > 1
+            || cell.shade.is_some()
+            || cell.border_bottom
+            || cell.vertical_align.is_some()
+            || cell.blocks.iter().any(|block| {
+                !matches!(block,
+            Block::Paragraph(paragraph) if paragraph.inlines.iter().all(|inline| matches!(inline,
+                Inline::Text(text) if text.value.trim().is_empty())))
+            })
+        {
+            return None;
+        }
+        covered = covered.checked_add(cell.colspan)?;
+        if covered == colspan {
+            return Some(index + 1);
+        }
+        if covered > colspan {
+            return None;
+        }
+    }
+    None
+}
+
+fn validate_merge_placeholders(table: &Table) -> Result<(), String> {
+    let mut pending: HashMap<i64, (i64, i64)> = HashMap::new();
+    for (row_index, row) in table.rows.iter().enumerate() {
+        let required: Vec<i64> = pending
+            .iter()
+            .filter_map(|(start, (remaining, _))| (*remaining > 0).then_some(*start))
+            .collect();
+        let mut continued = Vec::new();
+        let (mut column, mut index) = (0_i64, 0_usize);
+        while index < row.cells.len() {
+            let cell = &row.cells[index];
+            if cell.colspan < 1 {
+                return Err(format!(
+                    "table merge has a nonpositive cell span at row {}",
+                    row_index + 1
+                ));
+            }
+            let cell_end = column
+                .checked_add(cell.colspan)
+                .ok_or_else(|| "table merge column overflow".to_string())?;
+            if let Some(&(remaining, span)) =
+                pending.get(&column).filter(|(remaining, _)| *remaining > 0)
+            {
+                let span_end = column
+                    .checked_add(span)
+                    .ok_or_else(|| "table merge column overflow".to_string())?;
+                if pending
+                    .iter()
+                    .any(|(start, (other_remaining, other_span))| {
+                        *other_remaining > 0
+                            && *start != column
+                            && *start < span_end
+                            && start.saturating_add(*other_span) > column
+                    })
+                {
+                    return Err(format!(
+                        "overlapping vertical table merges at row {}, column {}",
+                        row_index + 1,
+                        column + 1
+                    ));
+                }
+                let consumed = merge_placeholder_count(&row.cells[index..], span).ok_or_else(|| format!(
+                    "vertical table merge at row {}, column {} overlaps authored cell content or incomplete continuation slots; export refused to preserve the source",
+                    row_index + 1, column + 1
+                ))?;
+                pending.insert(column, (remaining - 1, span));
+                continued.push(column);
+                index += consumed;
+                column += span;
+                continue;
+            }
+            if pending.iter().any(|(start, (remaining, span))| {
+                *remaining > 0 && *start < cell_end && start.saturating_add(*span) > column
+            }) {
+                return Err(format!(
+                    "vertical table merge at row {}, column {} is crossed by an authored cell",
+                    row_index + 1,
+                    column + 1
+                ));
+            }
+            if cell.rowspan > 1 {
+                let end_row = row_index
+                    .checked_add(cell.rowspan as usize)
+                    .ok_or_else(|| "table merge row overflow".to_string())?;
+                if end_row > table.rows.len() {
+                    return Err(format!(
+                        "vertical table merge at row {} extends beyond the table",
+                        row_index + 1
+                    ));
+                }
+                pending.insert(column, (cell.rowspan - 1, cell.colspan));
+            }
+            column += cell.colspan;
+            index += 1;
+        }
+        if required.iter().any(|start| !continued.contains(start)) {
+            return Err(format!(
+                "vertical table merge at row {} has an incomplete continuation row",
+                row_index + 1
+            ));
+        }
+    }
+    if pending.values().any(|(remaining, _)| *remaining > 0) {
+        return Err("vertical table merge extends beyond the table".into());
+    }
+    Ok(())
+}
+
+fn merge_continue_cell(tr: &mut Element, colspan: i64, vertical_align: Option<&str>) {
     let mut tc = el("w:tc", &[]);
     let tcpr = sub(&mut tc, "w:tcPr", &[]);
     if colspan > 1 {
         sub(tcpr, "w:gridSpan", &[("w:val", &colspan.to_string())]);
     }
     sub(tcpr, "w:vMerge", &[]); // continue the merge
+    if let Some(position) = vertical_align {
+        sub(tcpr, "w:vAlign", &[("w:val", position)]);
+    }
     tc.append(styled_paragraph("Normal"));
     tr.append(tc);
 }
 
-fn toc(block: &TableOfContents, body: &mut Element) {
-    let (title, code) = toc_spec(&block.kind);
+fn toc(
+    block: &TableOfContents,
+    body: &mut Element,
+    language: Option<&str>,
+    contents_code: &str,
+    text_width_twips: i64,
+) {
+    let start = body.children.len();
+    let source_page = block
+        .page_break_before
+        .filter(|_| matches!(block.kind.as_str(), "contents" | "figures" | "tables"));
+    let (title, default_code) = toc_spec(&block.kind);
+    let code = if matches!(block.kind.as_str(), "figures" | "tables") {
+        default_code
+    } else {
+        contents_code
+    };
+    let primary_language = language
+        .unwrap_or("")
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("");
+    let title = match (
+        primary_language.to_ascii_lowercase().as_str(),
+        block.kind.as_str(),
+    ) {
+        ("ja", "figures") => "図目次",
+        ("ja", "tables") => "表目次",
+        ("ja", _) => "目次",
+        ("zh", "figures") => "插图目录",
+        ("zh", "tables") => "表格目录",
+        ("zh", _) => "目录",
+        _ => title,
+    };
     let mut heading = styled_paragraph("Normal");
+    if source_page == Some(true) {
+        sub(get_ppr(&mut heading), "w:pageBreakBefore", &[]);
+    }
     heading.append(run(title, &RunStyle::default().with_flag("bold")));
     body.append(heading);
     let mut p = styled_paragraph("Normal");
-    for r in fields::field(code, "Right-click and Update Field to build this list.") {
+    let tabs = sub(get_ppr(&mut p), "w:tabs", &[]);
+    sub(
+        tabs,
+        "w:tab",
+        &[
+            ("w:val", "right"),
+            ("w:leader", "dot"),
+            ("w:pos", &text_width_twips.max(1).to_string()),
+        ],
+    );
+    for r in fields::field(code, "") {
         p.append(r);
     }
     body.append(p);
+    if let Some(page) = source_page {
+        let paragraphs = body.children.split_off(start);
+        let mut sdt = el("w:sdt", &[]);
+        let properties = sub(&mut sdt, "w:sdtPr", &[]);
+        let suffix = if page { ":page-break-before" } else { "" };
+        sub(
+            properties,
+            "w:tag",
+            &[(
+                "w:val",
+                &format!("{SOURCE_TOC_SDT_PREFIX}{}{suffix}", block.kind),
+            )],
+        );
+        sub(&mut sdt, "w:sdtContent", &[])
+            .children
+            .extend(paragraphs);
+        body.append(sdt);
+    }
 }
 
 fn append_qed(body: &mut Element) {
@@ -2376,18 +4852,21 @@ fn ref_runs(node: &Ref, p: &mut Element) {
         p.append(run(prefix, &RunStyle::default()));
     }
     let runs = match node.ref_kind.as_str() {
-        "page" => fields::pageref_field(bookmark, "0"),
+        // Pagination belongs to the target application. A real live PAGEREF
+        // with an explicitly unknown cache is preferable to inventing page 0.
+        "page" => fields::pageref_field(bookmark, "?"),
         "equation" => {
             p.append(run("(", &RunStyle::default()));
-            for r in fields::ref_field(bookmark, "0", false) {
+            for r in fields::ref_field(bookmark, "??", false) {
                 p.append(r);
             }
             p.append(run(")", &RunStyle::default()));
             return;
         }
+        "equation_bare" => fields::ref_field(bookmark, "??", false),
         // \r inserts the paragraph's (list) number
-        "section" | "listitem" => fields::ref_field(bookmark, "0", true),
-        _ => fields::ref_field(bookmark, "0", false),
+        "section" | "listitem" => fields::ref_field(bookmark, "??", true),
+        _ => fields::ref_field(bookmark, "??", false),
     };
     for r in runs {
         p.append(r);
@@ -2522,6 +5001,556 @@ fn style_math_runs(omath: &mut Element, color: Option<&str>, size: Option<i64>) 
     });
 }
 
+/// Internal listing tokens keep static tcolorbox presentation options next
+/// to their source-order code blocks; no program text is parsed as markup.
+fn code_raster_listing_options(source: &str) -> Vec<HashMap<String, String>> {
+    let listing = tex2word_ir::re::Regex::new(
+        r"\\twinputlisting(?![A-Za-z@])\s*(?:\[(?P<options>[^\]]*)\])?",
+    );
+    listing
+        .find_iter(source)
+        .iter()
+        .map(|found| {
+            let mut options = HashMap::new();
+            let source = found.name("options").unwrap_or("");
+            let mut depth = 0i64;
+            let mut start = 0;
+            for (offset, c) in source
+                .char_indices()
+                .chain(std::iter::once((source.len(), ',')))
+            {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        if let Some((key, value)) = source[start..offset].split_once('=') {
+                            options.insert(key.trim().to_string(), value.trim().to_string());
+                        }
+                        start = offset + 1;
+                    }
+                    _ => {}
+                }
+            }
+            options
+        })
+        .collect()
+}
+
+fn code_panel_size(value: &str) -> Option<(i64, i64)> {
+    let size = tex2word_ir::re::Regex::new(
+        r"\\fontsize\s*\{\s*(?P<size>[0-9]+(?:\.[0-9]+)?)\s*\}\s*\{\s*(?P<leading>[0-9]+(?:\.[0-9]+)?)\s*\}",
+    );
+    let found = size.search(value)?;
+    let points = found.name("size")?.parse::<f64>().ok()?;
+    let leading = found.name("leading")?.parse::<f64>().ok()?;
+    if !(0.5..=72.0).contains(&points) || !(0.5..=144.0).contains(&leading) {
+        return None;
+    }
+    Some((
+        (points * 2.0).round() as i64,
+        (leading * 20.0).round() as i64,
+    ))
+}
+
+fn code_panel_uses_newtxtt_metrics(options: &HashMap<String, String>) -> bool {
+    options
+        .get("fontupper")
+        .and_then(|value| code_panel_size(value))
+        .is_some()
+        && options
+            .get("fontfamily")
+            .is_some_and(|family| family.trim().trim_matches(['{', '}']).trim() == "newtxtt")
+}
+
+/// newtxtt has a 0.525-em advance, while Courier New has a 0.6-em
+/// advance. Converting TeX points to Word points gives 87.17%; OOXML's
+/// integer-percent text scale is 87%. This preserves the declared font
+/// size/leading and avoids an unavailable Consolas silently becoming a
+/// proportional face. It is a metric fallback, not an identical font.
+fn apply_newtxtt_metric_fallback(properties: &mut Element) {
+    properties
+        .children
+        .retain(|child| !child.is(&qn("w:rFonts")) && !child.is(&qn("w:w")));
+    sub(
+        properties,
+        "w:rFonts",
+        &[
+            ("w:ascii", "Courier New"),
+            ("w:hAnsi", "Courier New"),
+            ("w:eastAsia", "Courier New"),
+            ("w:cs", "Courier New"),
+            ("w:hint", "default"),
+        ],
+    );
+    sub(properties, "w:w", &[("w:val", "87")]);
+}
+
+fn style_code_panel(cell: &mut Element, options: &HashMap<String, String>) {
+    let code_size = options
+        .get("fontupper")
+        .and_then(|value| code_panel_size(value));
+    let title_size = options
+        .get("fonttitle")
+        .and_then(|value| code_panel_size(value));
+    let newtxtt_metrics = code_panel_uses_newtxtt_metrics(options);
+    let highlighted: Vec<_> = options
+        .get("highlightlines")
+        .into_iter()
+        .flat_map(|value| {
+            value
+                .trim()
+                .trim_matches(['{', '}'])
+                .split(',')
+                .filter_map(|n| n.trim().parse::<usize>().ok())
+        })
+        .collect();
+    let mut line_number = 0;
+    for paragraph in &mut cell.children {
+        if !paragraph.is(&qn("w:p")) {
+            continue;
+        }
+        let code = paragraph
+            .find_path(&[&qn("w:pPr"), &qn("w:pStyle")])
+            .is_some_and(|style| style.get(&qn("w:val")) == Some("SourceCode"));
+        if let Some((size, leading)) = if code { code_size } else { title_size } {
+            let ppr = get_ppr(paragraph);
+            ppr.children.retain(|child| !child.is(&qn("w:spacing")));
+            sub(
+                ppr,
+                "w:spacing",
+                &[
+                    ("w:before", "0"),
+                    ("w:after", "0"),
+                    ("w:line", &leading.to_string()),
+                    ("w:lineRule", "atLeast"),
+                ],
+            );
+            if ppr.find(&qn("w:rPr")).is_none() {
+                ppr.append(el("w:rPr", &[]));
+            }
+            let mark = ppr.find_mut(&qn("w:rPr")).unwrap();
+            mark.children
+                .retain(|child| !child.is(&qn("w:sz")) && !child.is(&qn("w:szCs")));
+            sub(mark, "w:sz", &[("w:val", &size.to_string())]);
+            sub(mark, "w:szCs", &[("w:val", &size.to_string())]);
+            if code && newtxtt_metrics {
+                apply_newtxtt_metric_fallback(mark);
+            }
+            paragraph.for_each_mut(&mut |run| {
+                if run.is(&qn("w:r")) {
+                    if run.find(&qn("w:rPr")).is_none() {
+                        run.insert(0, el("w:rPr", &[]));
+                    }
+                    let rpr = run.find_mut(&qn("w:rPr")).unwrap();
+                    rpr.children
+                        .retain(|child| !child.is(&qn("w:sz")) && !child.is(&qn("w:szCs")));
+                    sub(rpr, "w:sz", &[("w:val", &size.to_string())]);
+                    sub(rpr, "w:szCs", &[("w:val", &size.to_string())]);
+                    if code && newtxtt_metrics {
+                        apply_newtxtt_metric_fallback(rpr);
+                    }
+                }
+            });
+        }
+        if code {
+            line_number += 1;
+            if highlighted.contains(&line_number) {
+                sub(
+                    get_ppr(paragraph),
+                    "w:shd",
+                    &[("w:val", "clear"), ("w:fill", "FFFF00")],
+                );
+            }
+        }
+    }
+    if options
+        .get("title position")
+        .is_some_and(|position| position.trim().trim_matches(['{', '}']).trim() == "bottom")
+    {
+        if let Some(index) = cell.children.iter().position(|paragraph| {
+            paragraph
+                .find_path(&[&qn("w:pPr"), &qn("w:pStyle")])
+                .is_some_and(|style| style.get(&qn("w:val")) == Some("Caption"))
+        }) {
+            let title = cell.children.remove(index);
+            cell.append(title);
+        }
+    }
+}
+
+#[cfg(test)]
+mod code_raster_tests {
+    use super::*;
+    use tex2word_ooxml::parse::fromstring;
+
+    fn code(text: &str) -> Block {
+        Block::CodeBlock(CodeBlock {
+            text: text.into(),
+            ..CodeBlock::default()
+        })
+    }
+
+    fn render(source: &str, blocks: Vec<Block>) -> Element {
+        let doc = Document {
+            blocks: vec![Block::Figure(Figure {
+                source: source.into(),
+                blocks,
+                caption: Some(vec![Inline::Text(Text {
+                    value: "Code comparison".into(),
+                })]),
+                ..Figure::default()
+            })],
+            ..Document::default()
+        };
+        let original = doc.clone();
+        let mut report = ConversionReport::default();
+        let xml = DocumentWriter::new(&mut report, WriterOptions::default())
+            .build(&doc)
+            .unwrap();
+        assert_eq!(doc, original, "layout must not alter recoverable source IR");
+        fromstring(&xml).unwrap()
+    }
+
+    #[test]
+    fn explicit_code_raster_preserves_native_lines_in_row_major_cells() {
+        let root = render(
+            r"\begin{figure}\begin{tcbraster}[raster columns=2,raster equal height=rows]\end{tcbraster}\end{figure}",
+            vec![
+                code("one\n  indented"),
+                code("two"),
+                code("three"),
+                code("four"),
+            ],
+        );
+        let tables = root.iter(Some(&qn("w:tbl")));
+        assert_eq!(
+            tables.len(),
+            1,
+            "an explicit raster must remain side by side"
+        );
+        let table = tables[0];
+        let rows = table.findall(&qn("w:tr"));
+        assert_eq!(rows.len(), 2);
+        for (index, row) in rows.iter().enumerate() {
+            assert!(row
+                .find_path(&[&qn("w:trPr"), &qn("w:cantSplit")])
+                .is_some());
+            for paragraph in row.iter(Some(&qn("w:p"))) {
+                assert_eq!(
+                    paragraph
+                        .find_path(&[&qn("w:pPr"), &qn("w:keepNext")])
+                        .is_some(),
+                    index == 0
+                );
+            }
+        }
+        let cells: Vec<_> = rows
+            .iter()
+            .flat_map(|row| row.findall(&qn("w:tc")))
+            .collect();
+        assert_eq!(cells.len(), 4);
+        let texts: Vec<Vec<String>> = cells
+            .iter()
+            .map(|cell| {
+                cell.findall(&qn("w:p"))
+                    .iter()
+                    .map(|p| {
+                        p.iter(Some(&qn("w:t")))
+                            .iter()
+                            .filter_map(|t| t.text.as_deref())
+                            .collect::<String>()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                vec!["one", "  indented"],
+                vec!["two"],
+                vec!["three"],
+                vec!["four"]
+            ]
+        );
+        let grid = table.find(&qn("w:tblGrid")).unwrap();
+        let widths: Vec<_> = grid
+            .findall(&qn("w:gridCol"))
+            .iter()
+            .map(|c| c.get(&qn("w:w")).unwrap().parse::<i64>().unwrap())
+            .collect();
+        assert_eq!(widths.iter().sum::<i64>(), 9360);
+        assert_eq!(
+            table
+                .find_path(&[&qn("w:tblPr"), &qn("w:tblLayout")])
+                .unwrap()
+                .get(&qn("w:type")),
+            Some("fixed")
+        );
+        let sdt = root.iter(Some(&qn("w:sdtContent")))[0];
+        assert!(
+            sdt.children.last().unwrap().is(&qn("w:p")),
+            "the figure caption follows the raster"
+        );
+    }
+
+    #[test]
+    fn an_incomplete_code_raster_row_ends_in_a_valid_empty_cell() {
+        let root = render(
+            r"\begin{tcbraster}[raster columns = {2}]\end{tcbraster}",
+            vec![code("one"), code("two"), code("three")],
+        );
+        let rows = root.iter(Some(&qn("w:tr")));
+        assert_eq!(rows.len(), 2);
+        let cells = rows[1].findall(&qn("w:tc"));
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[1].findall(&qn("w:p")).len(), 1);
+        assert!(cells[1].iter(Some(&qn("w:t"))).is_empty());
+    }
+
+    #[test]
+    fn code_without_an_explicit_supported_raster_stays_in_source_order() {
+        for source in [
+            "",
+            r"\begin{tcbraster}[raster columns=invalid]\end{tcbraster}",
+            r"\begin{tcbraster}[raster columns=0]\end{tcbraster}",
+            r"\begin{tcbraster}[raster columns=2]\begin{tcbraster}[raster columns=2]\end{tcbraster}\end{tcbraster}",
+        ] {
+            let root = render(source, vec![code("one"), code("two")]);
+            assert!(root.iter(Some(&qn("w:tbl"))).is_empty(), "{source}");
+        }
+        let root = render(
+            r"\begin{tcbraster}[raster columns=2]\end{tcbraster}",
+            vec![
+                code("one"),
+                Block::Paragraph(Paragraph {
+                    inlines: vec![Inline::Text(Text {
+                        value: "explanation".into(),
+                    })],
+                    ..Paragraph::default()
+                }),
+            ],
+        );
+        assert!(
+            root.iter(Some(&qn("w:tbl"))).is_empty(),
+            "mixed contents cannot be safely grouped by the flattened IR"
+        );
+    }
+
+    #[test]
+    fn raster_listing_typography_is_local_and_preserves_every_literal_line() {
+        let root = render(
+            r"\begin{tcbraster}[raster columns=2]\twinputlisting[fontupper={\fontsize{6}{7}},fonttitle={\fontsize{7}{8}},highlightlines={2}]{Panel A}{1}\twinputlisting[fontupper={\fontsize{8}{10}}]{Panel B}{2}\end{tcbraster}",
+            vec![
+                Block::CodeBlock(CodeBlock {
+                    text: "one\n  two".into(),
+                    caption: Some(vec![Inline::Text(Text {
+                        value: "Panel A".into(),
+                    })]),
+                    caption_numbered: false,
+                    ..CodeBlock::default()
+                }),
+                code("three"),
+            ],
+        );
+        let cells = root.iter(Some(&qn("w:tc")));
+        let paragraphs = cells[0].findall(&qn("w:p"));
+        assert_eq!(
+            paragraphs[0]
+                .find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:sz")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("14")
+        );
+        for paragraph in &paragraphs[1..] {
+            assert_eq!(
+                paragraph
+                    .find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:sz")])
+                    .unwrap()
+                    .get(&qn("w:val")),
+                Some("12")
+            );
+            assert_eq!(
+                paragraph
+                    .find_path(&[&qn("w:pPr"), &qn("w:spacing")])
+                    .unwrap()
+                    .get(&qn("w:line")),
+                Some("140")
+            );
+        }
+        assert!(paragraphs[1]
+            .find_path(&[&qn("w:pPr"), &qn("w:shd")])
+            .is_none());
+        assert_eq!(
+            paragraphs[2]
+                .find_path(&[&qn("w:pPr"), &qn("w:shd")])
+                .unwrap()
+                .get(&qn("w:fill")),
+            Some("FFFF00")
+        );
+        assert_eq!(
+            cells[1]
+                .find_path(&[&qn("w:p"), &qn("w:r"), &qn("w:rPr"), &qn("w:sz")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("16")
+        );
+        let text: Vec<_> = root
+            .iter(Some(&qn("w:t")))
+            .into_iter()
+            .filter_map(|t| t.text.as_deref())
+            .collect();
+        assert!(text.contains(&"  two"));
+    }
+
+    #[test]
+    fn source_newtxtt_metrics_map_only_explicitly_sized_code_runs() {
+        for (options, mapped) in [
+            (r"fontfamily={newtxtt},fontupper={\fontsize{6}{7}}", true),
+            (r"fontfamily={newtxtt}", false),
+            (r"fontupper={\fontsize{6}{7}}", false),
+            (r"fontfamily={other},fontupper={\fontsize{6}{7}}", false),
+            (r"fontfamily={newtxtt},fontupper={unknown}", false),
+        ] {
+            let source = format!(
+                r"\begin{{tcbraster}}[raster columns=2]\twinputlisting[{options},fonttitle={{\fontsize{{7}}{{8}}}}]{{Title}}{{1}}\twinputlisting{{Other}}{{2}}\end{{tcbraster}}"
+            );
+            let root = render(
+                &source,
+                vec![
+                    Block::CodeBlock(CodeBlock {
+                        text: "literal code\n  indented".into(),
+                        caption: Some(vec![Inline::Text(Text {
+                            value: "Title".into(),
+                        })]),
+                        caption_numbered: false,
+                        ..CodeBlock::default()
+                    }),
+                    code("other"),
+                ],
+            );
+            let cells = root.iter(Some(&qn("w:tc")));
+            let paragraphs = cells[0].findall(&qn("w:p"));
+            assert!(
+                paragraphs[0].iter(Some(&qn("w:w"))).is_empty(),
+                "titles retain their own face: {options}"
+            );
+            for paragraph in &paragraphs[1..] {
+                let fonts = paragraph.find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:rFonts")]);
+                assert_eq!(fonts.is_some(), mapped, "{options}");
+                if let Some(fonts) = fonts {
+                    for slot in ["w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"] {
+                        assert_eq!(fonts.get(&qn(slot)), Some("Courier New"));
+                    }
+                    assert_eq!(fonts.get(&qn("w:hint")), Some("default"));
+                    assert_eq!(
+                        paragraph
+                            .find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:w")])
+                            .unwrap()
+                            .get(&qn("w:val")),
+                        Some("87")
+                    );
+                    assert_eq!(
+                        paragraph
+                            .find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:sz")])
+                            .unwrap()
+                            .get(&qn("w:val")),
+                        Some("12")
+                    );
+                    assert_eq!(
+                        paragraph
+                            .find_path(&[&qn("w:pPr"), &qn("w:spacing")])
+                            .unwrap()
+                            .get(&qn("w:line")),
+                        Some("140")
+                    );
+                }
+            }
+            assert!(
+                cells[1].iter(Some(&qn("w:rFonts"))).is_empty(),
+                "mapping does not leak to adjacent code"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bottom_title_styles_nested_hyperlinks_without_changing_their_targets() {
+        let root = render(
+            r"\begin{tcbraster}[raster columns=2]\twinputlisting[fonttitle={\fontsize{7}{8}},title position={bottom}]{Panel}{1}\twinputlisting{Other}{2}\end{tcbraster}",
+            vec![
+                Block::CodeBlock(CodeBlock {
+                    text: "literal code".into(),
+                    caption: Some(vec![Inline::Link(Link {
+                        url: "https://example.test/panel".into(),
+                        inlines: vec![Inline::Emphasis(Emphasis {
+                            kind: "smallcaps".into(),
+                            inlines: vec![Inline::Text(Text {
+                                value: "Panel".into(),
+                            })],
+                        })],
+                        ..Link::default()
+                    })]),
+                    caption_numbered: false,
+                    ..CodeBlock::default()
+                }),
+                code("other code"),
+            ],
+        );
+        let cells = root.iter(Some(&qn("w:tc")));
+        let paragraphs = cells[0].findall(&qn("w:p"));
+        assert_eq!(paragraphs[0].itertext(), "literal code");
+        let title_text: String = paragraphs[1]
+            .iter(Some(&qn("w:t")))
+            .iter()
+            .filter_map(|t| t.text.as_deref())
+            .collect();
+        assert_eq!(title_text, "Panel");
+        assert!(paragraphs[1]
+            .iter(Some(&qn("w:instrText")))
+            .iter()
+            .any(|instruction| {
+                instruction
+                    .text
+                    .as_deref()
+                    .is_some_and(|code| code.contains("https://example.test/panel"))
+            }));
+        let runs = paragraphs[1].iter(Some(&qn("w:r")));
+        assert!(!runs.is_empty());
+        for run in runs {
+            assert_eq!(
+                run.find_path(&[&qn("w:rPr"), &qn("w:sz")])
+                    .unwrap()
+                    .get(&qn("w:val")),
+                Some("14")
+            );
+            if !run.findall(&qn("w:t")).is_empty() {
+                assert!(run.find_path(&[&qn("w:rPr"), &qn("w:smallCaps")]).is_some());
+            }
+        }
+        // Word also allows actual nested w:hyperlink runs, unlike the
+        // HYPERLINK fields emitted above; apply the same local typography.
+        let mut cell = el("w:tc", &[]);
+        let mut caption = styled_paragraph("Caption");
+        let link = sub(&mut caption, "w:hyperlink", &[("r:id", "rIdLink")]);
+        link.append(run(
+            "Nested title",
+            &RunStyle::default().with_flag("smallcaps"),
+        ));
+        cell.append(caption);
+        style_code_panel(
+            &mut cell,
+            &HashMap::from([("fonttitle".into(), r"\fontsize{7}{8}".into())]),
+        );
+        let link = cell.iter(Some(&qn("w:hyperlink")))[0];
+        assert_eq!(link.get(&qn("r:id")), Some("rIdLink"));
+        assert_eq!(
+            link.find_path(&[&qn("w:r"), &qn("w:rPr"), &qn("w:sz")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("14")
+        );
+    }
+}
+
 #[cfg(test)]
 mod source_paragraph_tests {
     use super::*;
@@ -2532,6 +5561,7 @@ mod source_paragraph_tests {
         Block::Paragraph(Paragraph {
             inlines: vec![Inline::Text(Text { value: text.into() })],
             align: align.map(str::to_string),
+            ..Default::default()
         })
     }
 

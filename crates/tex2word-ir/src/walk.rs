@@ -69,6 +69,16 @@ fn blocks<V: Visit>(list: &mut [Block], v: &mut V) {
         match block {
             Block::Heading(h) => inlines(&mut h.inlines, v),
             Block::Paragraph(p) => inlines(&mut p.inlines, v),
+            Block::AbstractSection(section) => {
+                opt_inlines(&mut section.title, v);
+                blocks(&mut section.blocks, v);
+            }
+            Block::ClassPage(page) => {
+                inlines(&mut page.title, v);
+                blocks(&mut page.blocks, v);
+            }
+            Block::LayoutRegion(region) => blocks(&mut region.blocks, v),
+            Block::EquationGroup(group) => blocks(&mut group.blocks, v),
             Block::ItemList(l) => {
                 for item in l.items.iter_mut() {
                     v.node(NodeRef::ListItem(item));
@@ -113,11 +123,14 @@ fn blocks<V: Visit>(list: &mut [Block], v: &mut V) {
                 opt_inlines(&mut a.caption, v);
             }
             Block::Bibliography(b) => {
-                for _ in &b.entries {
+                for entry in &mut b.entries {
                     v.node(NodeRef::Other);
+                    opt_inlines(&mut entry.formatted_inlines, v);
                 }
             }
             Block::MathBlock(_)
+            | Block::PageBreak(_)
+            | Block::ColumnChange(_)
             | Block::TableOfContents(_)
             | Block::Index(_)
             | Block::RawPassthrough(_) => {}

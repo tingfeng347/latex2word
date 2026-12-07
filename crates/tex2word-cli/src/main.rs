@@ -234,6 +234,7 @@ fn cmd_convert(args: &Parsed) -> i32 {
         csl: args.get("csl").map(str::to_string),
         reference_doc: args.get("reference_doc").map(str::to_string),
         language: args.get("lang").map(str::to_string),
+        ..Default::default()
     };
     let fidelity = args.get("mode") == Some("fidelity");
     let positioned = args.get("mode") == Some("positioned");

@@ -1,0 +1,102 @@
+%\pdfoutput=1
+\PassOptionsToPackage{cachedir=minted}{minted}
+\documentclass{article} %chktex-file 1
+\usepackage[final]{styles/neurips_2024}
+\usepackage{graphicx}
+\usepackage{booktabs,wrapfig,widetable}
+\usepackage[most,minted]{tcolorbox}
+\usepackage{forest}
+\usepackage{anyfontsize} % https://tex.stackexchange.com/a/328322
+\usepackage{hyperref}
+\usepackage{styles/detikzify} % <- custom macros are here
+\usepackage[autopunct]{csquotes}
+\usetikzlibrary{calc,arrows.meta,decorations.pathmorphing}
+
+% find any figures (not required when using latexmk)
+\graphicspath{{graphics}{graphics/examples}{graphics/openmoji}}
+\makeatletter\let\input@path\Ginput@path\makeatother
+
+% style hyperlinks like ACL papers
+\hypersetup{%
+  colorlinks=true,
+  citecolor=darkblue,
+  linkcolor=darkblue,
+  urlcolor=darkblue
+}
+
+% leave no gap at the top for wraptable
+\setlength\intextsep{0pt}
+
+% -----------------------------------------------------------------------------
+\title{\projectname: Synthesizing Graphics Programs\\for Scientific Figures and
+Sketches with \tikzname}
+
+\author{%
+  Jonas Belouadi\footnotemark
+  \And
+  Simone Paolo Ponzetto\footnotemark
+  \And
+  Steffen Eger\footnotemark
+  \AND\\[\dimexpr-24pt-1pt-\dp\strutbox]
+  {\normalfont\href{https://nl2g.github.io}{\normalcolor Natural Language Learning Group}\dblfootnotemark[,]{1}{3}
+  \href{https://www.uni-mannheim.de/dws}{\normalcolor Data and Web Science Group}\footnotemark[2]}\\
+  University of Mannheim\dblfootnotemark[,]{1}{2} University of Technology Nuremberg\footnotemark[3]\\
+  \mails{jonas.belouadi,ponzetto}{uni-mannheim.de}, \mail{steffen.eger@utn.de}%
+  \setcounter{footnote}{0}%
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+   Creating high-quality scientific figures can be time-consuming and
+   challenging, even though sketching ideas on paper is relatively easy.
+   Furthermore, recreating existing figures that are not stored in formats
+   preserving semantic information is equally complex.
+   %
+   To tackle this problem, we introduce \projectname, a novel multimodal
+   language model that automatically synthesizes scientific figures as
+   semantics-preserving \tikzname graphics programs based on sketches and
+   existing figures. To achieve this, we create three new datasets:
+   \datikz[v2], the largest \tikzname dataset to date, containing over 360k
+   human-created \tikzname graphics; \sketchfig, a dataset that pairs
+   hand-drawn sketches with their corresponding scientific figures; and
+   \metafig, a collection of diverse scientific figures and associated
+   metadata.
+  %
+  We train \projectname on \metafig and \datikz[v2], along with synthetically
+  generated sketches learned from \sketchfig. We also introduce an \mcts-based
+  inference algorithm that enables \projectname to iteratively refine its
+  outputs without the need for additional training.
+  %
+  Through both automatic and human evaluation, we demonstrate that \projectname
+  outperforms commercial \claude and \gpt in synthesizing \tikzname programs,
+  with the \mcts algorithm effectively boosting its performance.
+  %
+  We make our code, models, and datasets publicly
+  available.\footnote{\anonymize{\url{https://github.com/potamides/DeTikZify}}}
+\end{abstract}
+	
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/data}
+\input{sections/models}
+\input{sections/mcts}
+%\input{sections/setup}
+\input{sections/experiments}
+\input{sections/analysis}
+\input{sections/conclusion}
+\input{sections/limitations}
+\anonymize[]{\input{sections/acknowledgements}}
+
+\bibliography{detikzify}
+\bibliographystyle{styles/acl_natbib}
+
+\clearpage\appendix
+\input{sections/appendix}
+\makeatletter\unless\if@preprint
+\clearpage
+\fi\makeatother
+
+\end{document}

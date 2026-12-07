@@ -19,9 +19,15 @@ pub fn style_family(bibstyle: &str) -> String {
         return name; // already a family (idempotent)
     }
     match name.as_str() {
-        "plainnat" | "apalike" | "abbrvnat" | "agsm" | "harvard" | "chicago" | "apa" => {
-            "author-year"
-        }
+        "plainnat"
+        | "apalike"
+        | "abbrvnat"
+        | "agsm"
+        | "harvard"
+        | "chicago"
+        | "apa"
+        | "thuthesis-author-year"
+        | "cell" => "author-year",
         _ => "numeric",
     }
     .into()
@@ -127,6 +133,23 @@ fn format_authors(item: &CSLItem) -> String {
 // Reference list formatting
 // --------------------------------------------------------------------------- //
 
+/// Only style-only inline trees can stand in for the authoritative plain
+/// reference. References, notes, fields and links require separate semantics
+/// and must not be silently introduced by bibliography markup.
+pub fn formatted_inlines_text(inlines: &[Inline]) -> Option<String> {
+    let mut text = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(value) => text.push_str(&value.value),
+            Inline::Emphasis(value) => text.push_str(&formatted_inlines_text(&value.inlines)?),
+            Inline::Colored(value) => text.push_str(&formatted_inlines_text(&value.inlines)?),
+            Inline::FontSize(value) => text.push_str(&formatted_inlines_text(&value.inlines)?),
+            _ => return None,
+        }
+    }
+    Some(text)
+}
+
 /// Render a single CSL item as a formatted reference string.
 pub fn format_reference(item: &CSLItem) -> String {
     let f = &item.csl_fields;
@@ -217,6 +240,9 @@ pub fn render_citation(cite: &Cite, biblio: &Biblio) -> String {
                 .keys
                 .iter()
                 .map(|k| {
+                    if biblio.style == "numeric" {
+                        return biblio.labels.get(k).cloned().unwrap_or_else(|| "?".into());
+                    }
                     biblio
                         .numbers
                         .get(k)
@@ -360,8 +386,46 @@ pub fn resolve_citations(
     csl_path: Option<&str>,
     nocite_keys: &[String],
 ) -> Biblio {
+    resolve_citations_in_scope(doc, items, bibstyle, report, csl_path, nocite_keys, None)
+}
+
+/// Namespaced IDs give independent BibTeX units distinct Word bookmarks.
+pub fn scoped_key(scope: &str, key: &str) -> String {
+    if scope.is_empty() {
+        key.to_string()
+    } else {
+        format!("tex2word:bibunit:{scope}:{key}")
+    }
+}
+
+pub fn scope_marker(scope: &str) -> String {
+    format!("tex2word:bibunit:{scope}")
+}
+
+/// Resolve one independent bibliography at its source insertion points.
+/// An empty scope selects the main document; None keeps the global pass.
+pub fn resolve_citations_in_scope(
+    doc: &mut Document,
+    items: &Dict<CSLItem>,
+    bibstyle: &str,
+    report: &mut ConversionReport,
+    csl_path: Option<&str>,
+    nocite_keys: &[String],
+    scope: Option<&str>,
+) -> Biblio {
     let style = style_family(bibstyle);
-    let cites = collect_cites(doc);
+    let belongs = |cite: &Cite| match scope {
+        None => true,
+        Some("") => cite
+            .keys
+            .iter()
+            .all(|key| !key.starts_with("tex2word:bibunit:")),
+        Some(id) => {
+            let prefix = scoped_key(id, "");
+            cite.keys.iter().all(|key| key.starts_with(&prefix))
+        }
+    };
+    let cites: Vec<_> = collect_cites(doc).into_iter().filter(&belongs).collect();
 
     let mut cited_order: Vec<String> = Vec::new();
     for cite in &cites {
@@ -395,24 +459,93 @@ pub fn resolve_citations(
         );
     }
     let biblio = build_bibliography(items, &cited_order, &style);
-    for_each_cite_mut(doc, |c| c.rendered = Some(render_citation(c, &biblio)));
-    fill_biblio_block(doc, &biblio.entries, &style);
+    for_each_cite_mut(doc, |c| {
+        if belongs(c) {
+            c.rendered = Some(render_citation(c, &biblio));
+        }
+    });
+    if let Some(scope) = scope {
+        fill_biblio_scope(&mut doc.blocks, &biblio.entries, &style, scope);
+    } else {
+        fill_biblio_block(doc, &biblio.entries, &style);
+    }
     biblio
+}
+
+/// Never append a local list to the document end when no print command exists.
+fn fill_biblio_scope(blocks: &mut [Block], entries: &[CSLItem], style: &str, scope: &str) {
+    let marker = scope_marker(scope);
+    for block in blocks {
+        match block {
+            Block::Bibliography(bib)
+                if bib.style == marker
+                    || (scope.is_empty() && !bib.style.starts_with("tex2word:bibunit:")) =>
+            {
+                bib.entries = entries.to_vec();
+                bib.style = style.into();
+            }
+            Block::AbstractSection(section) => {
+                fill_biblio_scope(&mut section.blocks, entries, style, scope)
+            }
+            Block::LayoutRegion(region) => {
+                fill_biblio_scope(&mut region.blocks, entries, style, scope)
+            }
+            Block::EquationGroup(group) => {
+                fill_biblio_scope(&mut group.blocks, entries, style, scope)
+            }
+            Block::Quote(quote) => fill_biblio_scope(&mut quote.blocks, entries, style, scope),
+            Block::Theorem(theorem) => {
+                fill_biblio_scope(&mut theorem.blocks, entries, style, scope)
+            }
+            Block::Figure(figure) => fill_biblio_scope(&mut figure.blocks, entries, style, scope),
+            Block::ItemList(list) => {
+                for item in &mut list.items {
+                    fill_biblio_scope(&mut item.blocks, entries, style, scope);
+                }
+            }
+            Block::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        fill_biblio_scope(&mut cell.blocks, entries, style, scope);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Fill a `\bibliography` placeholder block, else append one at the end.
 fn fill_biblio_block(doc: &mut Document, entries: &[CSLItem], style: &str) {
-    if let Some(Block::Bibliography(b)) = doc
-        .blocks
-        .iter_mut()
-        .find(|b| matches!(b, Block::Bibliography(_)))
-    {
+    // A body layout scope retains the bibliography's source position. It
+    // must not cause an empty placeholder plus a second list at the end.
+    fn first_bibliography(blocks: &mut [Block]) -> Option<&mut Bibliography> {
+        for block in blocks {
+            match block {
+                Block::Bibliography(bibliography) => return Some(bibliography),
+                Block::LayoutRegion(region) => {
+                    if let Some(bibliography) = first_bibliography(&mut region.blocks) {
+                        return Some(bibliography);
+                    }
+                }
+                Block::AbstractSection(section) => {
+                    if let Some(bibliography) = first_bibliography(&mut section.blocks) {
+                        return Some(bibliography);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    if let Some(b) = first_bibliography(&mut doc.blocks) {
         b.entries = entries.to_vec();
         b.style = style.into();
     } else if !entries.is_empty() {
         doc.blocks.push(Block::Bibliography(Bibliography {
             entries: entries.to_vec(),
             style: style.into(),
+            ..Bibliography::default()
         }));
     }
 }
