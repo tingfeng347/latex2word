@@ -83,6 +83,15 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
             children_to_row(find(e, "num"))?,
             children_to_row(find(e, "den"))?,
         ),
+        "func" => {
+            // Native editors may wrap a name (including its limits) and its
+            // argument in a function object. Neither child is a property:
+            // skipping the wrapper used to silently erase the whole formula.
+            MNode::Function(
+                children_to_row(find(e, "fName"))?,
+                children_to_row(find(e, "e"))?,
+            )
+        }
         "sSup" => MNode::Sup(
             Box::new(flat(find(e, "e"))?),
             Box::new(flat(find(e, "sup"))?),
@@ -331,12 +340,74 @@ fn row_latex(row: &Row) -> String {
     row.0.iter().map(ast_to_latex).collect()
 }
 
+/// A function name is an operator even when the editor represents its
+/// upright letters with math styling rather than normal-text runs. Join
+/// split name runs before choosing a built-in command or operatorname.
+fn function_name_latex(node: &MNode) -> String {
+    let name_run = |lit: &Lit| {
+        !lit.bold
+            && matches!(lit.script.as_deref(), None | Some("roman"))
+            && matches!(lit.math_style, None | Some(MathStyle::Plain))
+            && lit.text.trim().chars().all(char::is_alphabetic)
+    };
+    let name = match node {
+        MNode::Lit(lit) if name_run(lit) => Some(lit.text.trim().to_string()),
+        MNode::Row(row) | MNode::Group(row)
+            if row
+                .0
+                .iter()
+                .all(|item| matches!(item, MNode::Lit(lit) if name_run(lit))) =>
+        {
+            Some(
+                row.0
+                    .iter()
+                    .filter_map(|item| match item {
+                        MNode::Lit(lit) => Some(lit.text.trim()),
+                        _ => None,
+                    })
+                    .collect::<String>(),
+            )
+        }
+        _ => None,
+    };
+    if let Some(name) = name.filter(|name| !name.is_empty()) {
+        return if symbols::is_function(&name) {
+            format!("\\{name} ")
+        } else {
+            format!("\\operatorname{{{name}}}")
+        };
+    }
+    match node {
+        MNode::Row(row) | MNode::Group(row) => row.0.iter().map(function_name_latex).collect(),
+        MNode::LimLow(base, sub) | MNode::Sub(base, sub) => {
+            format!("{}_{}", function_name_latex(base), arg(sub))
+        }
+        MNode::Sup(base, sup) => format!("{}^{}", function_name_latex(base), arg(sup)),
+        MNode::SubSup(base, sub, sup) => {
+            format!("{}_{}^{}", function_name_latex(base), arg(sub), arg(sup))
+        }
+        MNode::LimUpp(base, sup) => {
+            format!(
+                "\\overset{{{}}}{{{}}}",
+                ast_to_latex(sup),
+                function_name_latex(base)
+            )
+        }
+        _ => ast_to_latex(node),
+    }
+}
+
 /// Serialize a math AST node to LaTeX.
 pub fn ast_to_latex(node: &MNode) -> String {
     match node {
         MNode::Lit(l) => lit_latex(l),
         MNode::Row(r) | MNode::Group(r) => row_latex(r),
         MNode::Frac(n, d) => format!("\\frac{{{}}}{{{}}}", row_latex(n), row_latex(d)),
+        MNode::Function(name, argument) => format!(
+            "{}{}",
+            function_name_latex(&MNode::Row(name.clone())),
+            row_latex(argument)
+        ),
         MNode::Sup(b, s) => format!("{}^{}", arg(b), arg(s)),
         MNode::Sub(b, s) => format!("{}_{}", arg(b), arg(s)),
         MNode::SubSup(b, sub, sup) => format!("{}_{}^{}", arg(b), arg(sub), arg(sup)),
@@ -443,6 +514,67 @@ pub fn omath_to_latex(element: &Element) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::omml::render_inline;
+    use tex2word_ooxml::parse::fromstring;
+
+    fn read_math(body: &str) -> String {
+        let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+        omath_to_latex(&fromstring(xml.as_bytes()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn native_function_keeps_its_name_and_argument() {
+        assert_eq!(
+            read_math(
+                r#"<m:func><m:funcPr/><m:fName><m:r><m:rPr><m:nor/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>"#
+            ),
+            r"\sin x"
+        );
+    }
+
+    #[test]
+    fn native_function_keeps_limits_and_nested_argument() {
+        assert_eq!(
+            read_math(
+                r#"<m:func><m:fName><m:limLow><m:e><m:r><m:rPr><m:nor/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>n→∞</m:t></m:r></m:lim></m:limLow></m:fName><m:e><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>n</m:t></m:r></m:den></m:f></m:e></m:func>"#
+            ),
+            r"\lim _{n\rightarrow \infty }\frac{1}{n}"
+        );
+    }
+
+    #[test]
+    fn native_function_contents_work_without_the_container() {
+        assert_eq!(
+            read_math(r#"<m:r><m:rPr><m:nor/></m:rPr><m:t>sin</m:t></m:r><m:r><m:t>x</m:t></m:r>"#),
+            r"\sin x"
+        );
+    }
+
+    #[test]
+    fn native_function_names_keep_operator_semantics_across_editor_run_shapes() {
+        for (name, expected) in [
+            (
+                r#"<m:r><m:rPr><m:scr m:val="roman"/><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r>"#,
+                r"\sin x",
+            ),
+            (
+                r#"<m:r><m:t>s</m:t></m:r><m:r><m:t>in</m:t></m:r>"#,
+                r"\sin x",
+            ),
+            (r#"<m:r><m:t>rank</m:t></m:r>"#, r"\operatorname{rank}x"),
+            (
+                r#"<m:sSup><m:e><m:r><m:t>sin</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>"#,
+                r"\sin ^{2}x",
+            ),
+        ] {
+            assert_eq!(
+                read_math(&format!(
+                    "<m:func><m:fName>{name}</m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>"
+                )),
+                expected,
+                "function name: {name}"
+            );
+        }
+    }
 
     fn lit(text: &str, upright: bool, bold: bool) -> Lit {
         Lit {

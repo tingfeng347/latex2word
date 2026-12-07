@@ -150,6 +150,8 @@ pub enum MNode {
     Row(Row),
     Group(Row),
     Frac(Row, Row),
+    /// Native function application: (function name, argument).
+    Function(Row, Row),
     Sup(Box<MNode>, Box<MNode>),
     Sub(Box<MNode>, Box<MNode>),
     SubSup(Box<MNode>, Box<MNode>, Box<MNode>),
@@ -1507,7 +1509,7 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
                 apply_symbol_style(item, style, script, tex_bold);
             }
         }
-        MNode::Frac(a, b) | MNode::Root(a, b) => {
+        MNode::Frac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             for item in a.0.iter_mut().chain(b.0.iter_mut()) {
                 apply_symbol_style(item, style, script, tex_bold);
             }
@@ -1726,7 +1728,7 @@ fn attach_in_children(node: &mut MNode) {
         MNode::Accent(r, _) | MNode::Fenced(_, _, r) | MNode::GroupChr(r, _, _) => {
             attach_nary_bodies(r)
         }
-        MNode::Frac(a, b) | MNode::Root(a, b) => {
+        MNode::Frac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             attach_nary_bodies(a);
             attach_nary_bodies(b);
         }

@@ -47,6 +47,42 @@ fn inline_native_math_edit_is_not_revived_from_the_manifest() {
 }
 
 #[test]
+fn native_function_edits_survive_with_and_without_the_manifest() {
+    // A standards-shaped OOXML edit exercises the structural reader and the
+    // manifest reconciliation path. It is not evidence of a GUI save.
+    let source = r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    for keep_manifest in [true, false] {
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .filter(|name| keep_manifest || **name != "word/tex2word/manifest.json")
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                    let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                    let end = xml.find("</m:oMath>").unwrap();
+                    let function = r#"<m:func><m:funcPr/><m:fName><m:r><m:rPr><m:nor/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x+7</m:t></m:r></m:e></m:func>"#;
+                    format!("{}{}{}", &xml[..start], function, &xml[end..]).into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let edited = zip::write(&members);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [r"\sin x+7", "Left", "right."] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "stale math revived: {latex}");
+    }
+}
+
+#[test]
 fn display_native_math_edit_preserves_source_numbering_and_label() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:owned}y=2\end{equation}After.\end{document}",

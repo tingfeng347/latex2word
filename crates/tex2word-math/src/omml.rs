@@ -228,6 +228,12 @@ fn fill_row(tag: &str, row: &Row) -> Element {
 
 fn emit_single(node: &MNode) -> Element {
     match node {
+        MNode::Function(name, argument) => {
+            let mut function = el("m:func", &[]);
+            function.append(fill_row("m:fName", name));
+            function.append(fill_row("m:e", argument));
+            function
+        }
         MNode::Frac(num, den) => {
             let mut f = el("m:f", &[]);
             f.append(fill_row("m:num", num));
