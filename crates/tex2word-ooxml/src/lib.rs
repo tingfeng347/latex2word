@@ -7,9 +7,11 @@
 //! - [`parse`]: an XML parser producing that tree as `etree.fromstring` does;
 //! - [`zip`]: reading and writing ZIP archives (stored and deflated members).
 
+pub mod column_state;
 pub mod deflate;
 pub mod inflate;
 pub mod parse;
+pub mod symbol_font;
 pub mod xml;
 pub mod zip;
 
