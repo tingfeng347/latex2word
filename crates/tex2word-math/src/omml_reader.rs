@@ -86,6 +86,49 @@ fn has_children(e: Option<&Element>) -> Option<&Element> {
     e.filter(|e| !e.children.is_empty())
 }
 
+fn equation_array_cells(argument: &Element) -> Result<Vec<Row>, String> {
+    fn append(element: &Element, cells: &mut Vec<Row>) -> Result<(), String> {
+        if element.ns.as_deref() == Some(W) && matches!(element.local.as_str(), "ins" | "moveTo") {
+            for child in &element.children {
+                append(child, cells)?;
+            }
+        } else if element.is(&mq("r")) {
+            let run = parse_run(element);
+            if on_off(find(element, "rPr"), "aln") {
+                cells.push(Row::default());
+            }
+            // In an equation array, ampersands are alignment/spacer
+            // controls, including consecutive controls with empty cells.
+            for (index, text) in run.text.split('&').enumerate() {
+                if index > 0 {
+                    cells.push(Row::default());
+                }
+                if !text.is_empty() {
+                    let mut part = run.clone();
+                    part.text = text.to_string();
+                    cells.last_mut().unwrap().0.push(MNode::Lit(part));
+                }
+            }
+        } else {
+            if element.is(&mq("box"))
+                && on_off(find(element, "boxPr"), "opEmu")
+                && on_off(find(element, "boxPr"), "aln")
+            {
+                cells.push(Row::default());
+            }
+            if let Some(node) = parse(element)? {
+                cells.last_mut().unwrap().0.push(node);
+            }
+        }
+        Ok(())
+    }
+    let mut cells = vec![Row::default()];
+    for child in &argument.children {
+        append(child, &mut cells)?;
+    }
+    Ok(cells)
+}
+
 fn parse(e: &Element) -> Result<Option<MNode>, String> {
     let name = localname(e)?;
     let unsupported = || {
@@ -111,6 +154,24 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
     }
     let node = match name {
         "r" => MNode::Lit(parse_run(e)),
+        "bar" => MNode::Bar(
+            children_to_row(find(e, "e"))?,
+            chr_val(find(e, "barPr"), "pos", "top") == "top",
+        ),
+        "box" => {
+            let body = children_to_row(find(e, "e"))?;
+            if on_off(find(e, "boxPr"), "opEmu") {
+                MNode::Operator(body)
+            } else {
+                MNode::Group(body)
+            }
+        }
+        "eqArr" => MNode::EquationArray(
+            e.findall(&mq("e"))
+                .into_iter()
+                .map(equation_array_cells)
+                .collect::<Result<_, _>>()?,
+        ),
         "f" => MNode::Frac(
             children_to_row(find(e, "num"))?,
             children_to_row(find(e, "den"))?,
@@ -487,6 +548,24 @@ pub fn ast_to_latex(node: &MNode) -> String {
         MNode::Accent(base, ch) => {
             let cmd = reverse(symbols::ACCENTS, ch).unwrap_or("hat");
             format!("\\{cmd}{{{}}}", row_latex(base))
+        }
+        MNode::Bar(base, top) => {
+            let command = if *top { "overline" } else { "underline" };
+            format!("\\{command}{{{}}}", row_latex(base))
+        }
+        MNode::Operator(base) => format!("\\mathop{{{}}}", row_latex(base)),
+        MNode::EquationArray(rows) => {
+            let environment = if rows.iter().any(|row| row.len() > 1) {
+                "aligned"
+            } else {
+                "gathered"
+            };
+            let lines = rows
+                .iter()
+                .map(|row| row.iter().map(row_latex).collect::<Vec<_>>().join(" & "))
+                .collect::<Vec<_>>()
+                .join(" \\\\ ");
+            format!("\\begin{{{environment}}} {lines} \\end{{{environment}}}")
         }
         MNode::Fenced(open, close, body) => {
             let op = if open.is_empty() { "." } else { open };

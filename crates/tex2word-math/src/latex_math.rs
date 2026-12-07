@@ -161,6 +161,8 @@ pub enum MNode {
     Nary(Nary),
     /// (base, accent char)
     Accent(Row, String),
+    /// An overbar (`true`) or underbar (`false`).
+    Bar(Row, bool),
     /// (open, close, body)
     Fenced(String, String, Row),
     /// function/operator with a lower limit, e.g. lim_{x\to0}
@@ -171,12 +173,16 @@ pub enum MNode {
     SPre(Box<MNode>, Option<Box<MNode>>, Option<Box<MNode>>),
     /// a boxed expression (m:borderBox)
     BorderBox(Row),
+    /// An operator emulator, grouped without a visible border (m:box).
+    Operator(Row),
     /// Invisible content retaining its width and vertical extent (m:phant).
     Phantom(Row),
     /// an over/under brace group: (body, char, pos "top"/"bot")
     GroupChr(Row, String, String),
     /// rows of cells; `aligned` renders column-justified
     Matrix(Vec<Vec<Row>>, bool),
+    /// Native equation-array rows, split at their alignment points.
+    EquationArray(Vec<Vec<Row>>),
 }
 
 /// Functions whose subscript is rendered as an underscript limit.
@@ -794,6 +800,12 @@ impl Parser {
     }
 
     fn parse_command(&mut self, name: &str) -> R<MNode> {
+        if name == "underline" {
+            return Ok(MNode::Bar(self.parse_group()?, false));
+        }
+        if name == "mathop" {
+            return Ok(MNode::Operator(self.parse_group()?));
+        }
         if let Some(acc) = S::get(S::ACCENTS, name) {
             return Ok(MNode::Accent(self.parse_group()?, acc.into()));
         }
@@ -1071,7 +1083,6 @@ impl Parser {
             name,
             "mathbin"
                 | "mathrel"
-                | "mathop"
                 | "mathord"
                 | "mathopen"
                 | "mathclose"
@@ -1450,7 +1461,11 @@ fn apply_style(node: &mut MNode, upright: bool, bold: bool, script: Option<&str>
                 l.script = Some(s.to_string());
             }
         }
-        MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => {
+        MNode::Group(r)
+        | MNode::Row(r)
+        | MNode::Phantom(r)
+        | MNode::Bar(r, _)
+        | MNode::Operator(r) => {
             for item in r.0.iter_mut() {
                 apply_style(item, upright, bold, script);
             }
@@ -1501,8 +1516,10 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
         | MNode::Group(r)
         | MNode::Sqrt(r)
         | MNode::Accent(r, _)
+        | MNode::Bar(r, _)
         | MNode::Fenced(_, _, r)
         | MNode::BorderBox(r)
+        | MNode::Operator(r)
         | MNode::Phantom(r)
         | MNode::GroupChr(r, _, _) => {
             for item in &mut r.0 {
@@ -1539,7 +1556,7 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
                 apply_symbol_style(item, style, script, tex_bold);
             }
         }
-        MNode::Matrix(rows, _) => {
+        MNode::Matrix(rows, _) | MNode::EquationArray(rows) => {
             for item in rows.iter_mut().flatten().flat_map(|r| &mut r.0) {
                 apply_symbol_style(item, style, script, tex_bold);
             }
@@ -1724,10 +1741,12 @@ fn attach_in_children(node: &mut MNode) {
         | MNode::Group(r)
         | MNode::Sqrt(r)
         | MNode::BorderBox(r)
+        | MNode::Operator(r)
         | MNode::Phantom(r) => attach_nary_bodies(r),
-        MNode::Accent(r, _) | MNode::Fenced(_, _, r) | MNode::GroupChr(r, _, _) => {
-            attach_nary_bodies(r)
-        }
+        MNode::Accent(r, _)
+        | MNode::Bar(r, _)
+        | MNode::Fenced(_, _, r)
+        | MNode::GroupChr(r, _, _) => attach_nary_bodies(r),
         MNode::Frac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             attach_nary_bodies(a);
             attach_nary_bodies(b);
@@ -1755,7 +1774,7 @@ fn attach_in_children(node: &mut MNode) {
                 one(b);
             }
         }
-        MNode::Matrix(rows, _) => {
+        MNode::Matrix(rows, _) | MNode::EquationArray(rows) => {
             for cell in rows.iter_mut().flatten() {
                 attach_nary_bodies(cell);
             }

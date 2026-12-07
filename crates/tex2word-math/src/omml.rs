@@ -228,6 +228,40 @@ fn fill_row(tag: &str, row: &Row) -> Element {
 
 fn emit_single(node: &MNode) -> Element {
     match node {
+        MNode::Bar(body, top) => {
+            let mut bar = el("m:bar", &[]);
+            let properties = sub(&mut bar, "m:barPr", &[]);
+            sub(
+                properties,
+                "m:pos",
+                &[("m:val", if *top { "top" } else { "bot" })],
+            );
+            bar.append(fill_row("m:e", body));
+            bar
+        }
+        MNode::Operator(body) => {
+            let mut operator = el("m:box", &[]);
+            let properties = sub(&mut operator, "m:boxPr", &[]);
+            sub(properties, "m:opEmu", &[("m:val", "1")]);
+            operator.append(fill_row("m:e", body));
+            operator
+        }
+        MNode::EquationArray(rows) => {
+            let mut array = el("m:eqArr", &[]);
+            for row in rows {
+                let mut argument = el("m:e", &[]);
+                for (index, cell) in row.iter().enumerate() {
+                    if index > 0 {
+                        argument.append(run("&", false, false, None, None));
+                    }
+                    for child in emit_row(cell) {
+                        argument.append(child);
+                    }
+                }
+                array.append(argument);
+            }
+            array
+        }
         MNode::Function(name, argument) => {
             let mut function = el("m:func", &[]);
             function.append(fill_row("m:fName", name));

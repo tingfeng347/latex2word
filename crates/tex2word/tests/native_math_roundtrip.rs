@@ -81,6 +81,37 @@ fn unsupported_native_math_fails_instead_of_disappearing_or_reviving_old_content
 }
 
 #[test]
+fn native_arrays_bars_and_operator_boxes_survive_structural_readback() {
+    for (body, expected) in [
+        (
+            "<m:eqArr><m:e><m:r><m:t>y=9</m:t></m:r></m:e><m:e><m:r><m:t>z=8</m:t></m:r></m:e></m:eqArr>",
+            r"\begin{gathered} y=9 \\ z=8 \end{gathered}",
+        ),
+        (
+            r#"<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:bar>"#,
+            r"\underline{y+9}",
+        ),
+        (
+            r#"<m:box><m:boxPr><m:opEmu/></m:boxPr><m:e><m:r><m:t>==</m:t></m:r></m:e></m:box>"#,
+            r"\mathop{==}",
+        ),
+    ] {
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:containers}x+1\end{equation}After.\end{document}",
+                body,
+                keep_manifest,
+            );
+            let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+            for content in [expected, "Before.", "After.", r"\label{eq:containers}"] {
+                assert!(latex.contains(content), "lost {content}: {latex}");
+            }
+            assert!(!latex.contains("x+1"), "revived old math: {latex}");
+        }
+    }
+}
+
+#[test]
 fn inline_native_math_edit_is_not_revived_from_the_manifest() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}",
