@@ -83,6 +83,45 @@ fn native_function_edits_survive_with_and_without_the_manifest() {
 }
 
 #[test]
+fn editor_explicit_roman_default_does_not_change_math_spelling() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}Left $\symup{x}$ right.\end{document}",
+        r#"<m:sty m:val="p"/>"#,
+        r#"<m:scr m:val="roman"/><m:sty m:val="p"/>"#,
+    );
+    assert_eq!(
+        roundtrip::to_latex(&edited, true).unwrap(),
+        roundtrip::to_latex(&edited, false).unwrap(),
+        "explicit default style is not a native formula edit"
+    );
+}
+
+#[test]
+fn native_normal_text_and_root_visibility_edits_are_applied() {
+    for (source, before, after, expected, stale) in [
+        (
+            r"\documentclass{article}\begin{document}Left $\mathrm{ab}$ right.\end{document}",
+            "<m:nor/>",
+            r#"<m:nor m:val="false"/>"#,
+            "$ab$",
+            r"\mathrm{ab}",
+        ),
+        (
+            r"\documentclass{article}\begin{document}Left $\sqrt[3]{x}$ right.\end{document}",
+            "<m:rad>",
+            r#"<m:rad><m:radPr><m:degHide m:val="true"/></m:radPr>"#,
+            r"\sqrt{x}",
+            r"\sqrt[3]{x}",
+        ),
+    ] {
+        let edited = edit_math(source, before, after);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        assert!(latex.contains(expected), "lost {expected}: {latex}");
+        assert!(!latex.contains(stale), "revived {stale}: {latex}");
+    }
+}
+
+#[test]
 fn display_native_math_edit_preserves_source_numbering_and_label() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:owned}y=2\end{equation}After.\end{document}",

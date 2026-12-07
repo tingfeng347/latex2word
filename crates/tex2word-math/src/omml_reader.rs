@@ -71,6 +71,12 @@ fn chr_val(pr: Option<&Element>, name: &str, default: &str) -> String {
     }
 }
 
+/// CT_OnOff: absence is false, presence without a value is true.
+fn on_off(pr: Option<&Element>, name: &str) -> bool {
+    pr.and_then(|properties| find(properties, name))
+        .is_some_and(|property| !matches!(property.get(&mq("val")), Some("0" | "false")))
+}
+
 /// A non-empty child element list (`len(el)` counts every child node).
 fn has_children(e: Option<&Element>) -> Option<&Element> {
     e.filter(|e| !e.children.is_empty())
@@ -107,7 +113,7 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
         ),
         "rad" => {
             let pr = find(e, "radPr");
-            let deg_hidden = pr.is_some() && chr_val(pr, "degHide", "") == "1";
+            let deg_hidden = on_off(pr, "degHide");
             let deg = find(e, "deg");
             match deg {
                 Some(d) if !deg_hidden && !d.children.is_empty() => {
@@ -201,13 +207,18 @@ fn parse_run(e: &Element) -> Lit {
         // preserving the original symbol when reading native math back.
         .replace("\\\u{200b}", "\\");
     let rpr = e.find(&mq("rPr"));
-    let upright = rpr.is_some_and(|r| r.find(&mq("nor")).is_some());
+    let upright = on_off(rpr, "nor");
     let mut script = None;
     let mut bold = false;
     let mut math_style = None;
     if let Some(rpr) = rpr {
         if let Some(scr) = rpr.find(&mq("scr")) {
-            script = scr.get(&mq("val")).map(str::to_string);
+            // Roman is the default both when scr is omitted and when its
+            // value is omitted. Keep one representation for the same style.
+            script = scr
+                .get(&mq("val"))
+                .filter(|value| *value != "roman")
+                .map(str::to_string);
         }
         if let Some(sty) = rpr.find(&mq("sty")) {
             if matches!(sty.get(&mq("val")), Some("b" | "bi")) {
@@ -572,6 +583,62 @@ mod tests {
                 )),
                 expected,
                 "function name: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_roman_script_matches_the_default_math_alphabet() {
+        for style in ["p", "i", "b", "bi"] {
+            let default = read_math(&format!(
+                r#"<m:r><m:rPr><m:sty m:val="{style}"/></m:rPr><m:t>x</m:t></m:r>"#
+            ));
+            for script in ["<m:scr/>", r#"<m:scr m:val="roman"/>"#] {
+                assert_eq!(
+                    read_math(&format!(
+                        r#"<m:r><m:rPr>{script}<m:sty m:val="{style}"/></m:rPr><m:t>x</m:t></m:r>"#
+                    )),
+                    default,
+                    "script={script}, style={style}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normal_text_respects_explicit_false_values() {
+        for (normal, expected) in [
+            ("", "ab"),
+            (r#"<m:nor m:val="0"/>"#, "ab"),
+            (r#"<m:nor m:val="false"/>"#, "ab"),
+            ("<m:nor/>", r"\mathrm{ab}"),
+            (r#"<m:nor m:val="1"/>"#, r"\mathrm{ab}"),
+            (r#"<m:nor m:val="true"/>"#, r"\mathrm{ab}"),
+        ] {
+            assert_eq!(
+                read_math(&format!("<m:r><m:rPr>{normal}</m:rPr><m:t>ab</m:t></m:r>")),
+                expected,
+                "normal-text property: {normal}"
+            );
+        }
+    }
+
+    #[test]
+    fn degree_visibility_uses_the_complete_on_off_value_contract() {
+        for (hidden, expected) in [
+            ("", r"\sqrt[3]{x}"),
+            (r#"<m:degHide m:val="0"/>"#, r"\sqrt[3]{x}"),
+            (r#"<m:degHide m:val="false"/>"#, r"\sqrt[3]{x}"),
+            ("<m:degHide/>", r"\sqrt{x}"),
+            (r#"<m:degHide m:val="1"/>"#, r"\sqrt{x}"),
+            (r#"<m:degHide m:val="true"/>"#, r"\sqrt{x}"),
+        ] {
+            assert_eq!(
+                read_math(&format!(
+                    "<m:rad><m:radPr>{hidden}</m:radPr><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>"
+                )),
+                expected,
+                "degree visibility property: {hidden}"
             );
         }
     }
