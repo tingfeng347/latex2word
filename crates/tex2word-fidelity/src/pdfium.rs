@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use image::RgbaImage;
 use pdfium_render::prelude::*;
 
 use super::pdfkit::{PdfGlyph, PdfLayout, PdfPage as LayoutPage};
@@ -68,14 +69,9 @@ pub fn extract(pdf_path: &Path, output_dir: &Path, dpi: u32) -> Result<PdfLayout
         let bitmap = page
             .render_with_config(&PdfRenderConfig::new().set_target_width(target_width))
             .map_err(|error| format!("cannot render page {}: {error}", index + 1))?;
-        let image = bitmap
-            .as_image()
-            .map_err(|error| format!("cannot decode rendered page {}: {error}", index + 1))?;
         let image_name = format!("page-{:04}.png", index + 1);
         let image_path = output_dir.join(&image_name);
-        image
-            .save(&image_path)
-            .map_err(|error| format!("cannot write {}: {error}", image_path.display()))?;
+        save_bitmap_png(&bitmap, &image_path, index + 1)?;
 
         let text_page = page
             .text()
@@ -88,8 +84,8 @@ pub fn extract(pdf_path: &Path, output_dir: &Path, dpi: u32) -> Result<PdfLayout
             let Ok(bounds) = character.tight_bounds() else {
                 continue;
             };
-            let left = f64::from(bounds.left().value) - f64::from(crop.left().value);
-            let top = f64::from(crop.top().value) - f64::from(bounds.top().value);
+            let left = f64::from(bounds.left.value) - f64::from(crop.left.value);
+            let top = f64::from(crop.top.value) - f64::from(bounds.top.value);
             let glyph_width = f64::from(bounds.width().value);
             let glyph_height = f64::from(bounds.height().value);
             if ![left, top, glyph_width, glyph_height]
@@ -124,6 +120,58 @@ pub fn extract(pdf_path: &Path, output_dir: &Path, dpi: u32) -> Result<PdfLayout
         backend: "pdfium",
         pages,
     })
+}
+
+fn save_bitmap_png(bitmap: &PdfBitmap<'_>, path: &Path, page: usize) -> Result<(), String> {
+    let width =
+        usize::try_from(bitmap.width()).map_err(|_| format!("page {page} has invalid width"))?;
+    let height =
+        usize::try_from(bitmap.height()).map_err(|_| format!("page {page} has invalid height"))?;
+    if width == 0 || height == 0 {
+        return Err(format!("page {page} has an empty rendered bitmap"));
+    }
+    let bytes = bitmap.as_bytes();
+    let stride = bytes
+        .len()
+        .checked_div(height)
+        .filter(|stride| *stride >= width)
+        .ok_or_else(|| format!("page {page} has an invalid bitmap stride"))?;
+    let format = bitmap
+        .format()
+        .map_err(|error| format!("cannot read rendered page {page} format: {error}"))?;
+    let bytes_per_pixel = match format {
+        PdfBitmapFormat::Gray => 1,
+        PdfBitmapFormat::BGR => 3,
+        PdfBitmapFormat::BGRx | PdfBitmapFormat::BGRA => 4,
+        #[allow(deprecated)]
+        PdfBitmapFormat::BRGx => 4,
+    };
+    if stride < width * bytes_per_pixel {
+        return Err(format!("page {page} has a truncated bitmap row"));
+    }
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for row in bytes.chunks(stride).take(height) {
+        for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
+            rgba.extend_from_slice(&rgba_pixel(pixel, &format));
+        }
+    }
+    let image = RgbaImage::from_raw(width as u32, height as u32, rgba)
+        .ok_or_else(|| format!("cannot decode rendered page {page} bitmap"))?;
+    image
+        .save(path)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// BGRx's fourth byte is unused. Treating it as alpha can make an otherwise
+/// valid PDF page disappear when PDFium initializes that byte to zero.
+fn rgba_pixel(pixel: &[u8], format: &PdfBitmapFormat) -> [u8; 4] {
+    match format {
+        PdfBitmapFormat::Gray => [pixel[0], pixel[0], pixel[0], 255],
+        PdfBitmapFormat::BGRA => [pixel[2], pixel[1], pixel[0], pixel[3]],
+        PdfBitmapFormat::BGR | PdfBitmapFormat::BGRx => [pixel[2], pixel[1], pixel[0], 255],
+        #[allow(deprecated)]
+        PdfBitmapFormat::BRGx => [pixel[2], pixel[1], pixel[0], 255],
+    }
 }
 
 fn initialize_pdfium() -> Result<(), String> {
@@ -168,4 +216,26 @@ fn initialize_pdfium() -> Result<(), String> {
         Pdfium::pdfium_platform_library_name().to_string_lossy(),
         failures.join("; ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitmap_formats_preserve_color_and_only_bgra_uses_alpha() {
+        assert_eq!(rgba_pixel(&[17], &PdfBitmapFormat::Gray), [17, 17, 17, 255]);
+        assert_eq!(
+            rgba_pixel(&[1, 2, 3], &PdfBitmapFormat::BGR),
+            [3, 2, 1, 255]
+        );
+        assert_eq!(
+            rgba_pixel(&[1, 2, 3, 0], &PdfBitmapFormat::BGRx),
+            [3, 2, 1, 255]
+        );
+        assert_eq!(
+            rgba_pixel(&[1, 2, 3, 0], &PdfBitmapFormat::BGRA),
+            [3, 2, 1, 0]
+        );
+    }
 }

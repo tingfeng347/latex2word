@@ -30,7 +30,11 @@ tex2word-backend = { path = "crates/tex2word-backend", version = "2.4.0" }
 tex2word-latex = { path = "crates/tex2word-latex", version = "2.4.0" }
 tex2word-validate = { path = "crates/tex2word-validate", version = "2.4.0" }
 tex2word-fidelity = { path = "crates/tex2word-fidelity", version = "2.4.0" }
-pdfium-render = { version = "0.9.6", default-features = false, features = ["pdfium_latest", "image_024", "thread_safe"] }
+# 0.8.10 supports the workspace MSRV. Later 0.9.x releases call
+# CString::from_str, which was not available on Rust 1.82 despite the
+# crate's declared MSRV. The fidelity adapter converts Pdfium's raw bitmap
+# bytes itself, so the optional image feature is deliberately disabled.
+pdfium-render = { version = "=0.8.10", default-features = false, features = ["thread_safe"] }
 # Keep pdfium-render's broad libloading range on a Rust 1.82-compatible release.
 libloading = "=0.8.9"
 tex2word = { path = "crates/tex2word", version = "2.4.0" }

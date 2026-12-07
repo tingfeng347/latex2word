@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use tex2word_ooxml::{parse::fromstring, qn, zip::Archive};
+use tex2word_ooxml::{parse::fromstring, qn, zip::Archive, Element};
 
 use crate::pdfkit::{PdfLayout, PdfPage};
 use crate::positioned::{PositionedBlock, PositionedPage, RectPt};
@@ -290,8 +290,48 @@ fn read_paragraphs(docx: &[u8]) -> Result<Vec<SemanticParagraph>, FidelityError>
         .find(&qn("w:body"))
         .ok_or_else(|| FidelityError("DOCX is missing w:body".into()))?;
     let mut paragraphs = Vec::new();
-    for node in &body.children {
+    collect_semantic_paragraphs(body, &mut paragraphs);
+    Ok(paragraphs)
+}
+
+fn collect_semantic_paragraphs(container: &Element, paragraphs: &mut Vec<SemanticParagraph>) {
+    for node in &container.children {
         if !node.is(&qn("w:p")) {
+            // Native pagination and source chapters, contents, and abstracts use tagged SDTs.
+            // Expose their actual title/body paragraphs, while unrelated
+            // controls and table paragraphs remain outside the positioned MVP.
+            // Source tag validation matches the manifestless DOCX reader.
+            let transparent = node.is(&qn("w:sdt"))
+                && node
+                    .find(&qn("w:sdtPr"))
+                    .and_then(|properties| properties.find(&qn("w:tag")))
+                    .and_then(|tag| tag.get(&qn("w:val")))
+                    .is_some_and(|tag| {
+                        if let Some(kinds) = tag.strip_prefix("tex2word:page-break:") {
+                            kinds
+                                .split(',')
+                                .all(|kind| matches!(kind, "newpage" | "clearpage"))
+                        } else if let Some(source) =
+                            tag.strip_prefix("tex2word:abstract-section:1:")
+                        {
+                            let source =
+                                source.strip_suffix(":page-break-before").unwrap_or(source);
+                            matches!(source, "abstract" | "abstract*")
+                        } else if let Some(source) = tag.strip_prefix("tex2word:heading:1:") {
+                            let source =
+                                source.strip_suffix(":page-break-before").unwrap_or(source);
+                            source == "chapter"
+                        } else if let Some(source) = tag.strip_prefix("tex2word:toc:1:") {
+                            matches!(source, "contents" | "contents:page-break-before")
+                        } else {
+                            tag == "tex2word:abstract-section-title:1"
+                        }
+                    });
+            if transparent {
+                if let Some(content) = node.find(&qn("w:sdtContent")) {
+                    collect_semantic_paragraphs(content, paragraphs);
+                }
+            }
             continue;
         }
         let text = node
@@ -307,7 +347,6 @@ fn read_paragraphs(docx: &[u8]) -> Result<Vec<SemanticParagraph>, FidelityError>
             .or_else(|| node.iter(Some(&qn("m:oMath"))).into_iter().next().cloned());
         paragraphs.push(SemanticParagraph { text, math });
     }
-    Ok(paragraphs)
 }
 
 fn select_box(
@@ -507,6 +546,171 @@ Second page text
             ]
         );
         assert_eq!(scan_unsupported_count(source), 0);
+    }
+
+    #[test]
+    fn collects_real_paragraphs_inside_page_break_markers_only() {
+        let body = fromstring(
+            br#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+                <w:p><w:r><w:t>Alpha.</w:t></w:r></w:p>
+                <w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:newpage,clearpage"/></w:sdtPr><w:sdtContent>
+                    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Beta.</w:t></w:r></w:p>
+                    <w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:newpage"/></w:sdtPr><w:sdtContent>
+                        <w:p><m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></w:p>
+                    </w:sdtContent></w:sdt>
+                    <w:sdt><w:sdtPr><w:tag w:val="unrelated"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Nested unrelated.</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested table.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                </w:sdtContent></w:sdt>
+                <w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:newpage"/></w:sdtPr><w:sdtContent/></w:sdt>
+                <w:sdt><w:sdtPr><w:tag w:val="unrelated"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Unrelated.</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                <w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:newpage,unknown"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Invalid.</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                <w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Empty kind.</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            </w:body>"#,
+        )
+        .unwrap();
+        let mut paragraphs = Vec::new();
+        collect_semantic_paragraphs(&body, &mut paragraphs);
+        assert_eq!(
+            paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Alpha.", "Beta.", ""]
+        );
+        assert!(paragraphs[0].math.is_none());
+        assert!(paragraphs[1].math.is_none());
+        assert_eq!(paragraphs[2].math.as_ref().unwrap().itertext(), "x");
+    }
+
+    #[test]
+    fn collects_abstract_titles_and_body_only_for_supported_native_tags() {
+        let sdt = |tag: &str, content: &str| {
+            format!(
+                r#"<w:sdt><w:sdtPr><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>"#
+            )
+        };
+        let paragraph = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let mut children = String::new();
+        for (index, tag) in [
+            "tex2word:abstract-section:1:abstract",
+            "tex2word:abstract-section:1:abstract*",
+            "tex2word:abstract-section:1:abstract:page-break-before",
+            "tex2word:abstract-section:1:abstract*:page-break-before",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let title = sdt(
+                "tex2word:abstract-section-title:1",
+                &paragraph(&format!("Title {index}")),
+            );
+            let body = paragraph(&format!("Body {index}"));
+            let math = "<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>";
+            let abstract_ = sdt(tag, &format!("{title}{body}{math}"));
+            children.push_str(&sdt("tex2word:page-break:newpage", &abstract_));
+        }
+        for tag in [
+            "tex2word:abstract-section:0:abstract",
+            "tex2word:abstract-section:1:",
+            "tex2word:abstract-section:1:foreign",
+            "tex2word:abstract-section:1:abstract:unknown",
+            "tex2word:abstract-section:1:abstract:page-break-before:page-break-before",
+            "tex2word:abstract-section-title:1:unknown",
+            "unrelated",
+        ] {
+            children.push_str(&sdt(tag, &paragraph("Unsupported tag must stay opaque")));
+        }
+        children.push_str("<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table remains out of scope</w:t></w:r></w:p></w:tc></w:tr></w:tbl>");
+        let body = fromstring(format!(r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{children}</w:body>"#).as_bytes()).unwrap();
+        let mut paragraphs = Vec::new();
+        collect_semantic_paragraphs(&body, &mut paragraphs);
+        assert_eq!(paragraphs.len(), 12);
+        for index in 0..4 {
+            assert_eq!(paragraphs[index * 3].text, format!("Title {index}"));
+            assert_eq!(paragraphs[index * 3 + 1].text, format!("Body {index}"));
+            assert_eq!(
+                paragraphs[index * 3 + 2].math.as_ref().unwrap().itertext(),
+                "x"
+            );
+        }
+    }
+
+    #[test]
+    fn collects_source_chapters_only_for_exact_supported_native_tags() {
+        let sdt = |tag: &str, text: &str| {
+            format!(
+                r#"<w:sdt><w:sdtPr><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#
+            )
+        };
+        let mut children = String::new();
+        children.push_str(&sdt("tex2word:heading:1:chapter", "Same-page chapter"));
+        children.push_str(&format!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="tex2word:page-break:clearpage"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>"#,
+            sdt("tex2word:heading:1:chapter:page-break-before", "Paged chapter"),
+        ));
+        for tag in [
+            "tex2word:heading:0:chapter",
+            "tex2word:heading:2:chapter",
+            "tex2word:heading:1:",
+            "tex2word:heading:1:section",
+            "tex2word:heading:1:chapter*",
+            "tex2word:heading:1:chapter:unknown",
+            "tex2word:heading:1:chapter:page-break-before:page-break-before",
+            "unrelated",
+        ] {
+            children.push_str(&sdt(tag, "Unsupported source tag stays opaque"));
+        }
+        let body = fromstring(format!(
+            r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{children}</w:body>"#
+        ).as_bytes()).unwrap();
+        let mut paragraphs = Vec::new();
+        collect_semantic_paragraphs(&body, &mut paragraphs);
+        assert_eq!(
+            paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Same-page chapter", "Paged chapter"]
+        );
+    }
+
+    #[test]
+    fn collects_owned_contents_only_for_exact_supported_native_tags() {
+        let sdt = |tag: &str, text: &str| {
+            format!(
+                r#"<w:sdt><w:sdtPr><w:tag w:val="{tag}"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#
+            )
+        };
+        let mut children = String::new();
+        children.push_str(&sdt("tex2word:toc:1:contents", "Same-page contents"));
+        children.push_str(&sdt(
+            "tex2word:toc:1:contents:page-break-before",
+            "Paged contents",
+        ));
+        for tag in [
+            "tex2word:toc:0:contents",
+            "tex2word:toc:2:contents",
+            "tex2word:toc:1:",
+            "tex2word:toc:1:figures",
+            "tex2word:toc:1:tables",
+            "tex2word:toc:1:contents:unknown",
+            "tex2word:toc:1:contents:page-break-before:page-break-before",
+        ] {
+            children.push_str(&sdt(tag, "Unsupported TOC tag stays opaque"));
+        }
+        let body = fromstring(format!(
+            r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{children}</w:body>"#
+        ).as_bytes()).unwrap();
+        let mut paragraphs = Vec::new();
+        collect_semantic_paragraphs(&body, &mut paragraphs);
+        assert_eq!(
+            paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Same-page contents", "Paged contents"]
+        );
     }
 
     #[test]

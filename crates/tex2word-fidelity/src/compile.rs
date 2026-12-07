@@ -43,7 +43,9 @@ pub fn compile_source(
     validate_jobname(jobname)?;
     let engine = select_engine(source)?;
     let tex_path = output_dir.join(format!("{jobname}.tex"));
-    std::fs::write(&tex_path, source)
+    let source_bytes = tex2word_ir::pyos::encode_tex_source(source)
+        .map_err(|e| super::FidelityError(format!("cannot encode temporary TeX source: {e}")))?;
+    std::fs::write(&tex_path, source_bytes)
         .map_err(|e| super::FidelityError(format!("cannot write temporary TeX source: {e}")))?;
 
     for pass in 1..=2 {
@@ -104,24 +106,16 @@ fn validate_jobname(jobname: &str) -> Result<(), super::FidelityError> {
 }
 
 fn select_engine(source: &str) -> Result<String, super::FidelityError> {
+    let required = source_engine_requirement(source)?;
     if let Ok(engine) = std::env::var("TEX2WORD_FIDELITY_ENGINE") {
         if !matches!(engine.as_str(), "xelatex" | "lualatex" | "pdflatex") {
             return Err(super::FidelityError(format!(
                 "unsupported TEX2WORD_FIDELITY_ENGINE={engine:?}; choose xelatex, lualatex, or pdflatex"
             )));
         }
+        validate_encoding_engine(required, &engine)?;
         return Ok(engine);
     }
-    let required = if ["fontspec", "xeCJK", "unicode-math", "polyglossia"]
-        .iter()
-        .any(|package| source.contains(package))
-    {
-        Some("xelatex")
-    } else if source.contains("\\directlua") {
-        Some("lualatex")
-    } else {
-        None
-    };
     if let Some(engine) = required {
         return Ok(engine.to_string());
     }
@@ -135,6 +129,42 @@ fn select_engine(source: &str) -> Result<String, super::FidelityError> {
     ))
 }
 
+fn source_engine_requirement(source: &str) -> Result<Option<&'static str>, super::FidelityError> {
+    use tex2word_ir::pyos::{self, TexEncoding};
+    let legacy = matches!(
+        pyos::tex_source_encoding(source).map_err(|e| super::FidelityError(e.to_string()))?,
+        Some(TexEncoding::Latin1 | TexEncoding::Windows1252)
+    );
+    let unicode = if ["fontspec", "xeCJK", "unicode-math", "polyglossia"]
+        .iter()
+        .any(|package| source.contains(package))
+    {
+        Some("xelatex")
+    } else if source.contains("\\directlua") {
+        Some("lualatex")
+    } else {
+        None
+    };
+    if legacy && unicode.is_some() {
+        return Err(super::FidelityError(
+            "conflicting source encoding and TeX requirements: a legacy inputenc declaration requires pdflatex, while this source requests Unicode-engine features; convert the complete project to UTF-8 or correct its engine/encoding declarations".into()
+        ));
+    }
+    Ok(if legacy { Some("pdflatex") } else { unicode })
+}
+
+fn validate_encoding_engine(
+    required: Option<&str>,
+    engine: &str,
+) -> Result<(), super::FidelityError> {
+    if required == Some("pdflatex") && engine != "pdflatex" {
+        return Err(super::FidelityError(format!(
+            "declared legacy source encoding is incompatible with TEX2WORD_FIDELITY_ENGINE={engine:?}; choose pdflatex or convert the complete project to UTF-8"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,5 +175,33 @@ mod tests {
         assert!(validate_jobname("paper/main").is_err());
         assert!(validate_jobname(r"paper\main").is_err());
         assert!(validate_jobname("..").is_err());
+    }
+
+    #[test]
+    fn legacy_encoding_requires_an_appropriate_engine_without_changing_utf8_preferences() {
+        assert_eq!(
+            source_engine_requirement(r"\usepackage[latin1]{inputenc}").unwrap(),
+            Some("pdflatex")
+        );
+        assert_eq!(
+            source_engine_requirement(r"\usepackage[ansinew]{inputenc}").unwrap(),
+            Some("pdflatex")
+        );
+        assert_eq!(
+            source_engine_requirement(r"\usepackage[utf8]{inputenc}").unwrap(),
+            None
+        );
+        assert_eq!(
+            source_engine_requirement(r"\usepackage{fontspec}").unwrap(),
+            Some("xelatex")
+        );
+        assert!(
+            source_engine_requirement(r"\usepackage[latin1]{inputenc}\usepackage{fontspec}")
+                .is_err()
+        );
+        assert!(validate_encoding_engine(Some("pdflatex"), "xelatex").is_err());
+        assert!(validate_encoding_engine(Some("pdflatex"), "lualatex").is_err());
+        assert!(validate_encoding_engine(Some("pdflatex"), "pdflatex").is_ok());
+        assert!(validate_encoding_engine(None, "xelatex").is_ok());
     }
 }
