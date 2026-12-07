@@ -540,7 +540,12 @@ pub fn ast_to_latex(node: &MNode) -> String {
                 op.push_str(&arg(s));
             }
             if let Some(b) = &n.body {
-                op.push(' ');
+                // The legacy nary representation of lim must serialize like
+                // today's limLow plus its following expression. An extra
+                // separator here falsely reports an edit to old documents.
+                if n.op != "lim" {
+                    op.push(' ');
+                }
                 op.push_str(&ast_to_latex(b));
             }
             op

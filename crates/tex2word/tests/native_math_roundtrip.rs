@@ -55,6 +55,33 @@ fn replace_native_math(source: &str, body: &str, keep_manifest: bool) -> Vec<u8>
 }
 
 #[test]
+fn legacy_limit_objects_do_not_rewrite_unedited_source_math() {
+    let source = r"\documentclass{article}\begin{document}\[\lim_{h \to 0} h\]\end{document}";
+    let original = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let expected = roundtrip::to_latex(&original.docx, true).unwrap();
+    // Older converter versions encoded a function name as an n-ary glyph.
+    // A newer writer's corrected shape must not turn that into a source edit.
+    let legacy = replace_native_math(
+        source,
+        r#"<m:nary><m:naryPr><m:chr m:val="lim"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>h→0</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>h</m:t></m:r></m:e></m:nary>"#,
+        true,
+    );
+    assert_eq!(roundtrip::to_latex(&legacy, true).unwrap(), expected);
+}
+
+#[test]
+fn edits_to_legacy_limit_objects_are_still_recovered() {
+    let legacy = replace_native_math(
+        r"\documentclass{article}\begin{document}\[\lim_{h \to 0} h\]\end{document}",
+        r#"<m:nary><m:naryPr><m:chr m:val="lim"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>h→0</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>k</m:t></m:r></m:e></m:nary>"#,
+        true,
+    );
+    let latex = roundtrip::to_latex(&legacy, true).unwrap().unwrap();
+    assert!(latex.contains("}k"), "{latex}");
+    assert!(!latex.contains(r"\lim_{h \to 0} h"), "{latex}");
+}
+
+#[test]
 fn unsupported_native_math_fails_instead_of_disappearing_or_reviving_old_content() {
     for formula in [
         "$x+1$",
