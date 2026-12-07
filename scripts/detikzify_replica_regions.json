@@ -1,0 +1,16 @@
+[
+  {"name": "first_page_authors", "page": 1, "bbox_pt": [108, 150, 505, 222]},
+  {"name": "native_rotated_watermark", "page": 1, "bbox_pt": [13, 210, 40, 558]},
+  {"name": "table_2_heatmap", "page": 6, "bbox_pt": [107, 71, 506, 166], "max_chromatic_background_error": 0.03, "min_chromatic_sample_fraction": 0.2},
+  {"name": "human_sketches_rotated_label", "page": 8, "bbox_pt": [108, 106, 123, 178]},
+  {"name": "selfsim_rotated_label", "page": 8, "bbox_pt": [347, 110, 362, 149]},
+  {"name": "dynamic_rescaling_cases", "page": 20, "bbox_pt": [140, 258, 507, 309]},
+  {"name": "earth_mover_distance", "page": 20, "bbox_pt": [108, 534, 507, 575]},
+  {"name": "inline_reward_math", "page": 20, "bbox_pt": [145, 573, 308, 588]},
+  {"name": "scaled_rotated_dimension", "page": 25, "bbox_pt": [154, 310, 166, 365]},
+  {"name": "table_10_caption", "page": 27, "bbox_pt": [107, 640, 506, 688]},
+  {"name": "table_11_caption", "page": 28, "bbox_pt": [107, 645, 506, 684]},
+  {"name": "tiny_rotated_text_3", "page": 28, "bbox_pt": [285, 348, 294, 363]},
+  {"name": "tiny_rotated_text_4", "page": 28, "bbox_pt": [323, 348, 331, 363]},
+  {"name": "four_code_panels", "page": 29, "bbox_pt": [107, 71, 506, 702]}
+]
