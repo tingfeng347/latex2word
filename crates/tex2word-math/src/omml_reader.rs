@@ -7,7 +7,7 @@
 use tex2word_ir::pystr;
 use tex2word_ooxml::xml::Element;
 
-use crate::latex_math::{Lit, MNode, Nary, Row};
+use crate::latex_math::{Lit, MNode, MathStyle, Nary, Row};
 use crate::symbols;
 
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -195,6 +195,7 @@ fn parse_run(e: &Element) -> Lit {
     let upright = rpr.is_some_and(|r| r.find(&mq("nor")).is_some());
     let mut script = None;
     let mut bold = false;
+    let mut math_style = None;
     if let Some(rpr) = rpr {
         if let Some(scr) = rpr.find(&mq("scr")) {
             script = scr.get(&mq("val")).map(str::to_string);
@@ -203,6 +204,20 @@ fn parse_run(e: &Element) -> Lit {
             if matches!(sty.get(&mq("val")), Some("b" | "bi")) {
                 bold = true;
             }
+            math_style = match sty.get(&mq("val")) {
+                Some("p")
+                    if !upright
+                        && (script.is_none() || script.as_deref() == Some("sans-serif")) =>
+                {
+                    Some(MathStyle::Plain)
+                }
+                Some("i") if !upright => Some(MathStyle::Italic),
+                Some("bi") if !upright => Some(MathStyle::BoldItalic),
+                Some("b") if !upright && script.as_deref() == Some("sans-serif") => {
+                    Some(MathStyle::Bold)
+                }
+                _ => None,
+            };
         }
     }
     Lit {
@@ -210,6 +225,7 @@ fn parse_run(e: &Element) -> Lit {
         upright,
         bold,
         script,
+        math_style,
     }
 }
 
@@ -248,6 +264,27 @@ fn lit_latex(lit: &Lit) -> String {
     let text = &lit.text;
     if text.is_empty() {
         return String::new();
+    }
+    if let Some(style) = lit.math_style {
+        if style == MathStyle::Plain && lit.script.is_none() {
+            match text.as_str() {
+                "∆" => return r"\increment".into(),
+                "π" => return r"\uppi".into(),
+                _ => {}
+            }
+        }
+        let command = match (lit.script.as_deref(), style) {
+            (None, MathStyle::Plain) => Some("symup"),
+            (None, MathStyle::Italic) => Some("symit"),
+            (None, MathStyle::Bold) => Some("symbfup"),
+            (None, MathStyle::BoldItalic) => Some("symbfit"),
+            (Some("sans-serif"), MathStyle::Bold) => Some("symbfsfup"),
+            (Some("sans-serif"), MathStyle::BoldItalic) => Some("symbfsfit"),
+            _ => None,
+        };
+        if let Some(command) = command {
+            return format!("\\{command}{{{}}}", glyphs_to_latex(text).trim_end());
+        }
     }
     if let Some(cmd) = lit.script.as_deref().and_then(script_cmd) {
         return format!("\\{cmd}{{{text}}}");
@@ -306,7 +343,14 @@ pub fn ast_to_latex(node: &MNode) -> String {
         MNode::Sqrt(r) => format!("\\sqrt{{{}}}", row_latex(r)),
         MNode::Root(i, r) => format!("\\sqrt[{}]{{{}}}", row_latex(i), row_latex(r)),
         MNode::Nary(n) => {
-            let mut op = format!("\\{} ", reverse(symbols::NARY, &n.op).unwrap_or("int"));
+            // Older writer versions incorrectly encoded the multi-letter
+            // function lim as an n-ary glyph. Keep those documents readable.
+            let command = if n.op == "lim" {
+                "lim"
+            } else {
+                reverse(symbols::NARY, &n.op).unwrap_or("int")
+            };
+            let mut op = format!("\\{command} ");
             if let Some(s) = &n.sub {
                 op.push('_');
                 op.push_str(&arg(s));
@@ -406,6 +450,7 @@ mod tests {
             upright,
             bold,
             script: None,
+            math_style: None,
         }
     }
 

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use tex2word_ir::ConversionReport;
 use tex2word_ooxml::xml::{check_xml_string, Element};
 
-use crate::latex_math::MathError;
+use crate::latex_math::{MathError, SymbolStyleContext};
 use crate::omml;
 
 /// Renders a math snippet to an image: `(bytes, format)` or `None`.
@@ -42,6 +42,10 @@ pub struct MathCascade {
     image_cache: HashMap<(String, bool), Rendered>,
     /// East-Asian font for CJK glyphs inside math (`None` leaves runs untagged)
     pub cjk_font: Option<String>,
+    /// Caller-proven unicode-math settings. Without proof, use TeX defaults
+    /// and diagnose generic bold/sans alphabets once per conversion.
+    pub symbol_styles: Option<SymbolStyleContext>,
+    warned_unproven_symbol_styles: bool,
 }
 
 /// lxml raises `ValueError` while *building* the tree when a string isn't
@@ -88,6 +92,8 @@ impl MathCascade {
             image_renderer,
             image_cache: HashMap::new(),
             cjk_font: None,
+            symbol_styles: None,
+            warned_unproven_symbol_styles: false,
         }
     }
 
@@ -122,11 +128,22 @@ impl MathCascade {
         collapse_align: bool,
         report: &mut ConversionReport,
     ) -> MathResult {
+        if self.symbol_styles.is_none()
+            && !self.warned_unproven_symbol_styles
+            && crate::latex_math::has_generic_symbol_alphabet(latex)
+        {
+            report.warn(
+                "math-symbol-style",
+                "generic unicode-math bold/sans alphabets have no proven project style context; using unicode-math TeX defaults",
+            );
+            self.warned_unproven_symbol_styles = true;
+        }
+        let symbol_styles = self.symbol_styles.unwrap_or_default();
         // 1. direct OMML
         let direct = if display {
-            omml::render_block_lines(latex, collapse_align)
+            omml::render_block_lines_with_symbol_styles(latex, collapse_align, symbol_styles)
         } else {
-            omml::render_inline(latex).map(|e| vec![e])
+            omml::render_inline_with_symbol_styles(latex, symbol_styles).map(|e| vec![e])
         }
         .and_then(|v| {
             for e in &v {
