@@ -148,11 +148,21 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
         ),
         "d" => {
             let pr = find(e, "dPr");
-            MNode::Fenced(
-                chr_val(pr, "begChr", "("),
-                chr_val(pr, "endChr", ")"),
-                children_to_row(find(e, "e"))?,
-            )
+            // A delimiter may contain multiple base arguments. The default
+            // separator is a vertical bar; a present sepChr without val
+            // explicitly removes it (unlike an omitted sepChr).
+            let separator = pr
+                .and_then(|pr| find(pr, "sepChr"))
+                .map_or("|", |separator| separator.get(&mq("val")).unwrap_or(""));
+            let separator = if separator == "│" { "|" } else { separator };
+            let mut body = Row::default();
+            for (index, argument) in e.findall(&mq("e")).into_iter().enumerate() {
+                if index > 0 && !separator.is_empty() {
+                    body.0.push(MNode::Lit(Lit::upright(separator)));
+                }
+                body.0.extend(children_to_row(Some(argument))?.0);
+            }
+            MNode::Fenced(chr_val(pr, "begChr", "("), chr_val(pr, "endChr", ")"), body)
         }
         "limLow" => MNode::LimLow(
             Box::new(flat(find(e, "e"))?),
@@ -639,6 +649,33 @@ mod tests {
                 )),
                 expected,
                 "degree visibility property: {hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_delimiter_keeps_all_arguments_and_its_separator() {
+        for (properties, expected) in [
+            ("", r"\left( a\vert b \right)"),
+            (
+                r#"<m:dPr><m:sepChr m:val=";"/></m:dPr>"#,
+                r"\left( a;b \right)",
+            ),
+            (
+                r#"<m:dPr><m:sepChr m:val=""/></m:dPr>"#,
+                r"\left( ab \right)",
+            ),
+            ("<m:dPr><m:sepChr/></m:dPr>", r"\left( ab \right)"),
+            (
+                r#"<m:dPr><m:sepChr m:val="│"/></m:dPr>"#,
+                r"\left( a\vert b \right)",
+            ),
+        ] {
+            assert_eq!(
+                read_math(&format!(
+                    "<m:d>{properties}<m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:d>"
+                )),
+                expected
             );
         }
     }
