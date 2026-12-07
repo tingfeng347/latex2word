@@ -338,6 +338,17 @@ impl LatexWriter {
         if let Some(a) = truthy(&doc.meta.abstract_) {
             scan(a, &mut feat);
         }
+        for inlines in doc
+            .meta
+            .title
+            .iter()
+            .chain(doc.meta.authors.iter())
+            .chain(doc.meta.date.iter())
+            .chain(doc.meta.affiliations.iter())
+            .chain(doc.meta.keywords.iter())
+        {
+            scan_inlines(inlines, &mut feat);
+        }
         let cls = if self.book { "report" } else { "article" };
         let column_option = if doc.meta.columns == 2 {
             "[twocolumn]"
@@ -1686,6 +1697,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
             Block::Figure(f) => {
                 feat.graphics = true;
                 feat.tikz |= f.source.contains("\\begin{tikzpicture}");
+                scan(&f.blocks, feat);
                 if let Some(caption) = &f.caption {
                     scan_inlines(caption, feat);
                 }
@@ -1703,18 +1715,41 @@ fn scan(blocks: &[Block], feat: &mut Features) {
                 if t.rows.iter().any(|r| r.cells.iter().any(|c| c.rowspan > 1)) {
                     feat.multirow = true;
                 }
-                // the reference scans the cells' *blocks* as inlines, which
-                // matches nothing
+                if let Some(caption) = &t.caption {
+                    scan_inlines(caption, feat);
+                }
+                for cell in t.rows.iter().flat_map(|row| &row.cells) {
+                    scan(&cell.blocks, feat);
+                }
             }
-            Block::Algorithm(_) => feat.algorithm = true,
+            Block::Algorithm(algorithm) => {
+                feat.algorithm = true;
+                for line in &algorithm.lines {
+                    scan_inlines(&line.inlines, feat);
+                }
+                if let Some(caption) = &algorithm.caption {
+                    scan_inlines(caption, feat);
+                }
+            }
             Block::Theorem(t) => {
                 feat.theorem_kinds
                     .insert(theorem_env(&t.kind), t.kind.clone());
+                if let Some(title) = &t.title {
+                    scan_inlines(title, feat);
+                }
                 scan(&t.blocks, feat);
             }
-            Block::Quote(q) => scan(&q.blocks, feat),
+            Block::Quote(q) => {
+                if let Some(title) = &q.title {
+                    scan_inlines(title, feat);
+                }
+                scan(&q.blocks, feat);
+            }
             Block::ItemList(l) => {
                 for item in &l.items {
+                    if let Some(term) = &item.term {
+                        scan_inlines(term, feat);
+                    }
                     scan(&item.blocks, feat);
                 }
             }
@@ -1744,7 +1779,10 @@ fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
             Inline::Image(_) => feat.graphics = true,
             Inline::IndexEntry(_) => feat.index = true,
             Inline::Emphasis(e) => scan_inlines(&e.inlines, feat),
-            Inline::Footnote(f) => scan_inlines(&f.inlines, feat),
+            Inline::Footnote(f) => {
+                scan_inlines(&f.inlines, feat);
+                scan(&f.blocks, feat);
+            }
             Inline::Endnote(e) => scan_inlines(&e.inlines, feat),
             Inline::Colored(c) => scan_inlines(&c.inlines, feat),
             Inline::FontSize(f) => scan_inlines(&f.inlines, feat),
