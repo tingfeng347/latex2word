@@ -80,7 +80,21 @@ fn sub_parser(command: &str) -> Parser {
                 ),
                 opt("csl", &["--csl"], Kind::Value),
                 opt("reference_doc", &["--reference-doc"], Kind::Value),
+                opt("resolved_layout", &["--resolved-layout"], Kind::Value),
                 opt("lang", &["--lang"], Kind::Value),
+                opt("main_font", &["--main-font"], Kind::Value),
+                opt("cjk_main_font", &["--cjk-main-font"], Kind::Value),
+                opt("cjk_sans_font", &["--cjk-sans-font"], Kind::Value),
+                opt("cjk_mono_font", &["--cjk-mono-font"], Kind::Value),
+                opt("mono_font", &["--mono-font"], Kind::Value),
+                Opt {
+                    choices: &["tex", "iso"],
+                    ..opt("math_bold_style", &["--math-bold-style"], Kind::Value)
+                },
+                Opt {
+                    choices: &["upright", "italic"],
+                    ..opt("math_sans_style", &["--math-sans-style"], Kind::Value)
+                },
                 Opt {
                     choices: &["editable", "fidelity", "positioned"],
                     ..opt("mode", &["--mode"], Kind::Value)
@@ -234,10 +248,42 @@ fn cmd_convert(args: &Parsed) -> i32 {
         csl: args.get("csl").map(str::to_string),
         reference_doc: args.get("reference_doc").map(str::to_string),
         language: args.get("lang").map(str::to_string),
-        ..Default::default()
+        main_font: args.get("main_font").map(str::to_string),
+        cjk_main_font: args.get("cjk_main_font").map(str::to_string),
+        cjk_sans_font: args.get("cjk_sans_font").map(str::to_string),
+        cjk_mono_font: args.get("cjk_mono_font").map(str::to_string),
+        mono_font: args.get("mono_font").map(str::to_string),
+        math_bold_style: args.get("math_bold_style").map(str::to_string),
+        math_sans_style: args.get("math_sans_style").map(str::to_string),
+        resolved_layout: args.get("resolved_layout").map(str::to_string),
+        columns_override: args.get("columns").and_then(tex2word::ir::pystr::parse_int),
     };
     let fidelity = args.get("mode") == Some("fidelity");
     let positioned = args.get("mode") == Some("positioned");
+    if (fidelity || positioned)
+        && [
+            &opts.main_font,
+            &opts.cjk_main_font,
+            &opts.cjk_sans_font,
+            &opts.cjk_mono_font,
+            &opts.mono_font,
+        ]
+        .iter()
+        .any(|font| font.is_some())
+    {
+        eprintln!("error: target font options require editable mode");
+        return 2;
+    }
+    if opts.resolved_layout.is_some() && (fidelity || positioned) {
+        eprintln!("error: --resolved-layout requires editable mode");
+        return 2;
+    }
+    if (opts.math_bold_style.is_some() || opts.math_sans_style.is_some())
+        && (fidelity || positioned)
+    {
+        eprintln!("error: math symbol style options require editable mode");
+        return 2;
+    }
     if args.get("fidelity_report").is_some() && !fidelity {
         eprintln!("error: --fidelity-report requires --mode fidelity");
         return 2;
