@@ -1957,11 +1957,10 @@ impl Reader {
     }
 
     fn math_block(&self, p: &Element) -> R<Block> {
-        let latex =
-            match active_find(p, &m("oMathPara")).and_then(|para| active_find(para, &m("oMath"))) {
-                Some(o) => omath(o)?,
-                None => String::new(),
-            };
+        let latex = match active_find(p, &m("oMathPara")) {
+            Some(para) => active_math_latex(para)?.unwrap_or_default(),
+            None => String::new(),
+        };
         Ok(Block::MathBlock(MathBlock {
             latex,
             numbered: false,
@@ -1972,14 +1971,14 @@ impl Reader {
     }
 
     fn numbered_equation(&self, p: &Element) -> R<Option<Block>> {
-        let Some(o) = active_find(p, &m("oMath")) else {
-            return Ok(None);
-        };
         if !instr_text(p).contains("SEQ Equation") {
             return Ok(None);
         }
+        let Some(latex) = active_math_latex(p)? else {
+            return Ok(None);
+        };
         Ok(Some(Block::MathBlock(MathBlock {
-            latex: omath(o)?,
+            latex,
             numbered: true,
             env: "equation".into(),
             label: self.bookmark(p),
@@ -3897,6 +3896,29 @@ fn active_find<'a>(node: &'a Element, target: &str) -> Option<&'a Element> {
     node.children
         .iter()
         .find_map(|child| active_find(child, target))
+}
+
+/// A display paragraph may contain several OfficeMath objects after editing.
+/// Recover all active fragments in order, stopping at each math root so that
+/// nested objects are not counted again. A space keeps TeX control words in
+/// adjacent fragments separate without altering text inside either fragment.
+fn active_math_latex(node: &Element) -> R<Option<String>> {
+    if ["del", "moveFrom", "drawing", "pict", "object"]
+        .iter()
+        .any(|name| node.is(&w(name)))
+    {
+        return Ok(None);
+    }
+    if node.is(&m("oMath")) {
+        return omath(node).map(Some);
+    }
+    let mut fragments = Vec::new();
+    for child in &node.children {
+        if let Some(latex) = active_math_latex(child)? {
+            fragments.push(latex);
+        }
+    }
+    Ok((!fragments.is_empty()).then(|| fragments.join(" ")))
 }
 
 fn toc_block(p: &Element) -> Option<Block> {

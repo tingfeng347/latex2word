@@ -122,6 +122,49 @@ fn native_normal_text_and_root_visibility_edits_are_applied() {
 }
 
 #[test]
+fn every_active_formula_fragment_in_a_display_is_recovered() {
+    for equation in [
+        r"\[y=2\]",
+        r"\begin{equation}\label{eq:fragments}y=2\end{equation}",
+    ] {
+        let source = format!(
+            r"\documentclass{{article}}\begin{{document}}Before.{equation}After.\end{{document}}"
+        );
+        let converted = convert_source(&source, ".", &ConvertOptions::default()).unwrap();
+        let archive = Archive::new(&converted.docx).unwrap();
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                    let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                    let end = xml.find("</m:oMath>").unwrap();
+                    let fragments = r#"<m:r><m:t>y=9</m:t></m:r></m:oMath><w:del w:id="900"><m:oMath><m:r><m:t>STALE</m:t></m:r></m:oMath></w:del><w:ins w:id="901"><m:oMath><m:r><m:t>+z=8</m:t></m:r></m:oMath></w:ins><m:oMath><m:r><m:t>+t=7</m:t></m:r>"#;
+                    format!("{}{}{}", &xml[..start], fragments, &xml[end..]).into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let edited = zip::write(&members);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in ["y=9", "+z=8", "+t=7", "Before.", "After."] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        for stale in ["y=2", "STALE"] {
+            assert!(!latex.contains(stale), "revived {stale}: {latex}");
+        }
+        if equation.contains("label") {
+            assert!(latex.contains(r"\label{eq:fragments}"), "{latex}");
+        }
+    }
+}
+
+#[test]
 fn display_native_math_edit_preserves_source_numbering_and_label() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:owned}y=2\end{equation}After.\end{document}",
