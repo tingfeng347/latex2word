@@ -1,0 +1,2200 @@
+{
+  "schema_version": 1,
+  "corpus_id": "holdout-v4",
+  "frozen_at": "2026-11-29T07:20:12.042362+00:00",
+  "frozen_before_first_conversion": true,
+  "debug_modified": false,
+  "selection_policy": {
+    "fixed_candidate_order": [
+      {
+        "fixed_priority": 1,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/moderncv/template.tex"
+      },
+      {
+        "fixed_priority": 2,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-template.tex"
+      },
+      {
+        "fixed_priority": 3,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/svjour3/template.tex"
+      },
+      {
+        "fixed_priority": 4,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl.tex"
+      },
+      {
+        "fixed_priority": 5,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/amscls/sample-a.tex"
+      }
+    ],
+    "rule_record": "output/local-product/repair-cycle-5/new-holdout-preparation/selection-rule.json",
+    "rule_sha256": "d6dc111409ad670557ca9a8d28c15877193bb1f06e25304ad9719a1669a66a5b",
+    "rule_recorded_before_candidate_existence_checks_or_source_reads": true,
+    "planned_cases": 3,
+    "actual_cases": 2,
+    "actual_distinct_document_classes": 2,
+    "shortfall": 1,
+    "availability": [
+      {
+        "fixed_priority": 1,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/moderncv/template.tex",
+        "exact_main_exists": true,
+        "selected": false,
+        "status": "prior-exposed",
+        "reason": "Same original moderncv template main SHA and project was evaluated in holdout-v3; prior metadata-only description is superseded by ledger evidence.",
+        "main_sha256": "debec8fefced6de5629ba01c43c67aae5724929dcdc82186a6c88d875cbf677d",
+        "prior_input_tree_sha256": "366226b2771345a7bab3157be7a6ab9a85da8cc1d726e034d45f73050a472b2a",
+        "first_recorded_evaluation_at": "2026-11-28T15:26:46.358026+00:00"
+      },
+      {
+        "fixed_priority": 2,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-template.tex",
+        "exact_main_exists": true,
+        "selected": true,
+        "status": "selected-static-feasible-not-compile-proven",
+        "reason": "First remaining eligible original class in pre-recorded order."
+      },
+      {
+        "fixed_priority": 3,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/svjour3/template.tex",
+        "exact_main_exists": false,
+        "selected": false,
+        "status": "missing-main",
+        "reason": "Exact requested installed main path absent; no substitute filename or location permitted."
+      },
+      {
+        "fixed_priority": 4,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl.tex",
+        "exact_main_exists": true,
+        "selected": true,
+        "status": "selected-static-feasible-not-compile-proven",
+        "reason": "First remaining eligible original class in pre-recorded order."
+      },
+      {
+        "fixed_priority": 5,
+        "installed_main": "/usr/local/texlive/2026/texmf-dist/doc/latex/amscls/sample-a.tex",
+        "exact_main_exists": false,
+        "selected": false,
+        "status": "missing-main",
+        "reason": "Exact requested installed main path absent; no substitute filename or location permitted."
+      }
+    ],
+    "selection_based_on_compilation_or_conversion_output": false,
+    "reference_compilation_before_freeze": false,
+    "conversion_before_freeze": false,
+    "source_modification_allowed": false,
+    "fallback_after_execution_failure_allowed": false,
+    "missing_or_ineligible_rules": [
+      "Record absent exact main path as missing-main and do not invent case-insensitive alternate locations.",
+      "Record already-evaluated exact original main/source project as prior-exposed; changing packaging to obtain a new tree hash cannot restore freshness.",
+      "Record unresolved active local source/image/bibliography dependencies, missing declared installed class/bst, unsupported engine, symlinks/nonregular entries, unequal-name collisions or resource-limit excess as ineligible with evidence; do not edit, trim or silently remove inputs.",
+      "Keep all rejected candidates and reasons in manifest selection_policy.availability; report fewer than three if necessary.",
+      "Runtime/transitive TeX dependency completeness remains unknown without compilation; no compilation may occur during preparation."
+    ],
+    "resource_limits": {
+      "maximum_project_bytes": 10485760,
+      "maximum_project_files": 10000
+    },
+    "copy_policy": "Reuse v3 full-directory byte-copy planner. Copy complete installed doc, class/runtime and bst roots; additionally complete IEEE bib root and installed LPPL reference. Preserve original PDF assets opaquely. Never prune main/siblings/assets or repair input."
+  },
+  "contamination_policy": {
+    "absolute_historical_unseen_claim": false,
+    "scope": "Only no compilation/conversion/debugging by this preparation before freeze; model/person historical familiarity is unknown.",
+    "moderncv_metadata_listing_and_subsequent_actual_exposure_both_disclosed": true,
+    "ieee_prior_package_and_sibling_overlap_disclosed": true,
+    "first_conversion_record": "corpus/exposure-ledger.json",
+    "exposure_ledger_written_by_preparation": false,
+    "selected_tree_match_count_before_freeze": 0,
+    "ledger_before": {
+      "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/exposure-ledger.json",
+      "sha256": "98d4ec00490b361802c7aeb8e05baa30b69c4d8e8270e9c6cbf9606b2c665c14"
+    },
+    "ledger_at_freeze": {
+      "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/exposure-ledger.json",
+      "sha256": "98d4ec00490b361802c7aeb8e05baa30b69c4d8e8270e9c6cbf9606b2c665c14"
+    },
+    "ledger_may_change_by_root_serial_old_regression": true,
+    "run_only_from_isolated_copy": true,
+    "subsequent_runs": "Root owns serialized first evaluation and exposure registration. Later runs are retests; no lost or failed case may be silently removed."
+  },
+  "preparation_tools": {
+    "reused_v3_freezer": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/holdout-v3-preparation/prepare.py",
+    "reused_v3_freezer_sha256": "a9e289f8e95e349d2d114b9d4dfcef36ab267bdff9fd7573e5ca754f627ed852",
+    "pipeline_module_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/scripts/project_pipeline.py",
+    "pipeline_module_sha256": "66f55d9eee36158e742b9205eed672631d01b45e360cf70582805c9c8d13cf19",
+    "operations_used": [
+      "v3.plan_copy",
+      "v3.package",
+      "pipeline.snapshot",
+      "pipeline.validate_manifest"
+    ],
+    "compile_convert_batch_or_ledger_mutation_functions_invoked": false,
+    "preparation_script": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/new-holdout-preparation/prepare.py",
+    "preparation_script_sha256": "e26ee811c14255dc692dabf87a270dce77aaa38cbbb6600b2bbbc4f9ddba950b"
+  },
+  "environment": {
+    "texlive_root": "/usr/local/texlive/2026",
+    "package_database": "/usr/local/texlive/2026/tlpkg/texlive.tlpdb",
+    "package_database_sha256": "ca39e6791582be6bc55d34c5f82e72e1d2f97bffade5e892e7f0e537783d81d2",
+    "engine_paths": {
+      "pdflatex": "/Library/TeX/texbin/pdflatex",
+      "xelatex": "/Library/TeX/texbin/xelatex",
+      "lualatex": "/Library/TeX/texbin/lualatex"
+    },
+    "all_transitive_dependencies_and_fonts_verified": false
+  },
+  "limitations": [
+    "Only two fresh selected cases exist under the stated five candidates: moderncv already evaluated; exact svjour3 and amscls main paths missing. No third case invented.",
+    "Static lookup and explicit conditional inspection do not establish successful compilation or complete transitive/font closure.",
+    "CAS optional charis and legacy l3regex are absent and have documented conditional fallbacks; IEEE optional commercial comsoc font alternatives are absent, while selected journal mode does not request comsoc.",
+    "CAS largely empty template remains empty; IEEE journal skeleton remains unchanged. Coverage is limited to these originals.",
+    "IEEE class/package and copied bare_conf sibling overlap prior exposed corpus; selected journal main differs. Absolute historical unseen status remains unknown.",
+    "All distributed PDFs remain opaque copied originals, never rendered or used as reference truth.",
+    "No TeX compilation, converter, batch, GUI, package installation or exposure-ledger write occurred in preparation."
+  ],
+  "cases": [
+    {
+      "id": "cas-sc-template",
+      "document_class": "cas-sc",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "single-column-journal-template",
+        "frontmatter",
+        "placeholder-title-and-authors",
+        "abstract",
+        "highlights",
+        "empty-figure",
+        "empty-table",
+        "bibtex"
+      ],
+      "project_path": "corpus/holdout-v4/projects/cas-sc-template",
+      "main": "cas-sc-template.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "unmodified-texlive-installed-example-snapshot",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-template.tex",
+        "package": {
+          "name": "els-cas-templates",
+          "dependencies": [],
+          "revision": "71189",
+          "catalogue-license": "lppl",
+          "catalogue-version": "2.4"
+        },
+        "texlive_version": "2026",
+        "class_metadata": {
+          "file": "cas-sc.cls",
+          "version": "2.4",
+          "date": "2024/05/04",
+          "evidence": "cas-sc.cls:18-25",
+          "sha256": "5030545ed09c770afa31004817bf8626ca7f311cf795e6c2825ecae113bb42e9"
+        },
+        "license": "Primary selected template/class/common/bst notices: LPPL-1.3c-or-later; sibling cas-dc and README have LPPL-1.2-or-later notices, preserved verbatim.",
+        "license_evidence": [
+          "cas-sc-template.tex:1-16",
+          "cas-sc.cls:1-16",
+          "cas-common.sty:1-16",
+          "cas-model2-names.bst:1-15",
+          "manifest.txt:1-18",
+          "README:34-39",
+          "licenses/lppl-current.txt (installed current reference text)"
+        ],
+        "complete_source_directories": [
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates",
+            "destination": "",
+            "file_count": 20,
+            "bytes": 3630479,
+            "all_files_copied": true
+          },
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates",
+            "destination": "",
+            "file_count": 9,
+            "bytes": 124394,
+            "all_files_copied": true
+          },
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/els-cas-templates",
+            "destination": "",
+            "file_count": 1,
+            "bytes": 31802,
+            "all_files_copied": true
+          }
+        ],
+        "original_files": [
+          {
+            "path": "README",
+            "sha256": "d1e082d558435c263a24fa62f36e9f25a6189cfa63373036f74d404847125b4b",
+            "size": 1821,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/README",
+                "sha256": "d1e082d558435c263a24fa62f36e9f25a6189cfa63373036f74d404847125b4b",
+                "size": 1821,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-common.sty",
+            "sha256": "e95a01f4b33531d01ade231669fcc1e42f52193dddcb22ead5b63240eb952f8f",
+            "size": 76688,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/cas-common.sty",
+                "sha256": "e95a01f4b33531d01ade231669fcc1e42f52193dddcb22ead5b63240eb952f8f",
+                "size": 76688,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-dc-sample.pdf",
+            "sha256": "7c2a4ad5d7eaceee2553d0dd8151006c9a4f7194e8af2ebe360069266b0ea073",
+            "size": 909164,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-dc-sample.pdf",
+                "sha256": "7c2a4ad5d7eaceee2553d0dd8151006c9a4f7194e8af2ebe360069266b0ea073",
+                "size": 909164,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-dc-sample.tex",
+            "sha256": "64a7cc47a85800c72c7322a90d7de757b2619d3a5b5fb2ffdb9efc4faed69256",
+            "size": 15846,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-dc-sample.tex",
+                "sha256": "64a7cc47a85800c72c7322a90d7de757b2619d3a5b5fb2ffdb9efc4faed69256",
+                "size": 15846,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-dc-template.tex",
+            "sha256": "9254a386abf657baaa296579de1094be7c17dc2bc21d706fcc06fda4149affb2",
+            "size": 4886,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-dc-template.tex",
+                "sha256": "9254a386abf657baaa296579de1094be7c17dc2bc21d706fcc06fda4149affb2",
+                "size": 4886,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-dc.cls",
+            "sha256": "9f7dd6cfc91f7ce52d0db29579894662e1dd8ae96d42cf18d6d0c697e42464f5",
+            "size": 4395,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/cas-dc.cls",
+                "sha256": "9f7dd6cfc91f7ce52d0db29579894662e1dd8ae96d42cf18d6d0c697e42464f5",
+                "size": 4395,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-model2-names.bst",
+            "sha256": "6f6204eb7670d762042ab363c2d05cf87196052bfbdf6dbee51a1327a8ce479a",
+            "size": 31802,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/els-cas-templates/cas-model2-names.bst",
+                "sha256": "6f6204eb7670d762042ab363c2d05cf87196052bfbdf6dbee51a1327a8ce479a",
+                "size": 31802,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-refs.bib",
+            "sha256": "98cb7d39d1f7b30adad6fc0e40e65ba735d622dd84d9e29304be591e253bbcd7",
+            "size": 8297,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-refs.bib",
+                "sha256": "98cb7d39d1f7b30adad6fc0e40e65ba735d622dd84d9e29304be591e253bbcd7",
+                "size": 8297,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-sc-sample.pdf",
+            "sha256": "b20a601d0672507d87dbef01777a38180386993cf62b82b2d55a12ad59de603c",
+            "size": 956878,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-sample.pdf",
+                "sha256": "b20a601d0672507d87dbef01777a38180386993cf62b82b2d55a12ad59de603c",
+                "size": 956878,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-sc-sample.tex",
+            "sha256": "400ac2b2944352993ffcdd37625560b885f843e625db64bd28a2d45e1d2308c9",
+            "size": 15543,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-sample.tex",
+                "sha256": "400ac2b2944352993ffcdd37625560b885f843e625db64bd28a2d45e1d2308c9",
+                "size": 15543,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-sc-template.tex",
+            "sha256": "b8f0544e4cf20d62c46db2228c0667df47d118d868b1505af675d8b02152bcc4",
+            "size": 4874,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/cas-sc-template.tex",
+                "sha256": "b8f0544e4cf20d62c46db2228c0667df47d118d868b1505af675d8b02152bcc4",
+                "size": 4874,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "cas-sc.cls",
+            "sha256": "5030545ed09c770afa31004817bf8626ca7f311cf795e6c2825ecae113bb42e9",
+            "size": 4410,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/cas-sc.cls",
+                "sha256": "5030545ed09c770afa31004817bf8626ca7f311cf795e6c2825ecae113bb42e9",
+                "size": 4410,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/dc-sample.pdf",
+            "sha256": "2faf2aca81de53b94cfd08a4e76df4054ad2a5c47eb337aa122fdefc86f14b23",
+            "size": 159627,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/dc-sample.pdf",
+                "sha256": "2faf2aca81de53b94cfd08a4e76df4054ad2a5c47eb337aa122fdefc86f14b23",
+                "size": 159627,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/elsdoc-cas.pdf",
+            "sha256": "3f4dc78eac0a3e99d13d346e1bd5a2bcbb4ed070a1086642b692b9fc3c040a3c",
+            "size": 430989,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/elsdoc-cas.pdf",
+                "sha256": "3f4dc78eac0a3e99d13d346e1bd5a2bcbb4ed070a1086642b692b9fc3c040a3c",
+                "size": 430989,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/elsdoc-cas.tex",
+            "sha256": "a543792e750388223189c372d62aa5e619a8f03366ff99cb5280dcccf183159d",
+            "size": 18510,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/elsdoc-cas.tex",
+                "sha256": "a543792e750388223189c372d62aa5e619a8f03366ff99cb5280dcccf183159d",
+                "size": 18510,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/glyphtounicode.tex",
+            "sha256": "9825b6a73bdd5f0690f56918d6b902d4c51bf422c2c230e7fc425c1a6bc67d91",
+            "size": 216092,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/glyphtounicode.tex",
+                "sha256": "9825b6a73bdd5f0690f56918d6b902d4c51bf422c2c230e7fc425c1a6bc67d91",
+                "size": 216092,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/makefile",
+            "sha256": "e536911cd675a8ee0bf05c9342a72b591137d2a069c9af7541644349902f7fca",
+            "size": 570,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/makefile",
+                "sha256": "e536911cd675a8ee0bf05c9342a72b591137d2a069c9af7541644349902f7fca",
+                "size": 570,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/pdfwidgets.sty",
+            "sha256": "66cd205e53d9dd28960c820108d4bd8eab86e25cf626ec65ec413367fce75086",
+            "size": 12495,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/pdfwidgets.sty",
+                "sha256": "66cd205e53d9dd28960c820108d4bd8eab86e25cf626ec65ec413367fce75086",
+                "size": 12495,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/rvdtx.sty",
+            "sha256": "09d9aefae169feacc2325fc7f3857437c3fdcc2cc7be23488d94bf52368b60d8",
+            "size": 14015,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/rvdtx.sty",
+                "sha256": "09d9aefae169feacc2325fc7f3857437c3fdcc2cc7be23488d94bf52368b60d8",
+                "size": 14015,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "doc/sc-sample.pdf",
+            "sha256": "edecfd47a04ec0097667d7ad1f210315ed622c7488f29e4bd99c3135b505486e",
+            "size": 165955,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/doc/sc-sample.pdf",
+                "sha256": "edecfd47a04ec0097667d7ad1f210315ed622c7488f29e4bd99c3135b505486e",
+                "size": 165955,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "figs/cas-grabs.pdf",
+            "sha256": "3017f5ee9b2e22a5f0bae970ecce5893b772330698b5dcadc2fd29a7b0ffd5df",
+            "size": 8354,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/figs/cas-grabs.pdf",
+                "sha256": "3017f5ee9b2e22a5f0bae970ecce5893b772330698b5dcadc2fd29a7b0ffd5df",
+                "size": 8354,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "figs/cas-munnar-2024.jpg",
+            "sha256": "5dcebb846c7a1501ec943a2bbf5949d7b967c980dc17b3a1437f47e637341170",
+            "size": 681950,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/figs/cas-munnar-2024.jpg",
+                "sha256": "5dcebb846c7a1501ec943a2bbf5949d7b967c980dc17b3a1437f47e637341170",
+                "size": 681950,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "figs/cas-pic1.pdf",
+            "sha256": "468f19f8960ca98b684a575c2176eabc70317c3805246ceb08763db8024ee893",
+            "size": 2546,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/figs/cas-pic1.pdf",
+                "sha256": "468f19f8960ca98b684a575c2176eabc70317c3805246ceb08763db8024ee893",
+                "size": 2546,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "licenses/lppl-current.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt",
+                "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+                "size": 19040,
+                "role": "original-asset-or-license"
+              }
+            ]
+          },
+          {
+            "path": "manifest.txt",
+            "sha256": "a73f1a2366697c58c23ca2b5d6189a86631a6a8a849d3993ca7f330b08a1c671",
+            "size": 2067,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/els-cas-templates/manifest.txt",
+                "sha256": "a73f1a2366697c58c23ca2b5d6189a86631a6a8a849d3993ca7f330b08a1c671",
+                "size": 2067,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-email.jpeg",
+            "sha256": "51cadbff5919f51f76f6f9238b18c9b5d512ea9234cb6d7fef7b53d9767fa845",
+            "size": 8764,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-email.jpeg",
+                "sha256": "51cadbff5919f51f76f6f9238b18c9b5d512ea9234cb6d7fef7b53d9767fa845",
+                "size": 8764,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-facebook.jpeg",
+            "sha256": "ee892a2efc41325af58c7aa5c9356249d68524e796ed2e2da391652a9d2e4294",
+            "size": 3676,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-facebook.jpeg",
+                "sha256": "ee892a2efc41325af58c7aa5c9356249d68524e796ed2e2da391652a9d2e4294",
+                "size": 3676,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-gplus.jpeg",
+            "sha256": "7a903863812ac3b33d64c5f774ea549793d2657880874ca6e7d4243f5a51516b",
+            "size": 7946,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-gplus.jpeg",
+                "sha256": "7a903863812ac3b33d64c5f774ea549793d2657880874ca6e7d4243f5a51516b",
+                "size": 7946,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-linkedin.jpeg",
+            "sha256": "3fa7b9ead03ed5d1976316aa1d69157eeeaefae04fab568a4d704185755f7f9f",
+            "size": 6124,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-linkedin.jpeg",
+                "sha256": "3fa7b9ead03ed5d1976316aa1d69157eeeaefae04fab568a4d704185755f7f9f",
+                "size": 6124,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-twitter.jpeg",
+            "sha256": "bf2765da8cc4cc58fef109fd0f864b4fc39d7ba8e8040c8633542076ccdc91ef",
+            "size": 4655,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-twitter.jpeg",
+                "sha256": "bf2765da8cc4cc58fef109fd0f864b4fc39d7ba8e8040c8633542076ccdc91ef",
+                "size": 4655,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "thumbnails/cas-url.jpeg",
+            "sha256": "66e3c16ef98e082d61397c9644ccae92c227bae49fd7eba5bcad4a6623fd67d5",
+            "size": 7736,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/els-cas-templates/thumbnails/cas-url.jpeg",
+                "sha256": "66e3c16ef98e082d61397c9644ccae92c227bae49fd7eba5bcad4a6623fd67d5",
+                "size": 7736,
+                "role": "complete-directory-copy"
+              }
+            ]
+          }
+        ],
+        "upstream_byte_identity_verified": false,
+        "claim_scope": "Exact bytes from the local installed snapshot only; no remote upstream or latest-version assertion."
+      },
+      "selection": {
+        "fixed_priority": 2,
+        "rule_record": "output/local-product/repair-cycle-5/new-holdout-preparation/selection-rule.json",
+        "rule_sha256": "d6dc111409ad670557ca9a8d28c15877193bb1f06e25304ad9719a1669a66a5b",
+        "selection_review_only": true,
+        "coverage_note": "Original largely empty submission template, including empty frontmatter, figure and table, is retained; this is not a finished research article.",
+        "engine_reason": "Fixed from ASCII original template, cas-sc class pdfproducer pdfTeX declaration, and original bundle README pdflatex workflow. No execution-based engine repair.",
+        "size_policy": {
+          "maximum_project_bytes": 10485760,
+          "maximum_project_files": 10000,
+          "actual_project_bytes": 3805715,
+          "actual_project_files": 31,
+          "within_limit": true,
+          "over_limit_action": "Report unchanged whole copy; never trim or select based on execution.",
+          "source_unchanged": true
+        }
+      },
+      "input_encoding": "utf-8 (main is ASCII subset; original bytes retained)",
+      "dependency_review": {
+        "method": "Uncommented lexical main/class/common declarations plus read-only kpsewhich and static conditional inspection; no TeX execution.",
+        "direct_declarations": [
+          {
+            "declared_in": "cas-sc-template.tex",
+            "line": 20,
+            "kind": "class",
+            "filename": "cas-sc.cls",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/cas-sc.cls",
+            "sha256": "5030545ed09c770afa31004817bf8626ca7f311cf795e6c2825ecae113bb42e9",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-sc-template.tex",
+            "line": 29,
+            "kind": "package",
+            "filename": "natbib.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/natbib/natbib.sty",
+            "sha256": "d9b0f6ed58f5c260d2df9435b97da23ca326e3596db8ef0681bbff7a14343603",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc-template.tex",
+            "line": 235,
+            "kind": "bibliography-style",
+            "filename": "cas-model2-names.bst",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/cas-model2-names.bst",
+            "sha256": "6f6204eb7670d762042ab363c2d05cf87196052bfbdf6dbee51a1327a8ce479a",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-sc-template.tex",
+            "line": 238,
+            "kind": "bibliography",
+            "filename": "cas-refs.bib",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/cas-refs.bib",
+            "sha256": "98cb7d39d1f7b30adad6fc0e40e65ba735d622dd84d9e29304be591e253bbcd7",
+            "bundled": true
+          }
+        ],
+        "runtime_class_lexical_declarations": [
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 54,
+            "kind": "class",
+            "filename": "article.cls",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls",
+            "sha256": "f9c8770a909e5b6526eb72284e457cd379b9bedbf3b508a96bd7f922d4cb24ec",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 56,
+            "kind": "package",
+            "filename": "graphicx.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 57,
+            "kind": "package",
+            "filename": "amsmath.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsmath/amsmath.sty",
+            "sha256": "4c0bfd7d67ea18214810a21244f8426da40d04af5bb90ed201b85cc5e211d321",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 57,
+            "kind": "package",
+            "filename": "amsfonts.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsfonts/amsfonts.sty",
+            "sha256": "dab8b0e621267acfd89736cf97bdcc02647c545c0719c4997be8a7d1bf98f9c3",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 57,
+            "kind": "package",
+            "filename": "amssymb.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsfonts/amssymb.sty",
+            "sha256": "70838b061b56569dd3ed9f339b1bdd1c78ba185de49f27ceae331c97f48b5986",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 60,
+            "kind": "package",
+            "filename": "expl3.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/l3kernel/expl3.sty",
+            "sha256": "5d07bdcf246af2e85f4d6e64a0889e18ce1bb75a3c7e2af936f7222bbac75d05",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 60,
+            "kind": "package",
+            "filename": "xparse.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/l3packages/xparse/xparse.sty",
+            "sha256": "0280c6a086e4fc115c66589db0c5883a3e2eded2e2e2bfdd73d947a5b8092933",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 61,
+            "kind": "package",
+            "filename": "l3regex.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "cas-sc.cls:61 only requests this compatibility package if regex_match:nnTF is undefined; installed l3kernel/expl3-code.tex defines regex_match:nnTF at line 39245. No TeX condition execution claimed.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 62,
+            "kind": "package",
+            "filename": "etoolbox.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/etoolbox/etoolbox.sty",
+            "sha256": "e48026fcea59b4906d1fd47bde658cb5caf0a7928c45a45ea563b18d5b40ebd4",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "booktabs.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/booktabs/booktabs.sty",
+            "sha256": "3fe694a5406f84847143e56ba1841385364277cfe7694a9f4bc0072ca8656abc",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "makecell.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/makecell/makecell.sty",
+            "sha256": "5ce64b479147c0c5a165013287d4eca4632b36016b495c05afb23aa2912d1184",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "multirow.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/multirow/multirow.sty",
+            "sha256": "1ad428e46dc0b736132d2c6e87eccbf0947091ca7581733165cfee765cd0992c",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "array.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/array.sty",
+            "sha256": "537013de60c6606caecfc2eee9b81cd95f093ebb0f99b43277775073f00d9160",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "colortbl.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/colortbl/colortbl.sty",
+            "sha256": "c7fd4b74cc19b9a5b55e287a08cd8c1d68ff67940fd26c0a1badcaafc39c1b6b",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "dcolumn.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/dcolumn.sty",
+            "sha256": "c0683ee5a204ba30cffe0ab595a002d591950cc4570bef3e686901b7c355b2d6",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 63,
+            "kind": "package",
+            "filename": "stfloats.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/sttools/stfloats.sty",
+            "sha256": "c7103528ae9965d61de38876dfe8a75c6724cab6e14120cd389304ce0d1e1abb",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 64,
+            "kind": "package",
+            "filename": "xspace.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/xspace.sty",
+            "sha256": "bfc949a20455e2c74b3179e795cdcaf4573d155e21e7733fb26ba46199bd412a",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 64,
+            "kind": "package",
+            "filename": "xstring.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/xstring/xstring.sty",
+            "sha256": "6b2fdbe2c3a1f873a6c19fc8da67001e269580be2827040b152cc59216b022c4",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 64,
+            "kind": "package",
+            "filename": "footmisc.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/footmisc/footmisc.sty",
+            "sha256": "27ff1a961099c4e24e8b5793ea2f4c2bbc6140b6bcb99ae78024cbdfdf7e5ffd",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 65,
+            "kind": "package",
+            "filename": "xcolor.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xcolor/xcolor.sty",
+            "sha256": "478888f8e8f00345fd645b6cdd6fa7db1e9efdd6f585b25c89bb3665d9029295",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 67,
+            "kind": "package",
+            "filename": "setspace.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/setspace/setspace.sty",
+            "sha256": "40037cd787ed53ada6be53a814203a37d0c00616e2894ec34675f1817543d8f8",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 69,
+            "kind": "package",
+            "filename": "hyperref.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperref/hyperref.sty",
+            "sha256": "16f517b35f656dc26b6917f2bbb31e3af0ccd734806b1ce0ba70efc3e7ffb41c",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 92,
+            "kind": "package",
+            "filename": "cas-common.sty",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/cas-common.sty",
+            "sha256": "e95a01f4b33531d01ade231669fcc1e42f52193dddcb22ead5b63240eb952f8f",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 144,
+            "kind": "package",
+            "filename": "fontenc.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/fontenc.sty",
+            "sha256": "9ac0a88ddda40526aa1ec403c27a6325d3723c14fa9f02918011a79f93a72ef0",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 150,
+            "kind": "package",
+            "filename": "stix.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/stix/stix.sty",
+            "sha256": "f60abef8b4952f2853b42fce53f291f60aab614fef8f1b684a7d4379dac969b5",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 151,
+            "kind": "package",
+            "filename": "charis.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "cas-sc.cls:146-159 checks stix/charis existence and has an explicit stix-only fallback; charis is not an unconditional required dependency.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 153,
+            "kind": "package",
+            "filename": "stix.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/stix/stix.sty",
+            "sha256": "f60abef8b4952f2853b42fce53f291f60aab614fef8f1b684a7d4379dac969b5",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 163,
+            "kind": "package",
+            "filename": "inconsolata.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/inconsolata/inconsolata.sty",
+            "sha256": "81cfae8190f565482d685d850eb0d975bdfeb454b15f2952583f6d542ca9c0b1",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 172,
+            "kind": "package",
+            "filename": "geometry.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/geometry/geometry.sty",
+            "sha256": "d541ce56a3f45e2462be958ec62a50404213f26b241c7d7ad3e812685d38f5d8",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 1500,
+            "kind": "package",
+            "filename": "moreverb.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/moreverb/moreverb.sty",
+            "sha256": "a9ad25a38b5f80284c3095eb8d7037f8e2a0c2be5ff2d14c881a1805eaab74b2",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 2264,
+            "kind": "package",
+            "filename": "wrapfig.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/wrapfig/wrapfig.sty",
+            "sha256": "4695b760c84ded2507b1ddc33e15e299c718f9a556cd330983f0a000f0d10de7",
+            "bundled": false
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 386,
+            "kind": "image",
+            "filename": "thumbnails/cas-email.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-email.jpeg",
+            "sha256": "51cadbff5919f51f76f6f9238b18c9b5d512ea9234cb6d7fef7b53d9767fa845",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 404,
+            "kind": "image",
+            "filename": "thumbnails/cas-url.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-url.jpeg",
+            "sha256": "66e3c16ef98e082d61397c9644ccae92c227bae49fd7eba5bcad4a6623fd67d5",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 843,
+            "kind": "image",
+            "filename": "thumbnails/cas-facebook.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-facebook.jpeg",
+            "sha256": "ee892a2efc41325af58c7aa5c9356249d68524e796ed2e2da391652a9d2e4294",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 857,
+            "kind": "image",
+            "filename": "thumbnails/cas-twitter.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-twitter.jpeg",
+            "sha256": "bf2765da8cc4cc58fef109fd0f864b4fc39d7ba8e8040c8633542076ccdc91ef",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 871,
+            "kind": "image",
+            "filename": "thumbnails/cas-gplus.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-gplus.jpeg",
+            "sha256": "7a903863812ac3b33d64c5f774ea549793d2657880874ca6e7d4243f5a51516b",
+            "bundled": true
+          },
+          {
+            "declared_in": "cas-common.sty",
+            "line": 885,
+            "kind": "image",
+            "filename": "thumbnails/cas-linkedin.jpeg",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/cas-sc-template/thumbnails/cas-linkedin.jpeg",
+            "sha256": "3fa7b9ead03ed5d1976316aa1d69157eeeaefae04fab568a4d704185755f7f9f",
+            "bundled": true
+          }
+        ],
+        "all_main_direct_dependencies_resolved": true,
+        "missing_optional_conditional_declarations": [
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 61,
+            "kind": "package",
+            "filename": "l3regex.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "cas-sc.cls:61 only requests this compatibility package if regex_match:nnTF is undefined; installed l3kernel/expl3-code.tex defines regex_match:nnTF at line 39245. No TeX condition execution claimed.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "cas-sc.cls",
+            "line": 151,
+            "kind": "package",
+            "filename": "charis.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "cas-sc.cls:146-159 checks stix/charis existence and has an explicit stix-only fallback; charis is not an unconditional required dependency.",
+            "unconditional_required": false
+          }
+        ],
+        "required_original_assets": [
+          "cas-refs.bib",
+          "thumbnails/cas-email.jpeg",
+          "thumbnails/cas-url.jpeg"
+        ],
+        "all_transitive_dependencies_and_fonts_verified": false,
+        "compilable_project_status": "Static assembly appears feasible; actual compilation, transitive macros/fonts and generated-file closure remain unknown until root first frozen batch.",
+        "runtime_dependency_closure": "unknown; every later execution failure must remain in denominator"
+      },
+      "distributed_pdfs": {
+        "copied_as_opaque_original_files": true,
+        "viewed_rendered_or_text_extracted": false,
+        "used_as_reference_pdf": false
+      },
+      "exposure": {
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "source_read_during_preparation": true,
+        "reference_compiled_before_freeze": false,
+        "converted_before_freeze": false,
+        "absolute_historical_unseen_claim": false,
+        "claim_scope": "Only this cycle-5 preparation did not compile/convert/debug before freeze; absolute historical unseen status is unknown.",
+        "candidate_main_first_read_boundary": "2026-11-29T07:15:41.591122+00:00",
+        "prior_ledger_tree_matches_at_freeze": 0,
+        "main_sha256": "b8f0544e4cf20d62c46db2228c0667df47d118d868b1505af675d8b02152bcc4",
+        "main_matches_prior_corpus_main": false,
+        "shared_original_file_hashes_with_prior_corpora": 2,
+        "prior_overlap_note": "The different elsarticle class/template in v3 shares Elsevier publisher provenance; selected main and cas-sc project were not found in prior corpus snapshots or evaluation ledger."
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README",
+            "sha256": "d1e082d558435c263a24fa62f36e9f25a6189cfa63373036f74d404847125b4b",
+            "size": 1821
+          },
+          {
+            "path": "cas-common.sty",
+            "sha256": "e95a01f4b33531d01ade231669fcc1e42f52193dddcb22ead5b63240eb952f8f",
+            "size": 76688
+          },
+          {
+            "path": "cas-dc-sample.pdf",
+            "sha256": "7c2a4ad5d7eaceee2553d0dd8151006c9a4f7194e8af2ebe360069266b0ea073",
+            "size": 909164
+          },
+          {
+            "path": "cas-dc-sample.tex",
+            "sha256": "64a7cc47a85800c72c7322a90d7de757b2619d3a5b5fb2ffdb9efc4faed69256",
+            "size": 15846
+          },
+          {
+            "path": "cas-dc-template.tex",
+            "sha256": "9254a386abf657baaa296579de1094be7c17dc2bc21d706fcc06fda4149affb2",
+            "size": 4886
+          },
+          {
+            "path": "cas-dc.cls",
+            "sha256": "9f7dd6cfc91f7ce52d0db29579894662e1dd8ae96d42cf18d6d0c697e42464f5",
+            "size": 4395
+          },
+          {
+            "path": "cas-model2-names.bst",
+            "sha256": "6f6204eb7670d762042ab363c2d05cf87196052bfbdf6dbee51a1327a8ce479a",
+            "size": 31802
+          },
+          {
+            "path": "cas-refs.bib",
+            "sha256": "98cb7d39d1f7b30adad6fc0e40e65ba735d622dd84d9e29304be591e253bbcd7",
+            "size": 8297
+          },
+          {
+            "path": "cas-sc-sample.pdf",
+            "sha256": "b20a601d0672507d87dbef01777a38180386993cf62b82b2d55a12ad59de603c",
+            "size": 956878
+          },
+          {
+            "path": "cas-sc-sample.tex",
+            "sha256": "400ac2b2944352993ffcdd37625560b885f843e625db64bd28a2d45e1d2308c9",
+            "size": 15543
+          },
+          {
+            "path": "cas-sc-template.tex",
+            "sha256": "b8f0544e4cf20d62c46db2228c0667df47d118d868b1505af675d8b02152bcc4",
+            "size": 4874
+          },
+          {
+            "path": "cas-sc.cls",
+            "sha256": "5030545ed09c770afa31004817bf8626ca7f311cf795e6c2825ecae113bb42e9",
+            "size": 4410
+          },
+          {
+            "path": "doc/dc-sample.pdf",
+            "sha256": "2faf2aca81de53b94cfd08a4e76df4054ad2a5c47eb337aa122fdefc86f14b23",
+            "size": 159627
+          },
+          {
+            "path": "doc/elsdoc-cas.pdf",
+            "sha256": "3f4dc78eac0a3e99d13d346e1bd5a2bcbb4ed070a1086642b692b9fc3c040a3c",
+            "size": 430989
+          },
+          {
+            "path": "doc/elsdoc-cas.tex",
+            "sha256": "a543792e750388223189c372d62aa5e619a8f03366ff99cb5280dcccf183159d",
+            "size": 18510
+          },
+          {
+            "path": "doc/glyphtounicode.tex",
+            "sha256": "9825b6a73bdd5f0690f56918d6b902d4c51bf422c2c230e7fc425c1a6bc67d91",
+            "size": 216092
+          },
+          {
+            "path": "doc/makefile",
+            "sha256": "e536911cd675a8ee0bf05c9342a72b591137d2a069c9af7541644349902f7fca",
+            "size": 570
+          },
+          {
+            "path": "doc/pdfwidgets.sty",
+            "sha256": "66cd205e53d9dd28960c820108d4bd8eab86e25cf626ec65ec413367fce75086",
+            "size": 12495
+          },
+          {
+            "path": "doc/rvdtx.sty",
+            "sha256": "09d9aefae169feacc2325fc7f3857437c3fdcc2cc7be23488d94bf52368b60d8",
+            "size": 14015
+          },
+          {
+            "path": "doc/sc-sample.pdf",
+            "sha256": "edecfd47a04ec0097667d7ad1f210315ed622c7488f29e4bd99c3135b505486e",
+            "size": 165955
+          },
+          {
+            "path": "figs/cas-grabs.pdf",
+            "sha256": "3017f5ee9b2e22a5f0bae970ecce5893b772330698b5dcadc2fd29a7b0ffd5df",
+            "size": 8354
+          },
+          {
+            "path": "figs/cas-munnar-2024.jpg",
+            "sha256": "5dcebb846c7a1501ec943a2bbf5949d7b967c980dc17b3a1437f47e637341170",
+            "size": 681950
+          },
+          {
+            "path": "figs/cas-pic1.pdf",
+            "sha256": "468f19f8960ca98b684a575c2176eabc70317c3805246ceb08763db8024ee893",
+            "size": 2546
+          },
+          {
+            "path": "licenses/lppl-current.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "manifest.txt",
+            "sha256": "a73f1a2366697c58c23ca2b5d6189a86631a6a8a849d3993ca7f330b08a1c671",
+            "size": 2067
+          },
+          {
+            "path": "thumbnails/cas-email.jpeg",
+            "sha256": "51cadbff5919f51f76f6f9238b18c9b5d512ea9234cb6d7fef7b53d9767fa845",
+            "size": 8764
+          },
+          {
+            "path": "thumbnails/cas-facebook.jpeg",
+            "sha256": "ee892a2efc41325af58c7aa5c9356249d68524e796ed2e2da391652a9d2e4294",
+            "size": 3676
+          },
+          {
+            "path": "thumbnails/cas-gplus.jpeg",
+            "sha256": "7a903863812ac3b33d64c5f774ea549793d2657880874ca6e7d4243f5a51516b",
+            "size": 7946
+          },
+          {
+            "path": "thumbnails/cas-linkedin.jpeg",
+            "sha256": "3fa7b9ead03ed5d1976316aa1d69157eeeaefae04fab568a4d704185755f7f9f",
+            "size": 6124
+          },
+          {
+            "path": "thumbnails/cas-twitter.jpeg",
+            "sha256": "bf2765da8cc4cc58fef109fd0f864b4fc39d7ba8e8040c8633542076ccdc91ef",
+            "size": 4655
+          },
+          {
+            "path": "thumbnails/cas-url.jpeg",
+            "sha256": "66e3c16ef98e082d61397c9644ccae92c227bae49fd7eba5bcad4a6623fd67d5",
+            "size": 7736
+          }
+        ],
+        "tree_sha256": "ac6710dd9ad387908471af52e495f0560d8599998f019a362173807d72e74e91",
+        "bytes": 3805715
+      }
+    },
+    {
+      "id": "ieee-bare-jrnl",
+      "document_class": "IEEEtran",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "two-column-journal",
+        "running-heads",
+        "abstract",
+        "keywords",
+        "drop-cap",
+        "sections",
+        "appendices",
+        "manual-bibliography",
+        "author-biographies"
+      ],
+      "project_path": "corpus/holdout-v4/projects/ieee-bare-jrnl",
+      "main": "bare_jrnl.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "unmodified-texlive-installed-example-snapshot",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl.tex",
+        "package": {
+          "name": "ieeetran",
+          "dependencies": [],
+          "revision": "59672",
+          "catalogue-license": "lppl1.3",
+          "catalogue-version": "1.8b"
+        },
+        "texlive_version": "2026",
+        "class_metadata": {
+          "file": "IEEEtran.cls",
+          "version": "1.8b",
+          "date": "2015/08/26",
+          "evidence": "IEEEtran.cls:1-2",
+          "sha256": "da751920a317ed318b7b5cd7fa585a6cc7d28502d457856382e9be24b10a3bd7"
+        },
+        "license": "LPPL-1.3 as stated in the unchanged IEEEtran source notices; current installed LPPL text copied as an additional reference.",
+        "license_evidence": [
+          "bare_jrnl.tex:19-40",
+          "IEEEtran.cls:39-65",
+          "README (Legal Notice)",
+          "README.bibtex (Legal Notice)",
+          "IEEEtran.bst:26-47",
+          "licenses/lppl-current.txt (installed current reference text)"
+        ],
+        "complete_source_directories": [
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran",
+            "destination": "",
+            "file_count": 23,
+            "bytes": 957105,
+            "all_files_copied": true
+          },
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ieeetran",
+            "destination": "",
+            "file_count": 2,
+            "bytes": 412478,
+            "all_files_copied": true
+          },
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran",
+            "destination": "",
+            "file_count": 5,
+            "bytes": 315875,
+            "all_files_copied": true
+          },
+          {
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bib/ieeetran",
+            "destination": "",
+            "file_count": 3,
+            "bytes": 85414,
+            "all_files_copied": true
+          }
+        ],
+        "original_files": [
+          {
+            "path": "IEEEabrv.bib",
+            "sha256": "46a9279202a6f7e641387e797381c2fd25e3a146256bac1c36097887555942df",
+            "size": 20898,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bib/ieeetran/IEEEabrv.bib",
+                "sha256": "46a9279202a6f7e641387e797381c2fd25e3a146256bac1c36097887555942df",
+                "size": 20898,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEexample.bib",
+            "sha256": "fa34a8b72d4e41458efbd5b2a36763547520824b055f10a64db87848da58bb0c",
+            "size": 39685,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bib/ieeetran/IEEEexample.bib",
+                "sha256": "fa34a8b72d4e41458efbd5b2a36763547520824b055f10a64db87848da58bb0c",
+                "size": 39685,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEfull.bib",
+            "sha256": "7fd3e3c4ed92366fcf82082cb91da3312fdfca02b84c4f1ad7c485256e4057e2",
+            "size": 24831,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bib/ieeetran/IEEEfull.bib",
+                "sha256": "7fd3e3c4ed92366fcf82082cb91da3312fdfca02b84c4f1ad7c485256e4057e2",
+                "size": 24831,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtran.bst",
+            "sha256": "314f0ece704568faf827011bac498650691b2b5ee06320720830e782416d5a5f",
+            "size": 57748,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran/IEEEtran.bst",
+                "sha256": "314f0ece704568faf827011bac498650691b2b5ee06320720830e782416d5a5f",
+                "size": 57748,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtran.cls",
+            "sha256": "da751920a317ed318b7b5cd7fa585a6cc7d28502d457856382e9be24b10a3bd7",
+            "size": 281957,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ieeetran/IEEEtran.cls",
+                "sha256": "da751920a317ed318b7b5cd7fa585a6cc7d28502d457856382e9be24b10a3bd7",
+                "size": 281957,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtranN.bst",
+            "sha256": "cd37a56e325947955b5ecc64d66c9699f3b633d0bb06e3ef8e4acaf3602a96fe",
+            "size": 63583,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran/IEEEtranN.bst",
+                "sha256": "cd37a56e325947955b5ecc64d66c9699f3b633d0bb06e3ef8e4acaf3602a96fe",
+                "size": 63583,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtranS.bst",
+            "sha256": "810fa241745fc0e2956099c1fe8f5fa9c66930f9857980715ac07ace2f0318b6",
+            "size": 61730,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran/IEEEtranS.bst",
+                "sha256": "810fa241745fc0e2956099c1fe8f5fa9c66930f9857980715ac07ace2f0318b6",
+                "size": 61730,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtranSA.bst",
+            "sha256": "d4cac8926ca8d193d3f2eda3af25d65d9dda571f0803e8c5832588e0ff7a4635",
+            "size": 65863,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran/IEEEtranSA.bst",
+                "sha256": "d4cac8926ca8d193d3f2eda3af25d65d9dda571f0803e8c5832588e0ff7a4635",
+                "size": 65863,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtranSN.bst",
+            "sha256": "568f5ecee1bba358851d5aaa83adff758402bad0cfdc9ab4cb7f9b546083bf4d",
+            "size": 66951,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/ieeetran/IEEEtranSN.bst",
+                "sha256": "568f5ecee1bba358851d5aaa83adff758402bad0cfdc9ab4cb7f9b546083bf4d",
+                "size": 66951,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtrantools.sty",
+            "sha256": "89b8d8efe9416b99d1d3497a18d948cfb8c3e87e03cb2412f3a9177d5c6ea7bf",
+            "size": 130521,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ieeetran/IEEEtrantools.sty",
+                "sha256": "89b8d8efe9416b99d1d3497a18d948cfb8c3e87e03cb2412f3a9177d5c6ea7bf",
+                "size": 130521,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "IEEEtrantools_doc.txt",
+            "sha256": "9ee780b809009aa3711f7ed1d55d9e116373e95cce4dc2ff65d9cde3559005a2",
+            "size": 13144,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/IEEEtrantools_doc.txt",
+                "sha256": "9ee780b809009aa3711f7ed1d55d9e116373e95cce4dc2ff65d9cde3559005a2",
+                "size": 13144,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README",
+            "sha256": "cc2de809d6e86ab95cd4e88d97b41cb81dd96cf224e6445474aeb7419f4a0462",
+            "size": 5465,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README",
+                "sha256": "cc2de809d6e86ab95cd4e88d97b41cb81dd96cf224e6445474aeb7419f4a0462",
+                "size": 5465,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README.TEXLIVE",
+            "sha256": "664e10b2f5a177d7e92f8653978593557c23928a31b722426f9e0f90f73189cc",
+            "size": 434,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README.TEXLIVE",
+                "sha256": "664e10b2f5a177d7e92f8653978593557c23928a31b722426f9e0f90f73189cc",
+                "size": 434,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README.bibtex",
+            "sha256": "797417f3c4f37349f24869ceaf015fac36d4d147262d17b2ce50b36f32e806a7",
+            "size": 5527,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README.bibtex",
+                "sha256": "797417f3c4f37349f24869ceaf015fac36d4d147262d17b2ce50b36f32e806a7",
+                "size": 5527,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README.extras",
+            "sha256": "f8b1f079e0f64e11462404476b50c61675d5e6f171a027dd7db61a554b1230aa",
+            "size": 1974,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README.extras",
+                "sha256": "f8b1f079e0f64e11462404476b50c61675d5e6f171a027dd7db61a554b1230aa",
+                "size": 1974,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README.testflow",
+            "sha256": "4fa3292debcfd735d3382bf16276f8971441775953274c7768615157de4cffc7",
+            "size": 2805,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README.testflow",
+                "sha256": "4fa3292debcfd735d3382bf16276f8971441775953274c7768615157de4cffc7",
+                "size": 2805,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "README.tools",
+            "sha256": "2d196667f202eccca065e257af66ec806ec57f1c1c3f2d1073ed654ff1603e02",
+            "size": 4190,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/README.tools",
+                "sha256": "2d196667f202eccca065e257af66ec806ec57f1c1c3f2d1073ed654ff1603e02",
+                "size": 4190,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_adv.tex",
+            "sha256": "7df2595a68d8124ac0d24dff093f74c1f538c4dc4c96ed9aaeff00a3bf9b1428",
+            "size": 38435,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_adv.tex",
+                "sha256": "7df2595a68d8124ac0d24dff093f74c1f538c4dc4c96ed9aaeff00a3bf9b1428",
+                "size": 38435,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_conf.tex",
+            "sha256": "cc4fa258aa90115ad6afbd8ca5555f448880b29a971398bf1a20ee5f240b45f7",
+            "size": 20926,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_conf.tex",
+                "sha256": "cc4fa258aa90115ad6afbd8ca5555f448880b29a971398bf1a20ee5f240b45f7",
+                "size": 20926,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_conf_compsoc.tex",
+            "sha256": "3579569baaea141dee8644c3858251fec6d2611bd48dabccea57b5d277cd345c",
+            "size": 21905,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_conf_compsoc.tex",
+                "sha256": "3579569baaea141dee8644c3858251fec6d2611bd48dabccea57b5d277cd345c",
+                "size": 21905,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_jrnl.tex",
+            "sha256": "7a5e5dfdb7c17d6dcc827d1a985245b873e7e903d9d66882392c47bee4be47ed",
+            "size": 26887,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl.tex",
+                "sha256": "7a5e5dfdb7c17d6dcc827d1a985245b873e7e903d9d66882392c47bee4be47ed",
+                "size": 26887,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_jrnl_compsoc.tex",
+            "sha256": "61414ad995e5dfc9294f967122796eb1973101cde74891c2d6ce0c2d43c84f43",
+            "size": 30906,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl_compsoc.tex",
+                "sha256": "61414ad995e5dfc9294f967122796eb1973101cde74891c2d6ce0c2d43c84f43",
+                "size": 30906,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_jrnl_comsoc.tex",
+            "sha256": "8a397c36f6d482c1543f4fa679df05e5c0d99f213ca2604ff56a9fae334ccbf9",
+            "size": 28286,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl_comsoc.tex",
+                "sha256": "8a397c36f6d482c1543f4fa679df05e5c0d99f213ca2604ff56a9fae334ccbf9",
+                "size": 28286,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bare_jrnl_transmag.tex",
+            "sha256": "b9a7cdb60793bb3bf50be2b7071488ae0a3df68e3d7f51f3f66a82d3ff3aa9a6",
+            "size": 26855,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bare_jrnl_transmag.tex",
+                "sha256": "b9a7cdb60793bb3bf50be2b7071488ae0a3df68e3d7f51f3f66a82d3ff3aa9a6",
+                "size": 26855,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "bibtex/changelog.txt",
+            "sha256": "7ce9cc155009fd225a5a1dae42aa8ee9a7d86073de6cf39f6ffa5f659a454d8e",
+            "size": 8846,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/bibtex/changelog.txt",
+                "sha256": "7ce9cc155009fd225a5a1dae42aa8ee9a7d86073de6cf39f6ffa5f659a454d8e",
+                "size": 8846,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "changelog.txt",
+            "sha256": "05e917896f4a33994d68057a855b0477c3fa98f329f0ec619dfc5480985ccdc6",
+            "size": 35417,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/changelog.txt",
+                "sha256": "05e917896f4a33994d68057a855b0477c3fa98f329f0ec619dfc5480985ccdc6",
+                "size": 35417,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "licenses/lppl-current.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt",
+                "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+                "size": 19040,
+                "role": "original-asset-or-license"
+              }
+            ]
+          },
+          {
+            "path": "testflow.tex",
+            "sha256": "ad798fc6cecf81f60d47dde4757c5324dd35d7a06d87015d34a022de8c155ada",
+            "size": 16834,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/testflow.tex",
+                "sha256": "ad798fc6cecf81f60d47dde4757c5324dd35d7a06d87015d34a022de8c155ada",
+                "size": 16834,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "testflow_ctl_A4.pdf",
+            "sha256": "565d63737a32a46735a2e42792589fa42d7ef0117703363a505c1080acb4eaf6",
+            "size": 74762,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/testflow_ctl_A4.pdf",
+                "sha256": "565d63737a32a46735a2e42792589fa42d7ef0117703363a505c1080acb4eaf6",
+                "size": 74762,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "testflow_ctl_LTR.pdf",
+            "sha256": "efaa751847b2b307965960cf02b675615287dfbb4d6a82176b23afd889d3f67b",
+            "size": 74715,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/testflow_ctl_LTR.pdf",
+                "sha256": "efaa751847b2b307965960cf02b675615287dfbb4d6a82176b23afd889d3f67b",
+                "size": 74715,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "testflow_doc.pdf",
+            "sha256": "33b1fdd5f5d3b6a96bce8d410a895b3fd2042ecd4f69996670b8bdd3a18abf2b",
+            "size": 389625,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/testflow_doc.pdf",
+                "sha256": "33b1fdd5f5d3b6a96bce8d410a895b3fd2042ecd4f69996670b8bdd3a18abf2b",
+                "size": 389625,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "tools/changelog.txt",
+            "sha256": "cf9fbadc3275f48ea6cb6caf70f165cf6d1312330b98714bbf5bb09335dc0d59",
+            "size": 4724,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/tools/changelog.txt",
+                "sha256": "cf9fbadc3275f48ea6cb6caf70f165cf6d1312330b98714bbf5bb09335dc0d59",
+                "size": 4724,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "tux.eps",
+            "sha256": "dc4829d6147295fc35ab38f15525eccaff5bfff9fb0bee009558adfa8c7a3011",
+            "size": 105094,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/tux.eps",
+                "sha256": "dc4829d6147295fc35ab38f15525eccaff5bfff9fb0bee009558adfa8c7a3011",
+                "size": 105094,
+                "role": "complete-directory-copy"
+              }
+            ]
+          },
+          {
+            "path": "tux.pdf",
+            "sha256": "0c2e9ee6c9a7fcf7156bd8a6bb836aa440f2670ce100860245bcf20aecfa795e",
+            "size": 19349,
+            "origins": [
+              {
+                "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/IEEEtran/tux.pdf",
+                "sha256": "0c2e9ee6c9a7fcf7156bd8a6bb836aa440f2670ce100860245bcf20aecfa795e",
+                "size": 19349,
+                "role": "complete-directory-copy"
+              }
+            ]
+          }
+        ],
+        "upstream_byte_identity_verified": false,
+        "claim_scope": "Exact bytes from the local installed snapshot only; no remote upstream or latest-version assertion."
+      },
+      "selection": {
+        "fixed_priority": 4,
+        "rule_record": "output/local-product/repair-cycle-5/new-holdout-preparation/selection-rule.json",
+        "rule_sha256": "d6dc111409ad670557ca9a8d28c15877193bb1f06e25304ad9719a1669a66a5b",
+        "selection_review_only": true,
+        "coverage_note": "Original journal skeleton and placeholder text retained. Active bibliography is manual and graphics examples are commented; no source is removed.",
+        "engine_reason": "Fixed from original ASCII journal source and its PDF/LaTeX conditionals; pdflatex is compatible with the declared original class path. No execution-based engine repair.",
+        "size_policy": {
+          "maximum_project_bytes": 10485760,
+          "maximum_project_files": 10000,
+          "actual_project_bytes": 1789912,
+          "actual_project_files": 34,
+          "within_limit": true,
+          "over_limit_action": "Report unchanged whole copy; never trim or select based on execution.",
+          "source_unchanged": true
+        }
+      },
+      "input_encoding": "utf-8 (main is ASCII subset; original bytes retained)",
+      "dependency_review": {
+        "method": "Uncommented lexical main/class/common declarations plus read-only kpsewhich and static conditional inspection; no TeX execution.",
+        "direct_declarations": [
+          {
+            "declared_in": "bare_jrnl.tex",
+            "line": 53,
+            "kind": "class",
+            "filename": "IEEEtran.cls",
+            "condition_evaluated": false,
+            "lookup": "bundled-original-file",
+            "resolved_path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v4/projects/ieee-bare-jrnl/IEEEtran.cls",
+            "sha256": "da751920a317ed318b7b5cd7fa585a6cc7d28502d457856382e9be24b10a3bd7",
+            "bundled": true
+          }
+        ],
+        "runtime_class_lexical_declarations": [
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 474,
+            "kind": "package",
+            "filename": "newtxmath.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/newtx/newtxmath.sty",
+            "sha256": "5b866569cfc7171a7a36858067e33cdba6242c2fc18ad9a45bc9fcb86b2fc156",
+            "bundled": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 475,
+            "kind": "package",
+            "filename": "mtpro2.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "IEEEtran.cls:465-488 defines a fallback chain used only for comsoc; selected main declares journal, not comsoc, and installed newtxmath is the first fallback.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 476,
+            "kind": "package",
+            "filename": "mt11p.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "Same inactive comsoc fallback chain at IEEEtran.cls:465-488.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 477,
+            "kind": "package",
+            "filename": "mathtime.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "Same inactive comsoc fallback chain at IEEEtran.cls:465-488.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 479,
+            "kind": "package",
+            "filename": "newtxmath.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/newtx/newtxmath.sty",
+            "sha256": "5b866569cfc7171a7a36858067e33cdba6242c2fc18ad9a45bc9fcb86b2fc156",
+            "bundled": false
+          }
+        ],
+        "all_main_direct_dependencies_resolved": true,
+        "missing_optional_conditional_declarations": [
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 475,
+            "kind": "package",
+            "filename": "mtpro2.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "IEEEtran.cls:465-488 defines a fallback chain used only for comsoc; selected main declares journal, not comsoc, and installed newtxmath is the first fallback.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 476,
+            "kind": "package",
+            "filename": "mt11p.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "Same inactive comsoc fallback chain at IEEEtran.cls:465-488.",
+            "unconditional_required": false
+          },
+          {
+            "declared_in": "IEEEtran.cls",
+            "line": 477,
+            "kind": "package",
+            "filename": "mathtime.sty",
+            "condition_evaluated": false,
+            "lookup": "kpsewhich-read-only",
+            "resolved_path": null,
+            "sha256": null,
+            "bundled": false,
+            "static_condition_note": "Same inactive comsoc fallback chain at IEEEtran.cls:465-488.",
+            "unconditional_required": false
+          }
+        ],
+        "required_original_assets": [],
+        "all_transitive_dependencies_and_fonts_verified": false,
+        "compilable_project_status": "Static assembly appears feasible; actual compilation, transitive macros/fonts and generated-file closure remain unknown until root first frozen batch.",
+        "runtime_dependency_closure": "unknown; every later execution failure must remain in denominator"
+      },
+      "distributed_pdfs": {
+        "copied_as_opaque_original_files": true,
+        "viewed_rendered_or_text_extracted": false,
+        "used_as_reference_pdf": false
+      },
+      "exposure": {
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "source_read_during_preparation": true,
+        "reference_compiled_before_freeze": false,
+        "converted_before_freeze": false,
+        "absolute_historical_unseen_claim": false,
+        "claim_scope": "Only this cycle-5 preparation did not compile/convert/debug before freeze; absolute historical unseen status is unknown.",
+        "candidate_main_first_read_boundary": "2026-11-29T07:15:41.591122+00:00",
+        "prior_ledger_tree_matches_at_freeze": 0,
+        "main_sha256": "7a5e5dfdb7c17d6dcc827d1a985245b873e7e903d9d66882392c47bee4be47ed",
+        "main_matches_prior_corpus_main": false,
+        "shared_original_file_hashes_with_prior_corpora": 3,
+        "prior_overlap_note": "blind-v1 used the same IEEEtran package/class with bare_conf.tex. Full adjacent directory copy necessarily contains that already-exposed sibling. The selected bare_jrnl.tex has a different main SHA and no prior corpus main/evaluation record. Package-level and sibling overlap are disclosed rather than claimed unseen."
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "IEEEabrv.bib",
+            "sha256": "46a9279202a6f7e641387e797381c2fd25e3a146256bac1c36097887555942df",
+            "size": 20898
+          },
+          {
+            "path": "IEEEexample.bib",
+            "sha256": "fa34a8b72d4e41458efbd5b2a36763547520824b055f10a64db87848da58bb0c",
+            "size": 39685
+          },
+          {
+            "path": "IEEEfull.bib",
+            "sha256": "7fd3e3c4ed92366fcf82082cb91da3312fdfca02b84c4f1ad7c485256e4057e2",
+            "size": 24831
+          },
+          {
+            "path": "IEEEtran.bst",
+            "sha256": "314f0ece704568faf827011bac498650691b2b5ee06320720830e782416d5a5f",
+            "size": 57748
+          },
+          {
+            "path": "IEEEtran.cls",
+            "sha256": "da751920a317ed318b7b5cd7fa585a6cc7d28502d457856382e9be24b10a3bd7",
+            "size": 281957
+          },
+          {
+            "path": "IEEEtranN.bst",
+            "sha256": "cd37a56e325947955b5ecc64d66c9699f3b633d0bb06e3ef8e4acaf3602a96fe",
+            "size": 63583
+          },
+          {
+            "path": "IEEEtranS.bst",
+            "sha256": "810fa241745fc0e2956099c1fe8f5fa9c66930f9857980715ac07ace2f0318b6",
+            "size": 61730
+          },
+          {
+            "path": "IEEEtranSA.bst",
+            "sha256": "d4cac8926ca8d193d3f2eda3af25d65d9dda571f0803e8c5832588e0ff7a4635",
+            "size": 65863
+          },
+          {
+            "path": "IEEEtranSN.bst",
+            "sha256": "568f5ecee1bba358851d5aaa83adff758402bad0cfdc9ab4cb7f9b546083bf4d",
+            "size": 66951
+          },
+          {
+            "path": "IEEEtrantools.sty",
+            "sha256": "89b8d8efe9416b99d1d3497a18d948cfb8c3e87e03cb2412f3a9177d5c6ea7bf",
+            "size": 130521
+          },
+          {
+            "path": "IEEEtrantools_doc.txt",
+            "sha256": "9ee780b809009aa3711f7ed1d55d9e116373e95cce4dc2ff65d9cde3559005a2",
+            "size": 13144
+          },
+          {
+            "path": "README",
+            "sha256": "cc2de809d6e86ab95cd4e88d97b41cb81dd96cf224e6445474aeb7419f4a0462",
+            "size": 5465
+          },
+          {
+            "path": "README.TEXLIVE",
+            "sha256": "664e10b2f5a177d7e92f8653978593557c23928a31b722426f9e0f90f73189cc",
+            "size": 434
+          },
+          {
+            "path": "README.bibtex",
+            "sha256": "797417f3c4f37349f24869ceaf015fac36d4d147262d17b2ce50b36f32e806a7",
+            "size": 5527
+          },
+          {
+            "path": "README.extras",
+            "sha256": "f8b1f079e0f64e11462404476b50c61675d5e6f171a027dd7db61a554b1230aa",
+            "size": 1974
+          },
+          {
+            "path": "README.testflow",
+            "sha256": "4fa3292debcfd735d3382bf16276f8971441775953274c7768615157de4cffc7",
+            "size": 2805
+          },
+          {
+            "path": "README.tools",
+            "sha256": "2d196667f202eccca065e257af66ec806ec57f1c1c3f2d1073ed654ff1603e02",
+            "size": 4190
+          },
+          {
+            "path": "bare_adv.tex",
+            "sha256": "7df2595a68d8124ac0d24dff093f74c1f538c4dc4c96ed9aaeff00a3bf9b1428",
+            "size": 38435
+          },
+          {
+            "path": "bare_conf.tex",
+            "sha256": "cc4fa258aa90115ad6afbd8ca5555f448880b29a971398bf1a20ee5f240b45f7",
+            "size": 20926
+          },
+          {
+            "path": "bare_conf_compsoc.tex",
+            "sha256": "3579569baaea141dee8644c3858251fec6d2611bd48dabccea57b5d277cd345c",
+            "size": 21905
+          },
+          {
+            "path": "bare_jrnl.tex",
+            "sha256": "7a5e5dfdb7c17d6dcc827d1a985245b873e7e903d9d66882392c47bee4be47ed",
+            "size": 26887
+          },
+          {
+            "path": "bare_jrnl_compsoc.tex",
+            "sha256": "61414ad995e5dfc9294f967122796eb1973101cde74891c2d6ce0c2d43c84f43",
+            "size": 30906
+          },
+          {
+            "path": "bare_jrnl_comsoc.tex",
+            "sha256": "8a397c36f6d482c1543f4fa679df05e5c0d99f213ca2604ff56a9fae334ccbf9",
+            "size": 28286
+          },
+          {
+            "path": "bare_jrnl_transmag.tex",
+            "sha256": "b9a7cdb60793bb3bf50be2b7071488ae0a3df68e3d7f51f3f66a82d3ff3aa9a6",
+            "size": 26855
+          },
+          {
+            "path": "bibtex/changelog.txt",
+            "sha256": "7ce9cc155009fd225a5a1dae42aa8ee9a7d86073de6cf39f6ffa5f659a454d8e",
+            "size": 8846
+          },
+          {
+            "path": "changelog.txt",
+            "sha256": "05e917896f4a33994d68057a855b0477c3fa98f329f0ec619dfc5480985ccdc6",
+            "size": 35417
+          },
+          {
+            "path": "licenses/lppl-current.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "testflow.tex",
+            "sha256": "ad798fc6cecf81f60d47dde4757c5324dd35d7a06d87015d34a022de8c155ada",
+            "size": 16834
+          },
+          {
+            "path": "testflow_ctl_A4.pdf",
+            "sha256": "565d63737a32a46735a2e42792589fa42d7ef0117703363a505c1080acb4eaf6",
+            "size": 74762
+          },
+          {
+            "path": "testflow_ctl_LTR.pdf",
+            "sha256": "efaa751847b2b307965960cf02b675615287dfbb4d6a82176b23afd889d3f67b",
+            "size": 74715
+          },
+          {
+            "path": "testflow_doc.pdf",
+            "sha256": "33b1fdd5f5d3b6a96bce8d410a895b3fd2042ecd4f69996670b8bdd3a18abf2b",
+            "size": 389625
+          },
+          {
+            "path": "tools/changelog.txt",
+            "sha256": "cf9fbadc3275f48ea6cb6caf70f165cf6d1312330b98714bbf5bb09335dc0d59",
+            "size": 4724
+          },
+          {
+            "path": "tux.eps",
+            "sha256": "dc4829d6147295fc35ab38f15525eccaff5bfff9fb0bee009558adfa8c7a3011",
+            "size": 105094
+          },
+          {
+            "path": "tux.pdf",
+            "sha256": "0c2e9ee6c9a7fcf7156bd8a6bb836aa440f2670ce100860245bcf20aecfa795e",
+            "size": 19349
+          }
+        ],
+        "tree_sha256": "62e298c48bbed71bdbc12022422314650279be5acf21ab0f3866a3a1d90fc352",
+        "bytes": 1789912
+      }
+    }
+  ]
+}

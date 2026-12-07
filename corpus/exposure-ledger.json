@@ -1,0 +1,822 @@
+{
+  "schema_version": 1,
+  "events": [
+    {
+      "id": "article-sample2e",
+      "input_tree_sha256": "ed5d1a02ad4a612c11914094becfd044fb1ba322130f4e256e8ffce5604d3c8f",
+      "at": "2026-11-28T09:06:34.344160+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "report-glossaries-noidx",
+      "input_tree_sha256": "98b0f49499c0b9be17fa009e7fbb46058119d4834560e1ff7cf4f3ea60d4f8dc",
+      "at": "2026-11-28T09:06:52.138562+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "book-koma-remarkbox",
+      "input_tree_sha256": "9462d460e0d77c207c7922fa971b75f520fc3811ec59665ed96efbfba6a14083",
+      "at": "2026-11-28T09:07:14.160826+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "beamer-conference-talk",
+      "input_tree_sha256": "331e605d7acdd8ca1ba0193c80ed5a8f3edf58b833cdbc6940ea46038ca9aed8",
+      "at": "2026-11-28T09:07:34.102445+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "ieee-bare-conf",
+      "input_tree_sha256": "bcdeb750d8f8704bce80a8f85024ab808dc086d5fac0d850dde022537b3eaa08",
+      "at": "2026-11-28T09:07:50.950103+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "chinese-tabular2",
+      "input_tree_sha256": "6fb1c2ad90892354efbf5a0a440d2305f0f6db77df7f21cc212fb6c798768438",
+      "at": "2026-11-28T09:08:09.823118+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-first-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "8bd45506b51376761e745a37d150a29ea4c45007e48fde37e46f7d7278e7844c",
+        "bytes": 38346792
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-28T10:23:15.052063+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-first-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-28T10:23:46.087663+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-first-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-28T10:24:06.942532+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-first-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "article-sample2e",
+      "input_tree_sha256": "ed5d1a02ad4a612c11914094becfd044fb1ba322130f4e256e8ffce5604d3c8f",
+      "at": "2026-11-28T10:25:20.954270+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "report-glossaries-noidx",
+      "input_tree_sha256": "98b0f49499c0b9be17fa009e7fbb46058119d4834560e1ff7cf4f3ea60d4f8dc",
+      "at": "2026-11-28T10:25:42.628915+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "book-koma-remarkbox",
+      "input_tree_sha256": "9462d460e0d77c207c7922fa971b75f520fc3811ec59665ed96efbfba6a14083",
+      "at": "2026-11-28T10:26:07.260468+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "beamer-conference-talk",
+      "input_tree_sha256": "331e605d7acdd8ca1ba0193c80ed5a8f3edf58b833cdbc6940ea46038ca9aed8",
+      "at": "2026-11-28T10:26:30.196999+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "ieee-bare-conf",
+      "input_tree_sha256": "bcdeb750d8f8704bce80a8f85024ab808dc086d5fac0d850dde022537b3eaa08",
+      "at": "2026-11-28T10:27:31.534060+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "chinese-tabular2",
+      "input_tree_sha256": "6fb1c2ad90892354efbf5a0a440d2305f0f6db77df7f21cc212fb6c798768438",
+      "at": "2026-11-28T10:27:53.308453+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/blind-v1/native-retest-20261128",
+      "manifest_sha256": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/frozen-tooling-20261128/tex2word",
+        "sha256": "eb3fe20e710a5a98e4a9d9548546765e1b42220cbab937dc3adc6b8b97e13b02",
+        "bytes": 38599832
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-28T13:41:15.442966+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle2-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-2/frozen-tooling/tex2word",
+        "sha256": "4811a942e14a2ffa11beac257e3182e13fa91beff3a3088b767d6704ed01f5b7",
+        "bytes": 38690128
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-28T13:42:55.266809+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle2-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-2/frozen-tooling/tex2word",
+        "sha256": "4811a942e14a2ffa11beac257e3182e13fa91beff3a3088b767d6704ed01f5b7",
+        "bytes": 38690128
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-28T13:44:13.816958+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle2-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-2/frozen-tooling/tex2word",
+        "sha256": "4811a942e14a2ffa11beac257e3182e13fa91beff3a3088b767d6704ed01f5b7",
+        "bytes": 38690128
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-28T15:16:34.101182+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle3-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 2
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-28T15:18:10.416535+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle3-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 2
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-28T15:19:14.864492+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle3-20261128",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 2
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "moderncv-template",
+      "input_tree_sha256": "366226b2771345a7bab3157be7a6ab9a85da8cc1d726e034d45f73050a472b2a",
+      "at": "2026-11-28T15:26:46.358026+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v3/native-first-cycle3-20261128",
+      "manifest_sha256": "1489762169120a2e92b52c2651378b3cb62b691057b9c73651dc299559942df7",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "elsarticle-num",
+      "input_tree_sha256": "3e2148b4cc981f15cae9cca9b09d211c8da9242dd4e71399209b0cdac41ec0e6",
+      "at": "2026-11-28T15:27:13.968552+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v3/native-first-cycle3-20261128",
+      "manifest_sha256": "1489762169120a2e92b52c2651378b3cb62b691057b9c73651dc299559942df7",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "koma-letter-00-en",
+      "input_tree_sha256": "a0f13c8b45a3ad1b966a470c0693613922865c228572077fd2d9ae286049d050",
+      "at": "2026-11-28T15:27:47.684342+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v3/native-first-cycle3-20261128",
+      "manifest_sha256": "1489762169120a2e92b52c2651378b3cb62b691057b9c73651dc299559942df7",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-3/frozen-tooling/tex2word",
+        "sha256": "9cebabc4800b3edb61767622ab2ce240241b16194c54e1e04436f36848fef1d7",
+        "bytes": 38872104
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-29T02:29:29.904226+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 3
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-29T02:30:25.907668+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 3
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-29T02:30:40.496200+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 3
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-29T03:45:25.240270+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 4
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-29T03:46:59.511200+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 4
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-29T03:48:18.809629+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle4-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-4/frozen-tooling/tex2word",
+        "sha256": "8f049a1c029782c859cbe369c64b9163df574c573be630efb661a8f84e777aa0",
+        "bytes": 38935712
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 4
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-29T07:14:48.194903+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 5
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-29T07:15:36.706894+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 5
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-29T07:15:52.798339+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 5
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "acmart-sigconf",
+      "input_tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "at": "2026-11-29T07:27:25.428237+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling-retry1/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 6
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "revtex-apssamp",
+      "input_tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "at": "2026-11-29T07:28:29.122636+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling-retry1/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 6
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "tufte-handout",
+      "input_tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "at": "2026-11-29T07:29:15.695354+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v2/native-retest-cycle5-20261129-retry1",
+      "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling-retry1/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 6
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "cas-sc-template",
+      "input_tree_sha256": "ac6710dd9ad387908471af52e495f0560d8599998f019a362173807d72e74e91",
+      "at": "2026-11-29T07:30:19.886352+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v4/native-first-20261129",
+      "manifest_sha256": "88209cd0ed9089025da3610dce60e5536deff99af86d2a52470fc0c1f4fc72a4",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling-retry1/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "ieee-bare-jrnl",
+      "input_tree_sha256": "62e298c48bbed71bdbc12022422314650279be5acf21ab0f3866a3a1d90fc352",
+      "at": "2026-11-29T07:30:38.256458+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/holdout-v4/native-first-20261129",
+      "manifest_sha256": "88209cd0ed9089025da3610dce60e5536deff99af86d2a52470fc0c1f4fc72a4",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-5/frozen-tooling-retry1/tex2word",
+        "sha256": "89dc63a0f67dac1bb195d8e02403d3bfc5e33ac95657676c4e1af4202215ea7c",
+        "bytes": 38975808
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "thuthesis-example",
+      "input_tree_sha256": "fc8059eee62703aad536a7e98c4eb3d33aaf3d392c21dff007dade4a90b10d4b",
+      "at": "2026-11-29T12:31:37.544044+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-6/holdout-v5-native-wps-001",
+      "manifest_sha256": "e83b51f1a112b9e85f310edc1e87e9b88f81e4b5a940dccf2b7dbb6891c57549",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "4f1dad416e65b138a45bdf10103331fa3cc5a26ddd3a581e52bae0a6b153ea68",
+        "bytes": 39084688
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "abntex2-technical-report",
+      "input_tree_sha256": "98952e9b51b0603ab2ead7d57383138853b00f0950adf404bc9f9e8a1d37fafe",
+      "at": "2026-11-29T12:32:42.051553+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-6/holdout-v5-native-wps-001",
+      "manifest_sha256": "e83b51f1a112b9e85f310edc1e87e9b88f81e4b5a940dccf2b7dbb6891c57549",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "4f1dad416e65b138a45bdf10103331fa3cc5a26ddd3a581e52bae0a6b153ea68",
+        "bytes": 39084688
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "bxjscls-manual",
+      "input_tree_sha256": "666c35d9126240d3b5fb768cebf861dd09fb1b81369e79ff419357dc35a9a132",
+      "at": "2026-11-29T12:33:07.164448+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-6/holdout-v5-native-wps-001",
+      "manifest_sha256": "e83b51f1a112b9e85f310edc1e87e9b88f81e4b5a940dccf2b7dbb6891c57549",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/debug/tex2word",
+        "sha256": "4f1dad416e65b138a45bdf10103331fa3cc5a26ddd3a581e52bae0a6b153ea68",
+        "bytes": 39084688
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": true,
+        "absolute_unseen_claim": false,
+        "reason": "first recorded run after freeze",
+        "previous_events": 0
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "cas-sc-template",
+      "input_tree_sha256": "ac6710dd9ad387908471af52e495f0560d8599998f019a362173807d72e74e91",
+      "at": "2026-11-29T12:36:19.147449+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-6/holdout-v4-native-retest-1",
+      "manifest_sha256": "88209cd0ed9089025da3610dce60e5536deff99af86d2a52470fc0c1f4fc72a4",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/release/tex2word",
+        "sha256": "b089322539ff76a71d3eb4b932a33129e9e815d76d8f604bbf5889eeb72a65e0",
+        "bytes": 9495848
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    },
+    {
+      "id": "ieee-bare-jrnl",
+      "input_tree_sha256": "62e298c48bbed71bdbc12022422314650279be5acf21ab0f3866a3a1d90fc352",
+      "at": "2026-11-29T12:36:50.249224+00:00",
+      "run": "/Users/tingfeng/code/self_project/latex2word/rstex2word/output/local-product/repair-cycle-6/holdout-v4-native-retest-1",
+      "manifest_sha256": "88209cd0ed9089025da3610dce60e5536deff99af86d2a52470fc0c1f4fc72a4",
+      "converter": {
+        "path": "/Users/tingfeng/code/self_project/latex2word/rstex2word/target/release/tex2word",
+        "sha256": "b089322539ff76a71d3eb4b932a33129e9e815d76d8f604bbf5889eeb72a65e0",
+        "bytes": 9495848
+      },
+      "exposure": {
+        "blind_eligible_at_run_start": false,
+        "absolute_unseen_claim": false,
+        "reason": "previously exposed or not declared unmodified",
+        "previous_events": 1
+      },
+      "event": "evaluation_started"
+    }
+  ]
+}

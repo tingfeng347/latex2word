@@ -1,0 +1,36 @@
+{
+  "manifest": "/Users/tingfeng/code/self_project/latex2word/rstex2word/corpus/holdout-v2/manifest.json",
+  "manifest_sha256": "d43593010bc9149bfef6d4f35f79096a93feddff1a7fb0af92bed9d790454860",
+  "frozen_at": "2026-11-28T10:07:01.828478Z",
+  "cases": [
+    {
+      "id": "acmart-sigconf",
+      "files": 11,
+      "bytes": 1210144,
+      "tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820",
+      "main_sha256": "e513fd5420b8ca6173ea3985d9b343cc80a0190e64672c5570a95ff1c3f82e40"
+    },
+    {
+      "id": "revtex-apssamp",
+      "files": 18,
+      "bytes": 1288585,
+      "tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74",
+      "main_sha256": "9d813074afa316ce205cb7c69583b8b70ab4961084ca9626f36aff1aaa4b36ec"
+    },
+    {
+      "id": "tufte-handout",
+      "files": 13,
+      "bytes": 179729,
+      "tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764",
+      "main_sha256": "379804c5ccf507a7c028092e9dafbfa9cb9414c6c3b0ba1b05379ef7bc036711"
+    }
+  ],
+  "validates_with_existing_batch_schema": true,
+  "all_frozen_files_byte_equal_to_installed_sources": true,
+  "old_corpus_and_ledger_unchanged": true,
+  "no_compilation_or_conversion": true,
+  "protected_hashes": {
+    "corpus/blind-v1/manifest.json": "0b2a23913c702a77ab7204d578c024565410e9cb67f9628a582a6cd3c5df6666",
+    "corpus/exposure-ledger.json": "0fa513a07fff58dbce528fba33eb731ba2e0f1accd0dff1067768fd1e749c998"
+  }
+}

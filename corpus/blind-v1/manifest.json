@@ -1,0 +1,688 @@
+{
+  "schema_version": 1,
+  "corpus_id": "blind-v1",
+  "frozen_at": "2026-11-28T08:46:39.797483Z",
+  "selection_policy": {
+    "source": "Unmodified official examples/templates from the installed TeX Live 2026 distribution",
+    "minimum_distinct_document_classes": 5,
+    "actual_distinct_document_classes": 6,
+    "reference_compilation_before_freeze": false,
+    "selection_based_on_converter_output": false,
+    "source_modification_allowed": false,
+    "read_project_tests_or_detikzify_examples": false
+  },
+  "contamination_policy": {
+    "absolute_historical_unseen_claim": false,
+    "scope": "未用于本轮修复的原始输入；仅声明选入前未在当前调试轮次转换使用，不声称任何模型或人员历史上绝对未见。",
+    "first_conversion_record": "corpus/exposure-ledger.json",
+    "subsequent_run_classification": "retest",
+    "frozen_files_are_immutable": true,
+    "selection_exposure": "本次选择阶段读取原始源码和许可，只做静态依赖核查；未运行TeX编译或转换。"
+  },
+  "environment": {
+    "texlive_root": "/usr/local/texlive/2026",
+    "texlive_version": "2026",
+    "tlmgr_revision": "78301",
+    "tlmgr_revision_date": "2026-03-07 18:41:28 +0100",
+    "kpathsea_version": "6.4.2",
+    "package_database": "/usr/local/texlive/2026/tlpkg/texlive.tlpdb"
+  },
+  "cases": [
+    {
+      "id": "article-sample2e",
+      "document_class": "article",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "title",
+        "sections",
+        "footnotes",
+        "inline-math",
+        "display-math",
+        "nested-lists",
+        "quotations"
+      ],
+      "project_path": "corpus/blind-v1/projects/article-sample2e",
+      "main": "sample2e.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/sample2e.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "latex",
+        "revision": "76924",
+        "package_version": "2025-11-01",
+        "license": "LPPL-1.3c-or-later",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/base/README.md:80-85 (bundle LPPL 1.3c+)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/base/legal.txt:25-38 (distribution terms and manifest scope)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/base/manifest.txt:27 (sample2e.tex belongs to base distribution)"
+        ],
+        "official_url": "https://ctan.org/pkg/latex-base",
+        "original_files": [
+          {
+            "path": "sample2e.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/sample2e.tex"
+          },
+          {
+            "path": "README.md",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/README.md"
+          },
+          {
+            "path": "legal.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/legal.txt"
+          },
+          {
+            "path": "lppl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt"
+          },
+          {
+            "path": "manifest.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/manifest.txt"
+          }
+        ]
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "article.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "主文件头部自述版本为2004-08-12；发行包README发布为2025-11-01。",
+          "单文件，无活跃外部源/图片/书目依赖。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README.md",
+            "sha256": "70ab8f70e21e5a6557db8c5f37f95ddc5599ba126557825702f0e60c7f57e7f2",
+            "size": 3069
+          },
+          {
+            "path": "legal.txt",
+            "sha256": "a258aa1193a2012f9deb25c7c09507b0744b97875cc80ddf11a975919fa0ce20",
+            "size": 1279
+          },
+          {
+            "path": "lppl.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "manifest.txt",
+            "sha256": "bba1dfc53712f71737f98b7f86fa48441d35ec0123df43483f64ab32a5e8c0c3",
+            "size": 12157
+          },
+          {
+            "path": "sample2e.tex",
+            "sha256": "f135855f870c31f1101001bdb75b11e94a23c2605f7ab5dffa1299d53b1977cc",
+            "size": 7200
+          }
+        ],
+        "tree_sha256": "ed5d1a02ad4a612c11914094becfd044fb1ba322130f4e256e8ffce5604d3c8f"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    },
+    {
+      "id": "report-glossaries-noidx",
+      "document_class": "report",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "chapters",
+        "multiple-glossaries",
+        "mathematical-notation",
+        "equation",
+        "cross-references",
+        "multicolumn-index"
+      ],
+      "project_path": "corpus/blind-v1/projects/report-glossaries-noidx",
+      "main": "sample-noidxapp.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/glossaries/samples/sample-noidxapp.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "glossaries",
+        "revision": "78288",
+        "package_version": "5.0",
+        "license": "public-domain",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/glossaries/samples/sample-noidxapp.tex:1 (This file is public domain)"
+        ],
+        "official_url": "https://ctan.org/pkg/glossaries",
+        "original_files": [
+          {
+            "path": "sample-noidxapp.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/glossaries/samples/sample-noidxapp.tex"
+          }
+        ]
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "report.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/report.cls",
+            "bundled": false
+          },
+          {
+            "file": "hyperref.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperref/hyperref.sty",
+            "bundled": false
+          },
+          {
+            "file": "glossaries.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/glossaries/base/glossaries.sty",
+            "bundled": false
+          },
+          {
+            "file": "glossary-mcols.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/glossaries/styles/glossary-mcols.sty",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "原文件第2-4行明确给出pdflatex两次；使用makenoidxglossaries，无需makeglossaries/xindy。",
+          "仅依赖发行版内report/hyperref/glossaries/glossary-mcols，无本地外部资源。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "sample-noidxapp.tex",
+            "sha256": "af335fe687096e550368169159afcfcdfc5d692c9c2e2f39ab0aad127a63ac73",
+            "size": 3525
+          }
+        ],
+        "tree_sha256": "98b0f49499c0b9be17fa009e7fbb46058119d4834560e1ff7cf4f3ea60d4f8dc"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    },
+    {
+      "id": "book-koma-remarkbox",
+      "document_class": "book",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "chapters",
+        "table-of-contents",
+        "list-of-figures",
+        "custom-float",
+        "chapter-dependent-numbering",
+        "blindtext"
+      ],
+      "project_path": "corpus/blind-v1/projects/book-koma-remarkbox",
+      "main": "book-remarkbox-patch-en.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/koma-script/examples/book-remarkbox-patch-en.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "koma-script",
+        "revision": "77575",
+        "package_version": "3.49.2",
+        "license": "LPPL-1.3c-or-later",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/koma-script/README.md:1-4 (bundle version, author, LPPL 1.3c)"
+        ],
+        "official_url": "https://ctan.org/pkg/koma-script",
+        "original_files": [
+          {
+            "path": "book-remarkbox-patch-en.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/koma-script/examples/book-remarkbox-patch-en.tex"
+          },
+          {
+            "path": "README.md",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/koma-script/README.md"
+          },
+          {
+            "path": "lppl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/koma-script/lppl.txt"
+          }
+        ]
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "book.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/book.cls",
+            "bundled": false
+          },
+          {
+            "file": "tocbasic.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/koma-script/tocbasic.sty",
+            "bundled": false
+          },
+          {
+            "file": "mwe.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/mwe/mwe.sty",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "实际文档类是标准book，tocbasic负责新浮动体与目录；未改成scrbook。",
+          "图形为原文rule，正文为原文blindtext调用，无外部图片。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README.md",
+            "sha256": "181614ca0441e8b6d767db331bf30d3a1eaaa391108a39577d53320ad01a6727",
+            "size": 28079
+          },
+          {
+            "path": "book-remarkbox-patch-en.tex",
+            "sha256": "462c7b02a3c1e0f1b8c6c088a7e64ae6cbeb11d87a09d103604f2b6849df5955",
+            "size": 1289
+          },
+          {
+            "path": "lppl.txt",
+            "sha256": "565545b9d56394e8b78fa57330d97992c6f4e7238a81e9268348c1553b05b328",
+            "size": 19110
+          }
+        ],
+        "tree_sha256": "9462d460e0d77c207c7922fa971b75f520fc3811ec59665ed96efbfba6a14083"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    },
+    {
+      "id": "beamer-conference-talk",
+      "document_class": "beamer",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "frames",
+        "overlays",
+        "blocks",
+        "nested-lists",
+        "mathematical-notation",
+        "tikz",
+        "table-of-contents"
+      ],
+      "project_path": "corpus/blind-v1/projects/beamer-conference-talk",
+      "main": "beamerexample-conference-talk.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/examples/a-conference-talk/beamerexample-conference-talk.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "beamer",
+        "revision": "78101",
+        "package_version": "3.77",
+        "license": "LPPL-1.3c-or-later (selected option; see original dual-license notices)",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/examples/a-conference-talk/beamerexample-conference-talk.tex:1-8 (original copyright and LPPL/GPL notice)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/LICENSE.md:7-31 (code/documentation license options)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/licenses/manifest-documentation.txt:47-52 (lists exact example)"
+        ],
+        "official_url": "https://ctan.org/pkg/beamer",
+        "original_files": [
+          {
+            "path": "beamerexample-conference-talk.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/examples/a-conference-talk/beamerexample-conference-talk.tex"
+          },
+          {
+            "path": "README.md",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/README.md"
+          },
+          {
+            "path": "LICENSE.md",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/LICENSE.md"
+          },
+          {
+            "path": "licenses/manifest-documentation.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/licenses/manifest-documentation.txt"
+          },
+          {
+            "path": "licenses/lppl-1-3c.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/licenses/lppl-1-3c.txt"
+          },
+          {
+            "path": "licenses/gpl-2.0.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/licenses/gpl-2.0.txt"
+          },
+          {
+            "path": "licenses/fdl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/beamer/licenses/fdl.txt"
+          }
+        ]
+      },
+      "input_encoding": "latin1",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "beamer.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/beamer/beamer.cls",
+            "bundled": false
+          },
+          {
+            "file": "babel.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/babel/babel.sty",
+            "bundled": false
+          },
+          {
+            "file": "inputenc.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/inputenc.sty",
+            "bundled": false
+          },
+          {
+            "file": "fontenc.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/fontenc.sty",
+            "bundled": false
+          },
+          {
+            "file": "tikz.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/pgf/frontendlayer/tikz.sty",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "这是官方完整会议报告示例，不是待填写模板；源码第15-18行也明确建议制作新talk使用solutions模板。",
+          "保留原始Latin-1字节及inputenc[latin1]声明，不转码；内嵌TikZ，不需外部图。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "LICENSE.md",
+            "sha256": "7d6ce63b716348bcf5ddd05308376769b7045ae884bf3504f02ace6a092c926e",
+            "size": 1353
+          },
+          {
+            "path": "README.md",
+            "sha256": "d5ad70f47b0fd14bf2623a5f74b76276711a2524411a1de52ee9ccef63b43833",
+            "size": 1111
+          },
+          {
+            "path": "beamerexample-conference-talk.tex",
+            "sha256": "858a5607467a926ce619965d9db966fd640316f00a6b588562972fedc0899fa2",
+            "size": 20741
+          },
+          {
+            "path": "licenses/fdl.txt",
+            "sha256": "6adc7b4f7c74882dbe7564f7b8285ff194d760727ab30036dfe9704039fe32d7",
+            "size": 22964
+          },
+          {
+            "path": "licenses/gpl-2.0.txt",
+            "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+            "size": 18092
+          },
+          {
+            "path": "licenses/lppl-1-3c.txt",
+            "sha256": "5f05fcf6ef25a6c31bccd2df7c0c46b23107bbeb2ce5cdba74efb5cc357f4dbb",
+            "size": 19106
+          },
+          {
+            "path": "licenses/manifest-documentation.txt",
+            "sha256": "e32f5186b629b750aaf5684dc4a071fff1f4c50c5237756a11689afb87a35b38",
+            "size": 2045
+          }
+        ],
+        "tree_sha256": "331e605d7acdd8ca1ba0193c80ed5a8f3edf58b833cdbc6940ea46038ca9aed8"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    },
+    {
+      "id": "ieee-bare-conf",
+      "document_class": "IEEEtran",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "two-column",
+        "conference-metadata",
+        "abstract",
+        "sections",
+        "acknowledgment",
+        "bibliography-environment"
+      ],
+      "project_path": "corpus/blind-v1/projects/ieee-bare-conf",
+      "main": "bare_conf.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/ieeetran/bare_conf.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "ieeetran",
+        "revision": "59672",
+        "package_version": "1.8b",
+        "license": "LPPL-1.3",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/ieeetran/bare_conf.tex:2-18 (version, author, provenance)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/ieeetran/bare_conf.tex:34-41 (LPPL 1.3 and notice retention)"
+        ],
+        "official_url": "https://ctan.org/pkg/ieeetran",
+        "original_files": [
+          {
+            "path": "bare_conf.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/ieeetran/bare_conf.tex"
+          },
+          {
+            "path": "README",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/ieeetran/README"
+          }
+        ]
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "IEEEtran.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ieeetran/IEEEtran.cls",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "官方bare-bones会议模板；保留原占位内容。",
+          "图形与外部BibTeX示例均被注释，活跃正文无需外部文件。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README",
+            "sha256": "cc2de809d6e86ab95cd4e88d97b41cb81dd96cf224e6445474aeb7419f4a0462",
+            "size": 5465
+          },
+          {
+            "path": "bare_conf.tex",
+            "sha256": "cc4fa258aa90115ad6afbd8ca5555f448880b29a971398bf1a20ee5f240b45f7",
+            "size": 20926
+          }
+        ],
+        "tree_sha256": "bcdeb750d8f8704bce80a8f85024ab808dc086d5fac0d850dde022537b3eaa08"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    },
+    {
+      "id": "chinese-tabular2",
+      "document_class": "ctexart",
+      "language": [
+        "zh",
+        "en"
+      ],
+      "features": [
+        "chinese",
+        "table-of-contents",
+        "footnotes",
+        "tables",
+        "named-rows-and-columns",
+        "csv",
+        "json",
+        "expl3",
+        "hyperlinks"
+      ],
+      "project_path": "corpus/blind-v1/projects/chinese-tabular2",
+      "main": "tabular2-sample.tex",
+      "engine": "xelatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tabular2/tabular2-sample.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "tabular2",
+        "revision": "78431",
+        "package_version": "0.4",
+        "license": "LPPL-1.3c-or-later",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/tabular2/README.md:14-54 (LPPL 1.3c+, explicitly enumerates sample and sty)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/tabular2/README.md:75-82 (official sample compilation: xelatex twice)"
+        ],
+        "official_url": "https://ctan.org/pkg/tabular2",
+        "original_files": [
+          {
+            "path": "tabular2-sample.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tabular2/tabular2-sample.tex"
+          },
+          {
+            "path": "README.md",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tabular2/README.md"
+          },
+          {
+            "path": "tabular2.sty",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tabular2/tabular2.sty"
+          }
+        ]
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "static active-source scan and kpsewhich resolution; no compilation",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "ctexart.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ctex/ctexart.cls",
+            "bundled": false
+          },
+          {
+            "file": "tabular2.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tabular2/tabular2.sty",
+            "bundled": true
+          },
+          {
+            "file": "paralist.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/paralist/paralist.sty",
+            "bundled": false
+          },
+          {
+            "file": "hyperref.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperref/hyperref.sty",
+            "bundled": false
+          },
+          {
+            "file": "todo.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/todo/todo.sty",
+            "bundled": false
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [],
+        "system_dependencies_vendored": false,
+        "notes": [
+          "固定复制同一发行版原始tabular2.sty，避免示例与宏接口漂移；其余ctex/paralist/hyperref/todo由安装发行版提供。",
+          "保留date{today}和todo等原始内容，执行日期会影响参考PDF。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README.md",
+            "sha256": "b62edf910a32ac96a62b97877d94b45f05e7e67e1ee429e554824632f106c274",
+            "size": 2987
+          },
+          {
+            "path": "tabular2-sample.tex",
+            "sha256": "25d98251651dd2cd48f67a4ddf975af4cab6e26e5acb93dc4d324e875604b113",
+            "size": 16222
+          },
+          {
+            "path": "tabular2.sty",
+            "sha256": "db301e487407c860fc1bab04bb584a1501fa67a7b4fecb7097c563467bd66b5b",
+            "size": 90345
+          }
+        ],
+        "tree_sha256": "6fb1c2ad90892354efbf5a0a440d2305f0f6db77df7f21cc212fb6c798768438"
+      },
+      "exposure": {
+        "scope": "unseen_to_current_debug_session_before_selection",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true
+      }
+    }
+  ]
+}
