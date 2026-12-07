@@ -929,8 +929,8 @@ impl Parser {
             return Ok(MNode::Fenced(open, close, Row(vec![frac])));
         }
         if name == "prescript" {
-            let sub = flatten(self.parse_group()?);
             let sup = flatten(self.parse_group()?);
+            let sub = flatten(self.parse_group()?);
             let base = flatten(self.parse_group()?);
             return Ok(MNode::SPre(
                 Box::new(base),

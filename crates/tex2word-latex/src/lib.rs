@@ -390,6 +390,7 @@ impl LatexWriter {
             feat.math,
             &["\\usepackage{amsmath}", "\\usepackage{amssymb}"],
         );
+        add(feat.mathtools, &["\\usepackage{mathtools}"]);
         add(feat.graphics, &["\\usepackage{graphicx}"]);
         add(feat.tikz, &["\\usepackage{tikz}"]);
         add(
@@ -1627,6 +1628,7 @@ struct Features {
     abstract_section: bool,
     layout_region: bool,
     math: bool,
+    mathtools: bool,
     graphics: bool,
     tikz: bool,
     subfig: bool,
@@ -1672,7 +1674,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
                 }
                 scan(&section.blocks, feat);
             }
-            Block::MathBlock(_) => feat.math = true,
+            Block::MathBlock(math) => scan_math(&math.latex, feat),
             Block::EquationGroup(group) => {
                 feat.math = true;
                 scan(&group.blocks, feat);
@@ -1727,7 +1729,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
 fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
     for node in inlines {
         match node {
-            Inline::Math(_) => feat.math = true,
+            Inline::Math(math) => scan_math(&math.latex, feat),
             Inline::Link(link) => {
                 feat.links = true;
                 scan_inlines(&link.inlines, feat);
@@ -1749,6 +1751,13 @@ fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
             _ => {}
         }
     }
+}
+
+fn scan_math(latex: &str, feat: &mut Features) {
+    feat.math = true;
+    feat.mathtools |= latex.match_indices("\\prescript").any(|(index, command)| {
+        !latex[index + command.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+    });
 }
 
 /// Serialize an IR document to LaTeX.

@@ -139,6 +139,27 @@ fn native_arrays_bars_and_operator_boxes_survive_structural_readback() {
 }
 
 #[test]
+fn edited_native_prescripts_keep_isotope_numbers_and_compile_dependencies() {
+    for keep_manifest in [true, false] {
+        let edited = replace_native_math(
+            r"\documentclass{article}\begin{document}Before $x+1$ after.\end{document}",
+            "<m:sPre><m:sub><m:r><m:t>6</m:t></m:r></m:sub><m:sup><m:r><m:t>14</m:t></m:r></m:sup><m:e><m:r><m:t>C</m:t></m:r></m:e></m:sPre>",
+            keep_manifest,
+        );
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [
+            r"\prescript{14}{6}{C}",
+            r"\usepackage{mathtools}",
+            "Before",
+            "after.",
+        ] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "revived stale source: {latex}");
+    }
+}
+
+#[test]
 fn inline_native_math_edit_is_not_revived_from_the_manifest() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}",

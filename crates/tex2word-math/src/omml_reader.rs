@@ -599,8 +599,8 @@ pub fn ast_to_latex(node: &MNode) -> String {
         }
         MNode::SPre(base, sub, sup) => format!(
             "\\prescript{{{}}}{{{}}}{{{}}}",
-            sub.as_deref().map(ast_to_latex).unwrap_or_default(),
             sup.as_deref().map(ast_to_latex).unwrap_or_default(),
+            sub.as_deref().map(ast_to_latex).unwrap_or_default(),
             ast_to_latex(base)
         ),
         MNode::BorderBox(r) => format!("\\boxed{{{}}}", row_latex(r)),
