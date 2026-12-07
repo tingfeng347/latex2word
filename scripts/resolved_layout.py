@@ -546,7 +546,7 @@ def _inputs(project, main, build, recorder_paths):
             for path in sorted(files)]
 
 
-def collect(project, main, build, engine, executable, timeout, environment, run_process):
+def collect(project, main, build, engine, executable, timeout, environment, run_process, auxiliary_files=()):
     """Return an explicit collected/unavailable receipt and retain probe evidence."""
     project, main, build = Path(project).resolve(), Path(main).resolve(), Path(build).resolve()
     probe = build / "layout-probe"
@@ -558,7 +558,9 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
         inventory = project_files(project)
         probe.mkdir()
         for path in list(build.rglob("*")):
-            if path.is_file() and not path.is_relative_to(probe) and any(path.name.endswith(suffix) for suffix in AUX_SUFFIXES):
+            if (path.is_file() and not path.is_relative_to(probe)
+                    and (any(path.name.endswith(suffix) for suffix in AUX_SUFFIXES)
+                         or path.relative_to(build).as_posix() in auxiliary_files)):
                 target = probe / path.relative_to(build)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
@@ -590,7 +592,9 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
             heading_probe = probe / "heading-layout"
             heading_probe.mkdir()
             for path in probe.rglob("*"):
-                if path.is_file() and not path.is_relative_to(heading_probe) and any(path.name.endswith(suffix) for suffix in AUX_SUFFIXES):
+                if (path.is_file() and not path.is_relative_to(heading_probe)
+                        and (any(path.name.endswith(suffix) for suffix in AUX_SUFFIXES)
+                             or path.relative_to(probe).as_posix() in auxiliary_files)):
                     target = heading_probe / path.relative_to(probe)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)

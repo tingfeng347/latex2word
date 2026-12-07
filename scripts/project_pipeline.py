@@ -309,16 +309,59 @@ def bibliography_aux_jobs(build):
     return jobs
 
 
-def reference_aux_state(build):
-    """Snapshot every TeX/Biber control file so the final pass is stable."""
+def reference_index_jobs(build, main_stem):
+    """Discover generated indexes, using glossary declarations rather than suffix guesses."""
     build = Path(build).resolve()
-    state = []
-    for pattern in ("*.aux", "*.bcf"):
+    jobs, glossary_inputs = [], set()
+    aux = build / (main_stem + ".aux")
+    text = aux.read_text(errors="replace") if aux.is_file() else ""
+    declarations = re.findall(r"(?m)^\\@newglossary\{[^{}]*\}\{([^{}]*)\}\{([^{}]*)\}\{([^{}]*)\}", text)
+    glossary_outputs, glossary_logs = [], []
+    for log_suffix, output_suffix, input_suffix in declarations:
+        for suffix in (log_suffix, output_suffix, input_suffix):
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", suffix):
+                raise ValueError(f"unsupported glossary file extension {suffix!r}; see {aux}")
+        source = build / (main_stem + "." + input_suffix)
+        if source.is_symlink():
+            raise ValueError(f"glossary input is not a regular generated file: {source.name}")
+        glossary_inputs.add(source)
+        if source.is_file() and source.stat().st_size:
+            glossary_outputs.append(main_stem + "." + output_suffix)
+            glossary_logs.append(main_stem + "." + log_suffix)
+    if glossary_outputs:
+        styles = re.findall(r"(?m)^\\@istfilename\{([^{}]+)\}", text)
+        if len(styles) != 1:
+            raise ValueError(f"glossary build requires one generated style declaration; see {aux}")
+        style = build / styles[0]
+        if (style.is_symlink() or not style.resolve().is_relative_to(build)
+                or not style.is_file()):
+            raise ValueError(f"glossary style must be generated inside reference build: {styles[0]}")
+        inputs = [aux, style, *sorted(path for path in glossary_inputs
+                                    if path.is_file() and path.stat().st_size)]
+        jobs.append({"kind": "makeglossaries", "key": main_stem + ".aux",
+                     "inputs": inputs, "outputs": glossary_outputs, "transcripts": glossary_logs,
+                     "arguments": ["-d", str(build), "./" + main_stem]})
+    for source in sorted(build.rglob("*.idx")):
+        if source in glossary_inputs or source.is_symlink() or not source.is_file() or not source.stat().st_size:
+            continue
+        relative = source.relative_to(build).as_posix()
+        jobs.append({"kind": "makeindex", "key": relative, "inputs": [source],
+                     "outputs": [source.relative_to(build).with_suffix(".ind").as_posix()],
+                     "transcripts": [source.relative_to(build).with_suffix(".ilg").as_posix()],
+                     "arguments": ["./" + relative]})
+    return jobs
+
+
+def reference_aux_state(build, extra_files=()):
+    """Snapshot TeX control/content files, including custom glossary extensions."""
+    build = Path(build).resolve()
+    paths = {build / relative for relative in extra_files}
+    for pattern in ("*.aux", "*.bcf", "*.idx", "*.ind", "*.toc", "*.lof", "*.lot",
+                    "*.out", "*.glo", "*.gls", "*.acn", "*.acr"):
         for path in sorted(build.rglob(pattern)):
-            if path.is_symlink() or not path.is_file():
-                continue
-            state.append((path.relative_to(build).as_posix(), sha(path)))
-    return tuple(state)
+            paths.add(path)
+    return tuple((path.relative_to(build).as_posix(), sha(path))
+                 for path in sorted(paths) if path.is_file() and not path.is_symlink())
 
 
 def compile_reference(project, main, build, engine, timeout):
@@ -353,6 +396,7 @@ def compile_reference(project, main, build, engine, timeout):
     bibtex_signatures = {}
     bibliography_outputs = {}
     biber_signature = None
+    auxiliary_signatures, auxiliary_outputs, auxiliary_files = {}, {}, set()
 
     def run_changed_bibliographies(round_number):
         nonlocal biber_signature
@@ -388,17 +432,58 @@ def compile_reference(project, main, build, engine, timeout):
             ran_bibtex = True
         return ran_bibtex
 
+    def run_changed_indexes(round_number):
+        ran = False
+        for job in reference_index_jobs(build, main.stem):
+            inputs = [path.relative_to(build).as_posix() for path in job["inputs"]]
+            auxiliary_files.update(inputs + job["outputs"])
+            signature = tuple((relative, sha(build / relative)) for relative in inputs)
+            key = (job["kind"], job["key"])
+            if auxiliary_signatures.get(key) == signature:
+                continue
+            executable = shutil.which(job["kind"])
+            if not executable:
+                raise ValueError(f"{job['kind']} is required for {', '.join(inputs)}; install the missing TeX tool")
+            safe_stem = (re.sub(r"[^A-Za-z0-9_.-]+", "_", job["key"])[:80] + "-"
+                         + hashlib.sha256(job["key"].encode()).hexdigest()[:12])
+            input_files = [file_info(path) for path in job["inputs"]]
+            commands.append(run_process(
+                [executable, *job["arguments"]], build,
+                build / f"{job['kind']}-{round_number}-{safe_stem}.log", timeout, env))
+            for relative in job["transcripts"]:
+                transcript = build / relative
+                if not transcript.is_file():
+                    raise ValueError(f"{job['kind']} did not produce required transcript: {relative}")
+                if re.search(r"\b[1-9][0-9]*\s+(?:entries?\s+)?rejected\b",
+                             transcript.read_text(errors="replace"), re.IGNORECASE):
+                    raise ValueError(f"{job['kind']} rejected entries from {job['key']}; see {transcript}")
+            for relative in job["outputs"]:
+                output = build / relative
+                if output.is_symlink() or not output.is_file():
+                    raise ValueError(f"{job['kind']} did not produce required auxiliary output: {relative}")
+                auxiliary_outputs[relative] = {"kind": job["kind"], "input_relative_paths": inputs,
+                                               "inputs": input_files, "relative_path": relative,
+                                               "source": file_info(output),
+                                               "transcripts": [file_info(build / name)
+                                                               for name in job["transcripts"]]}
+            auxiliary_signatures[key] = signature
+            write_json(build / "auxiliary-build.json", list(auxiliary_outputs.values()))
+            ran = True
+        return ran
+
     tex_pass(1)
     run_changed_bibliographies(1)
-    previous_state = reference_aux_state(build)
+    run_changed_indexes(1)
+    previous_state = reference_aux_state(build, auxiliary_files)
     reference_passes = 1
     converged = False
     for number in range(2, MAX_REFERENCE_PASSES + 1):
         tex_pass(number)
         reference_passes = number
-        current_state = reference_aux_state(build)
         bibliography_ran = run_changed_bibliographies(number)
-        if bibliography_ran:
+        indexes_ran = run_changed_indexes(number)
+        current_state = reference_aux_state(build, auxiliary_files)
+        if bibliography_ran or indexes_ran:
             previous_state = current_state
             continue
         if current_state == previous_state:
@@ -421,10 +506,12 @@ def compile_reference(project, main, build, engine, timeout):
     write_json(build / "dependencies.json", list(dependencies.values()))
     if unresolved:
         raise ValueError(f"reference has unresolved citations/references: {unresolved}; see {build}")
-    layout = resolved_layout.collect(project, main, build, engine, executable, timeout, env, run_process)
+    layout = resolved_layout.collect(project, main, build, engine, executable, timeout, env,
+                                     run_process, auxiliary_files=auxiliary_files)
     return {"engine": engine, "commands": commands, "asset_preparations": asset_preparations,
             "reference_passes": reference_passes, "reference_converged": converged,
             "bibliography_outputs": list(bibliography_outputs.values()),
+            "auxiliary_outputs": list(auxiliary_outputs.values()),
             "pdf": pdf_info(build / (main.stem + ".pdf")), "dependencies": str(build / "dependencies.json"),
             "resolved_layout": layout}
 
@@ -958,7 +1045,7 @@ def provenance(args):
         except importlib.metadata.PackageNotFoundError:
             versions[package] = None
     tool_versions = {}
-    for tool in ("pdflatex", "xelatex", "lualatex", "bibtex", "biber", "epstopdf", "gs"):
+    for tool in ("pdflatex", "xelatex", "lualatex", "bibtex", "biber", "makeindex", "makeglossaries", "epstopdf", "gs"):
         executable = shutil.which(tool)
         if executable:
             try:

@@ -24,9 +24,9 @@ pdf-layout 是单独选择的固定布局路线，用 PDF 坐标重建可见页�
 
 产品应在转换前判断输入是否完整且可构建，明确主文件、引擎、项目内外依赖、字体、书目和额外构建步骤。缺失文件、路径冲突、编码问题、多主文件歧义和不支持的构建需求应有具体诊断；不能靠静默忽略依赖或改写源码掩盖问题。需要用户补充信息的情况，应返回可行动的缺失项。
 
-当前状态：本地目录和 ZIP 会暂存、核对文件清单与哈希；路径、文件类型、大小和条目数有约束。主文件可显式指定，仅在唯一候选时自动选择；引擎可指定或按现有线索判断。参考编译保存日志与 .fls 实际依赖及 SHA，并支持固定三轮引擎和现有 bibtex/biber 分支。
+当前状态：本地目录和 ZIP 会暂存、核对文件清单与哈希；路径、文件类型、大小和条目数有约束。主文件可显式指定，仅在唯一候选时自动选择；引擎可指定或按现有线索判断。参考编译保存日志与 .fls 实际依赖及 SHA，在最多 8 遍 TeX 中检查辅助状态收敛，并处理现有 bibtex/biber 分支、默认 MakeIndex 索引及已声明的 glossaries 术语表。辅助输入、产物和日志另存哈希，具体范围见[索引和术语表的参考构建](reference-auxiliary-builds.md)。
 
-这些构件尚不等于完整静态依赖预检或任意 LaTeX 项目构建器。当前不会自动安装宏包、修复源码，或通用处理 makeindex、makeglossaries 等额外步骤。产品仍需补齐构建计划、依赖诊断和支持边界。来源：[project_pipeline.py 的 prepare()/detect_main()/compile_reference()](../scripts/project_pipeline.py)。
+这些构件尚不等于完整静态依赖预检或任意 LaTeX 项目构建器。当前不会自动安装宏包、修复源码，或通用解释 latexmk 配置、自定义排序选项及任意额外步骤。产品仍需补齐构建计划、依赖诊断和支持边界。来源：[project_pipeline.py 的 prepare()/detect_main()/compile_reference()](../scripts/project_pipeline.py)。
 
 ## 无静默降级
 
