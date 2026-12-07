@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LaTeX 项目转换工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="LaTeX 项目转换工作台首页"><span class="page-mark" aria-hidden="true">T<span>W</span></span><span>LaTeX 项目转换工作台</span></a>
+    <span class="local-state"><span aria-hidden="true"></span> 本机 WPS</span>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>把完整项目，交给一次转换。</h1>
+      <p>上传 LaTeX 项目 ZIP，生成可编辑 DOCX，并在本机 WPS 导出、检查差异。</p>
+    </section>
+    <div class="workbench">
+      <section class="source-pane" aria-labelledby="upload-title">
+        <h2 id="upload-title">上传项目</h2>
+        <form id="upload-form">
+          <div id="dropzone" class="upload-zone">
+            <svg class="source-icon" width="42" height="48" viewBox="0 0 42 48" fill="none" aria-hidden="true"><path d="M7 2h19l10 10v33H7z" stroke="currentColor" stroke-width="1.5"/><path d="M26 2v11h10M14 23h15M14 29h15M14 35h10" stroke="currentColor" stroke-width="1.5"/></svg>
+            <label for="project-file">选择或拖入项目 ZIP</label>
+            <p>保留主文件、章节、图片、宏文件和书目。</p>
+            <input id="project-file" name="project" type="file" accept=".zip,application/zip">
+            <p id="file-info" class="file-info">尚未选择文件</p>
+          </div>
+          <details class="options">
+            <summary>主文件与编译选项 <span>通常可自动识别</span></summary>
+            <label for="main-file">主文件路径</label>
+            <input id="main-file" type="text" placeholder="例如 paper/main.tex" autocomplete="off" spellcheck="false">
+            <p class="field-note">相对于 ZIP 根目录。存在多个主文件时需要填写。</p>
+            <label for="engine">参考编译引擎</label>
+            <select id="engine"><option value="">自动识别</option><option value="pdflatex">pdfLaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option></select>
+          </details>
+          <label class="trust"><input id="trusted" type="checkbox" required><span>我确认该项目来自可信来源。转换会编译 TeX 并操作本机 WPS。</span></label>
+          <button id="start-button" type="submit" disabled>开始转换并检查</button>
+          <p id="upload-message" class="form-message" role="status" aria-live="polite"></p>
+          <p class="local-note">仅在本机运行。当前程序没有提供不可信 TeX 沙箱；请勿上传来源不明的项目。<span id="upload-limit"></span></p>
+        </form>
+        <section class="history" aria-labelledby="history-title">
+          <h2 id="history-title">最近作业</h2>
+          <p id="history-empty" class="muted">上传后，这里会保留转换记录。</p>
+          <ul id="job-list"></ul>
+        </section>
+      </section>
+      <section class="result-pane" aria-labelledby="result-title">
+        <div class="result-heading"><h2 id="result-title">转换与检查</h2><span id="job-state" class="state">等待上传</span></div>
+        <div id="empty-state" class="empty-state">
+          <div class="paired-pages" aria-hidden="true"><span>TeX<br><i>{ }</i></span><b>→</b><span>Word<br><i>¶</i></span></div>
+          <h3>从完整项目开始</h3>
+          <p>程序依次编译参考 PDF、生成 DOCX、通过 WPS 导出，再检查内容与版式。生成文件后仍会明确显示检查结果。</p>
+        </div>
+        <div id="job-detail" hidden>
+          <h3 id="job-filename" class="job-filename"></h3>
+          <p id="job-meta" class="job-meta"></p>
+          <ol id="stages" class="stages" aria-label="转换阶段"></ol>
+          <p id="progress-note" class="progress-note" aria-live="polite"></p>
+          <div id="verdict" class="verdict" hidden><h3 id="verdict-title"></h3><p id="verdict-body"></p></div>
+          <p id="failure-message" class="failure-message" hidden></p>
+          <section id="downloads" class="downloads" hidden><h3>下载本次产物</h3><div id="download-list"></div><p>DOCX 可下载不代表检查通过；请结合报告查看缺失、降级和版式差异。</p></section>
+          <details id="log-details" class="log-details"><summary>查看运行日志</summary><div id="logs"><p class="muted">暂无日志。</p></div></details>
+        </div>
+      </section>
+    </div>
+    <footer>默认生成原生 DOCX。机器检查、实际人类审阅与最终验收分别记录；未经人类审阅的修复率和耗时保持未知。</footer>
+  </main>
+</body>
+</html>
