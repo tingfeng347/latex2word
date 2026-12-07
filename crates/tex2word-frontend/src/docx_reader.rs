@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use tex2word_ir::json::{self, Value};
 use tex2word_ir::re::Regex;
 use tex2word_ir::{pystr, *};
-use tex2word_math::omml_reader::{localname, omath_to_latex};
+use tex2word_math::omml_reader::{localname, omath_to_latex, UNSUPPORTED_ELEMENT_ERROR_PREFIX};
 use tex2word_ooxml::column_state::{COLUMN_CHANGE_SDT_PREFIX, INITIAL_COLUMNS_SDT_PREFIX};
 use tex2word_ooxml::parse::fromstring;
 use tex2word_ooxml::symbol_font::{is_symbol_glyph, SYMBOL_FONT};
@@ -112,6 +112,11 @@ impl fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 impl ReadError {
+    /// Unsupported native math must not disappear or fall back to old source.
+    pub fn is_native_math_error(&self) -> bool {
+        self.type_name == "NativeMathError"
+    }
+
     /// A native figure owner or edit that cannot safely be replaced by its manifest.
     pub fn is_native_figure_error(&self) -> bool {
         self.type_name == "NativeFigureError"
@@ -190,7 +195,16 @@ fn local(e: &Element) -> R<&str> {
 }
 
 fn omath(e: &Element) -> R<String> {
-    omath_to_latex(e).map_err(value_error)
+    omath_to_latex(e).map_err(|message| {
+        if message.starts_with(UNSUPPORTED_ELEMENT_ERROR_PREFIX) {
+            ReadError {
+                type_name: "NativeMathError".into(),
+                message,
+            }
+        } else {
+            value_error(message)
+        }
+    })
 }
 
 /// Python `int(s)`.

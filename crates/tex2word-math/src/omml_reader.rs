@@ -11,6 +11,10 @@ use crate::latex_math::{Lit, MNode, MathStyle, Nary, Row};
 use crate::symbols;
 
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+/// Marks content errors that must not be hidden by an older source manifest.
+pub const UNSUPPORTED_ELEMENT_ERROR_PREFIX: &str = "unsupported native math element";
 
 /// lxml's `ValueError` from `etree.QName(e)` on a comment or processing
 /// instruction: the reference raises it for any non-element child it walks.
@@ -83,7 +87,29 @@ fn has_children(e: Option<&Element>) -> Option<&Element> {
 }
 
 fn parse(e: &Element) -> Result<Option<MNode>, String> {
-    let node = match localname(e)? {
+    let name = localname(e)?;
+    let unsupported = || {
+        format!(
+            "{UNSUPPORTED_ELEMENT_ERROR_PREFIX} {{{}}}{name}; refusing to discard formula content",
+            e.ns.as_deref().unwrap_or_default()
+        )
+    };
+    if e.ns.as_deref() != Some(M) {
+        if e.ns.as_deref() == Some(W) {
+            match name {
+                "ins" | "moveTo" => {
+                    return children_to_row(Some(e)).map(|row| Some(MNode::Group(row)))
+                }
+                "del" | "moveFrom" | "bookmarkStart" | "bookmarkEnd" | "proofErr"
+                | "commentRangeStart" | "commentRangeEnd" | "permStart" | "permEnd"
+                | "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart"
+                | "moveToRangeEnd" => return Ok(None),
+                _ => {}
+            }
+        }
+        return Err(unsupported());
+    }
+    let node = match name {
         "r" => MNode::Lit(parse_run(e)),
         "f" => MNode::Frac(
             children_to_row(find(e, "num"))?,
@@ -203,7 +229,8 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
             MNode::Matrix(rows, false)
         }
         "oMath" | "oMathPara" => MNode::Group(children_to_row(Some(e))?),
-        _ => return Ok(None),
+        "argPr" | "oMathParaPr" | "ctrlPr" => return Ok(None),
+        _ => return Err(unsupported()),
     };
     Ok(Some(node))
 }
@@ -678,6 +705,33 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn unsupported_content_cannot_disappear_inside_an_argument() {
+        for body in [
+            "<m:unknownContent><m:r><m:t>x</m:t></m:r></m:unknownContent>",
+            "<m:f><m:num><m:unknownContent/></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>",
+            r#"<foreign:r xmlns:foreign="urn:foreign-math"><foreign:t>x</foreign:t></foreign:r>"#,
+        ] {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let error = omath_to_latex(&fromstring(xml.as_bytes()).unwrap()).unwrap_err();
+            assert!(
+                error.starts_with(UNSUPPORTED_ELEMENT_ERROR_PREFIX),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn math_revisions_recover_current_content_and_skip_deleted_content() {
+        let xml = format!(
+            r#"<m:oMath xmlns:m="{M}" xmlns:w="{W}"><w:bookmarkStart/><m:r><m:t>a</m:t></m:r><w:del><m:unknownContent/></w:del><w:ins><m:r><m:t>+b</m:t></m:r></w:ins><w:moveFrom><m:r><m:t>OLD</m:t></m:r></w:moveFrom><w:moveTo><m:r><m:t>+c</m:t></m:r></w:moveTo><w:bookmarkEnd/></m:oMath>"#
+        );
+        assert_eq!(
+            omath_to_latex(&fromstring(xml.as_bytes()).unwrap()).unwrap(),
+            "a+b+c"
+        );
     }
 
     fn lit(text: &str, upright: bool, bold: bool) -> Lit {

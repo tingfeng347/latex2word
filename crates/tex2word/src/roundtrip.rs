@@ -115,8 +115,12 @@ fn write(doc: &Document) -> Result<String, RoundtripError> {
 pub fn to_latex(docx_bytes: &[u8], reconcile: bool) -> Result<Option<String>, RoundtripError> {
     let manifest_doc = recover_ir(docx_bytes).map_err(RoundtripError)?;
     let Some(mut manifest_doc) = manifest_doc else {
-        let Ok(mut document) = read_docx(docx_bytes, None) else {
-            return Ok(None);
+        let mut document = match read_docx(docx_bytes, None) {
+            Ok(document) => document,
+            Err(error) if error.is_native_math_error() => {
+                return Err(RoundtripError(error.to_string()));
+            }
+            Err(_) => return Ok(None),
         };
         crate::native_drawing_roundtrip::recover_unbound_figures(docx_bytes, &mut document)
             .map_err(RoundtripError)?;
@@ -193,6 +197,11 @@ pub fn to_latex(docx_bytes: &[u8], reconcile: bool) -> Result<Option<String>, Ro
 
     let current = match read_docx_for_roundtrip(docx_bytes, Some(&label_map)) {
         Ok(c) => c,
+        Err(error) if error.is_native_math_error() => {
+            return Err(RoundtripError(format!(
+                "native math content could not be reconciled: {error}"
+            )));
+        }
         Err(error) if error.is_native_table_error() => {
             return Err(RoundtripError(format!(
                 "native table content could not be reconciled: {error}"

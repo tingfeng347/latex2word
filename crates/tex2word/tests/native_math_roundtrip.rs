@@ -30,6 +30,56 @@ fn edit_math(source: &str, before: &str, after: &str) -> Vec<u8> {
     zip::write(&members)
 }
 
+fn replace_native_math(source: &str, body: &str, keep_manifest: bool) -> Vec<u8> {
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .filter(|name| keep_manifest || **name != "word/tex2word/manifest.json")
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let xml = String::from_utf8(bytes).unwrap();
+                assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                let end = xml.find("</m:oMath>").unwrap();
+                format!("{}{}{}", &xml[..start], body, &xml[end..]).into_bytes()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    zip::write(&members)
+}
+
+#[test]
+fn unsupported_native_math_fails_instead_of_disappearing_or_reviving_old_content() {
+    for formula in [
+        "$x+1$",
+        r"\[x+1\]",
+        r"\begin{equation}\label{eq:unknown}x+1\end{equation}",
+    ] {
+        let source = format!(
+            r"\documentclass{{article}}\begin{{document}}Left {formula} right.\end{{document}}"
+        );
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                &source,
+                "<m:unknownContent><m:r><m:t>new</m:t></m:r></m:unknownContent>",
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element")
+                    && error.0.contains("unknownContent"),
+                "{error}"
+            );
+        }
+    }
+}
+
 #[test]
 fn inline_native_math_edit_is_not_revived_from_the_manifest() {
     let edited = edit_math(
