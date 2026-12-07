@@ -53,6 +53,89 @@ pub enum WalkError {
 
 type WResult<T> = Result<T, WalkError>;
 
+/// Scan only the static subset of TeX's integer syntax. In particular, a
+/// numeric prefix followed by a macro is not static: that macro can expand
+/// into more digits. All failure paths leave the caller's position intact.
+fn static_char_code(source: &str, pos: usize) -> Option<(u32, usize)> {
+    fn spaces(source: &str, mut pos: usize) -> Option<usize> {
+        let mut newlines = 0;
+        while let Some(c) = char_at(source, pos) {
+            if !matches!(c, ' ' | '\t' | '\r' | '\n') {
+                break;
+            }
+            if c == '\n' {
+                newlines += 1;
+                if newlines > 1 {
+                    return None;
+                }
+            }
+            pos += c.len_utf8();
+        }
+        Some(pos)
+    }
+    let mut p = spaces(source, pos)?;
+    let mut negative = false;
+    while let Some(c @ ('+' | '-')) = char_at(source, p) {
+        negative ^= c == '-';
+        p = spaces(source, p + 1)?;
+    }
+    let code;
+    if char_at(source, p) == Some('`') {
+        p += 1;
+        let mut c = char_at(source, p)?;
+        if c == '\\' {
+            p += 1;
+            c = char_at(source, p)?;
+            // The minimal safe subset admits control-symbols, not control
+            // words, whose token and following-space boundaries differ.
+            if c.is_ascii_alphabetic() {
+                return None;
+            }
+        }
+        if !c.is_ascii() || c.is_ascii_control() || c == '~' || c == '^' {
+            return None;
+        }
+        code = c as u32;
+        p += c.len_utf8();
+    } else {
+        let radix = match char_at(source, p) {
+            Some('\'') => {
+                p += 1;
+                8
+            }
+            Some('"') => {
+                p += 1;
+                16
+            }
+            _ => 10,
+        };
+        let begin = p;
+        let mut value = 0u32;
+        while let Some(c) = char_at(source, p) {
+            let digit = match c {
+                '0'..='9' => c as u32 - '0' as u32,
+                'A'..='F' if radix == 16 => c as u32 - 'A' as u32 + 10,
+                _ => break,
+            };
+            if digit >= radix {
+                break;
+            }
+            value = value.checked_mul(radix)?.checked_add(digit)?;
+            p += 1;
+        }
+        if p == begin || matches!(char_at(source, p), Some('\\' | '~' | '^')) {
+            return None;
+        }
+        code = value;
+    }
+    if negative && code != 0 {
+        return None;
+    }
+    // A blank line is a paragraph token, not an optional integer-space.
+    let end = spaces(source, p).unwrap_or(p);
+    Some((code, end))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tok {
     Char,
@@ -546,6 +629,19 @@ impl LatexWalker {
         ps: &ParsingState,
     ) -> WResult<(Option<ParsedArgs>, usize, usize)> {
         match parser {
+            ArgsParser::StaticChar => {
+                let Some((code, end)) = static_char_code(&self.s, pos) else {
+                    return Ok((None, pos, 0));
+                };
+                Ok((
+                    Some(ParsedArgs {
+                        char_code: Some(code),
+                        ..Default::default()
+                    }),
+                    pos,
+                    end - pos,
+                ))
+            }
             ArgsParser::Standard {
                 argspec,
                 optional_arg_no_space,
@@ -606,6 +702,7 @@ impl LatexWalker {
                         argnlist,
                         verbatim_text: None,
                         verbatim_delimiters: None,
+                        char_code: None,
                     }),
                     pos,
                     p - pos,
@@ -626,6 +723,7 @@ impl LatexWalker {
                         argnlist: vec![Some(self.chars_node(text, pos, off))],
                         verbatim_text: Some(text.to_string()),
                         verbatim_delimiters: None,
+                        char_code: None,
                     }),
                     pos,
                     off,
@@ -663,6 +761,7 @@ impl LatexWalker {
                         argnlist: vec![Some(self.chars_node(text, beginpos, endpos - beginpos))],
                         verbatim_text: Some(text.to_string()),
                         verbatim_delimiters: Some((delim, delim)),
+                        char_code: None,
                     }),
                     pos,
                     endpos + delim.len_utf8() - pos,
