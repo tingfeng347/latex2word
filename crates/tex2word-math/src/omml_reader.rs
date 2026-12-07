@@ -7,7 +7,7 @@
 use tex2word_ir::pystr;
 use tex2word_ooxml::xml::Element;
 
-use crate::latex_math::{Lit, MNode, MathStyle, Nary, Row};
+use crate::latex_math::{Lit, MNode, MathBoxKind, MathStyle, Nary, Row};
 use crate::symbols;
 
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -84,6 +84,51 @@ fn on_off(pr: Option<&Element>, name: &str) -> bool {
 /// A non-empty child element list (`len(el)` counts every child node).
 fn has_children(e: Option<&Element>) -> Option<&Element> {
     e.filter(|e| !e.children.is_empty())
+}
+
+fn parse_phantom(element: &Element) -> Result<MNode, String> {
+    let properties = find(element, "phantPr");
+    // Unlike the zero-extent switches, show defaults to true when omitted.
+    let show = properties.and_then(|pr| find(pr, "show")).is_none() || on_off(properties, "show");
+    let zero_ascent = on_off(properties, "zeroAsc");
+    let zero_descent = on_off(properties, "zeroDesc");
+    let zero_width = on_off(properties, "zeroWid");
+    // These properties need spacing/alignment models the LaTeX writer does
+    // not yet have. Never silently hide or enlarge the native expression.
+    let unsupported = if on_off(properties, "transp") {
+        Some("transp: transparent phantom spacing")
+    } else if show && zero_width {
+        Some("zeroWid: visible zero-width phantom alignment")
+    } else {
+        None
+    };
+    if let Some(property) = unsupported {
+        return Err(format!(
+            "{UNSUPPORTED_ELEMENT_ERROR_PREFIX} {{{M}}}phant; cannot preserve {property}"
+        ));
+    }
+    let body = children_to_row(find(element, "e"))?;
+    let base = if show {
+        MNode::MathBox(body, MathBoxKind::Ordinary)
+    } else if zero_width {
+        MNode::MathBox(body, MathBoxKind::VerticalPhantom)
+    } else if zero_ascent && zero_descent {
+        return Ok(MNode::MathBox(body, MathBoxKind::HorizontalPhantom));
+    } else {
+        MNode::Phantom(body)
+    };
+    let kind = match (zero_ascent, zero_descent) {
+        (true, true) => MathBoxKind::Smash,
+        (true, false) => MathBoxKind::SmashTop,
+        (false, true) => MathBoxKind::SmashBottom,
+        (false, false) => return Ok(base),
+    };
+    // Visible ordinary boxes do not need an extra nested ordinary wrapper.
+    let body = match base {
+        MNode::MathBox(body, MathBoxKind::Ordinary) => body,
+        base => Row(vec![base]),
+    };
+    Ok(MNode::MathBox(body, kind))
 }
 
 fn equation_array_cells(argument: &Element) -> Result<Vec<Row>, String> {
@@ -269,7 +314,7 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
                 .transpose()?,
         ),
         "borderBox" => MNode::BorderBox(children_to_row(find(e, "e"))?),
-        "phant" => MNode::Phantom(children_to_row(find(e, "e"))?),
+        "phant" => parse_phantom(e)?,
         "groupChr" => {
             let pr = find(e, "groupChrPr");
             MNode::GroupChr(
@@ -605,6 +650,17 @@ pub fn ast_to_latex(node: &MNode) -> String {
         ),
         MNode::BorderBox(r) => format!("\\boxed{{{}}}", row_latex(r)),
         MNode::Phantom(r) => format!("\\phantom{{{}}}", row_latex(r)),
+        MNode::MathBox(body, kind) => {
+            let command = match kind {
+                MathBoxKind::Ordinary => "mathord",
+                MathBoxKind::HorizontalPhantom => "hphantom",
+                MathBoxKind::VerticalPhantom => "vphantom",
+                MathBoxKind::Smash => "smash",
+                MathBoxKind::SmashTop => "smash[t]",
+                MathBoxKind::SmashBottom => "smash[b]",
+            };
+            format!("\\{command}{{{}}}", row_latex(body))
+        }
         MNode::GroupChr(body, _, pos) => {
             let cmd = if pos == "top" {
                 "overbrace"

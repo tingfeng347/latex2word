@@ -143,6 +143,18 @@ pub struct Nary {
     pub limloc: String,
 }
 
+/// Ordinary math boxes whose width, ascent or descent differs from their
+/// contents. Each kind has a native OMML phantom and a LaTeX equivalent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathBoxKind {
+    Ordinary,
+    HorizontalPhantom,
+    VerticalPhantom,
+    Smash,
+    SmashTop,
+    SmashBottom,
+}
+
 /// The math AST.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MNode {
@@ -177,6 +189,8 @@ pub enum MNode {
     Operator(Row),
     /// Invisible content retaining its width and vertical extent (m:phant).
     Phantom(Row),
+    /// Visible or dimension-restricted math boxes (m:phant).
+    MathBox(Row, MathBoxKind),
     /// an over/under brace group: (body, char, pos "top"/"bot")
     GroupChr(Row, String, String),
     /// rows of cells; `aligned` renders column-justified
@@ -917,6 +931,14 @@ impl Parser {
         if name == "phantom" {
             return Ok(MNode::Phantom(self.parse_group()?));
         }
+        if matches!(name, "hphantom" | "vphantom" | "mathord") {
+            let kind = match name {
+                "hphantom" => MathBoxKind::HorizontalPhantom,
+                "vphantom" => MathBoxKind::VerticalPhantom,
+                _ => MathBoxKind::Ordinary,
+            };
+            return Ok(MNode::MathBox(self.parse_group()?, kind));
+        }
         if name == "genfrac" {
             let open = row_text(&self.parse_group()?);
             let close = row_text(&self.parse_group()?);
@@ -965,10 +987,17 @@ impl Parser {
             return Ok(MNode::Fenced("(".into(), ")".into(), self.parse_group()?));
         }
         if name == "smash" {
-            if self.peek() == Tok::Char('[') {
-                self.parse_optional()?; // [t]/[b]/[tb]: vertical extent only
-            }
-            return Ok(MNode::Group(self.parse_group()?));
+            let kind = if self.peek() == Tok::Char('[') {
+                match row_text(&self.parse_optional()?).as_str() {
+                    "t" => MathBoxKind::SmashTop,
+                    "b" => MathBoxKind::SmashBottom,
+                    "tb" => MathBoxKind::Smash,
+                    option => return Err(MathError::unsupported("smash option", option)),
+                }
+            } else {
+                MathBoxKind::Smash
+            };
+            return Ok(MNode::MathBox(self.parse_group()?, kind));
         }
         if name == "idotsint" {
             return Ok(MNode::Row(Row(vec![
@@ -1087,13 +1116,7 @@ impl Parser {
         }
         if matches!(
             name,
-            "mathbin"
-                | "mathrel"
-                | "mathord"
-                | "mathopen"
-                | "mathclose"
-                | "mathpunct"
-                | "mathinner"
+            "mathbin" | "mathrel" | "mathopen" | "mathclose" | "mathpunct" | "mathinner"
         ) {
             // math-class wrappers only affect spacing -> render their content
             return Ok(MNode::Group(self.parse_group()?));
@@ -1450,7 +1473,9 @@ fn text_hyphens(items: &mut [MNode]) {
             MNode::Lit(l) if l.text.contains(MINUS) => {
                 l.text = l.text.replace(MINUS, "-");
             }
-            MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => text_hyphens(&mut r.0),
+            MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) | MNode::MathBox(r, _) => {
+                text_hyphens(&mut r.0)
+            }
             _ => {}
         }
     }
@@ -1472,6 +1497,7 @@ fn apply_style(node: &mut MNode, upright: bool, bold: bool, script: Option<&str>
         MNode::Group(r)
         | MNode::Row(r)
         | MNode::Phantom(r)
+        | MNode::MathBox(r, _)
         | MNode::Bar(r, _)
         | MNode::Operator(r) => {
             for item in r.0.iter_mut() {
@@ -1529,6 +1555,7 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
         | MNode::BorderBox(r)
         | MNode::Operator(r)
         | MNode::Phantom(r)
+        | MNode::MathBox(r, _)
         | MNode::GroupChr(r, _, _) => {
             for item in &mut r.0 {
                 apply_symbol_style(item, style, script, tex_bold);
@@ -1750,7 +1777,8 @@ fn attach_in_children(node: &mut MNode) {
         | MNode::Sqrt(r)
         | MNode::BorderBox(r)
         | MNode::Operator(r)
-        | MNode::Phantom(r) => attach_nary_bodies(r),
+        | MNode::Phantom(r)
+        | MNode::MathBox(r, _) => attach_nary_bodies(r),
         MNode::Accent(r, _)
         | MNode::Bar(r, _)
         | MNode::Fenced(_, _, r)

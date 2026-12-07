@@ -10,7 +10,9 @@ use tex2word_ir::re::Regex;
 use tex2word_ooxml::xml::{el, preserve_space, qn, sub, Element};
 use tex2word_ooxml::xml_safe;
 
-use crate::latex_math::{self as L, MNode, MathError, MathStyle, Row, SymbolStyleContext};
+use crate::latex_math::{
+    self as L, MNode, MathBoxKind, MathError, MathStyle, Row, SymbolStyleContext,
+};
 
 // strip equation-numbering / label noise before parsing a math line
 static LABEL_RE: LazyLock<Regex> =
@@ -368,6 +370,34 @@ fn emit_single(node: &MNode) -> Element {
             sub(pr, "m:show", &[("m:val", "0")]);
             p.append(fill_row("m:e", body));
             p
+        }
+        MNode::MathBox(body, kind) => {
+            let mut phantom = el("m:phant", &[]);
+            let properties = sub(&mut phantom, "m:phantPr", &[]);
+            let (show, zero_ascent, zero_descent, zero_width) = match kind {
+                MathBoxKind::Ordinary => (true, false, false, false),
+                MathBoxKind::HorizontalPhantom => (false, true, true, false),
+                MathBoxKind::VerticalPhantom => (false, false, false, true),
+                MathBoxKind::Smash => (true, true, true, false),
+                MathBoxKind::SmashTop => (true, true, false, false),
+                MathBoxKind::SmashBottom => (true, false, true, false),
+            };
+            sub(
+                properties,
+                "m:show",
+                &[("m:val", if show { "1" } else { "0" })],
+            );
+            for (name, enabled) in [
+                ("m:zeroAsc", zero_ascent),
+                ("m:zeroDesc", zero_descent),
+                ("m:zeroWid", zero_width),
+            ] {
+                if enabled {
+                    sub(properties, name, &[("m:val", "1")]);
+                }
+            }
+            phantom.append(fill_row("m:e", body));
+            phantom
         }
         MNode::GroupChr(body, ch, pos) => {
             let mut g = el("m:groupChr", &[]);

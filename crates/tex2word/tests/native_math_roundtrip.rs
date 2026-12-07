@@ -160,6 +160,89 @@ fn edited_native_prescripts_keep_isotope_numbers_and_compile_dependencies() {
 }
 
 #[test]
+fn native_phantom_visibility_and_extent_edits_survive_manifest_reconciliation() {
+    for (properties, expected) in [
+        ("", r"\mathord{y+9}"),
+        ("<m:zeroAsc/>", r"\smash[t]{y+9}"),
+        ("<m:zeroDesc/>", r"\smash[b]{y+9}"),
+        (
+            r#"<m:show m:val="false"/><m:zeroAsc/><m:zeroDesc/>"#,
+            r"\hphantom{y+9}",
+        ),
+        (r#"<m:show m:val="0"/><m:zeroWid/>"#, r"\vphantom{y+9}"),
+    ] {
+        let body = format!("<m:phant><m:phantPr>{properties}</m:phantPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:phant>");
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}Before.\[\phantom{x+1}\]After.\end{document}",
+                &body,
+                keep_manifest,
+            );
+            let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+            for content in [expected, "Before.", "After."] {
+                assert!(latex.contains(content), "lost {content}: {latex}");
+            }
+            assert!(!latex.contains("x+1"), "revived stale math: {latex}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_phantom_layout_cannot_revive_manifest_math() {
+    for properties in ["<m:transp/>", "<m:zeroWid/>"] {
+        let body = format!("<m:phant><m:phantPr>{properties}</m:phantPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:phant>");
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}$x+1$\end{document}",
+                &body,
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element"),
+                "{error}"
+            );
+            assert!(error.0.contains("phant"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn dimension_restricted_math_boxes_use_native_objects_without_fallback() {
+    let source = r"\documentclass{article}\usepackage{amsmath}\begin{document}$\hphantom{x}$ $\vphantom{y}$ $\smash[t]{z}$ $\smash[b]{w}$\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    assert_eq!(converted.report.math_omml, 4);
+    assert_eq!(converted.report.math_raw, 0);
+    assert_eq!(converted.report.math_image, 0);
+    assert!(
+        converted.report.warnings().is_empty(),
+        "{:?}",
+        converted.report.warnings()
+    );
+    assert!(tex2word_validate::validate_docx(&converted.docx)
+        .unwrap()
+        .is_empty());
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members = archive
+        .names()
+        .iter()
+        .filter(|name| **name != "word/tex2word/manifest.json")
+        .map(|name| (name.to_string(), archive.read(name).unwrap()))
+        .collect::<Vec<_>>();
+    let latex = roundtrip::to_latex(&zip::write(&members), true)
+        .unwrap()
+        .unwrap();
+    for expected in [
+        r"\hphantom{x}",
+        r"\vphantom{y}",
+        r"\smash[t]{z}",
+        r"\smash[b]{w}",
+    ] {
+        assert!(latex.contains(expected), "lost {expected}: {latex}");
+    }
+}
+
+#[test]
 fn inline_native_math_edit_is_not_revived_from_the_manifest() {
     let edited = edit_math(
         r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}",
