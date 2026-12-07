@@ -996,10 +996,7 @@ impl Parser {
             text_hyphens(&mut row.0);
             return Ok(styled(row, true, name == "textbf", None));
         }
-        if matches!(
-            name,
-            "mathrm" | "operatorname" | "operatorname*" | "mathsf" | "mathtt"
-        ) {
+        if matches!(name, "mathrm" | "operatorname" | "operatorname*") {
             return Ok(styled(self.parse_group()?, true, false, None));
         }
         if matches!(name, "textit" | "textsl" | "emph") {
@@ -1019,6 +1016,11 @@ impl Parser {
         // Generic alphabets use explicit project context, or unicode-math's
         // TeX defaults. Explicit up/it variants are context-independent.
         let symbol_style = match name {
+            // These alphabets select a native math script, not normal text.
+            // Use the same structural traversal as explicit symbol styles
+            // so subscripts/fractions inherit it and inner alphabets win.
+            "mathsf" => Some((MathStyle::Plain, Some("sans-serif"), false)),
+            "mathtt" => Some((MathStyle::Plain, Some("monospace"), false)),
             "symup" => Some((MathStyle::Plain, None, false)),
             "symit" => Some((MathStyle::Italic, None, false)),
             "symbf" => Some((
@@ -1050,7 +1052,11 @@ impl Parser {
             for item in &mut row.0 {
                 apply_symbol_style(item, style, script, tex_bold);
             }
-            return Ok(MNode::Group(merge_lits(row)));
+            // Only join the letters this alphabet styled. Combining untouched
+            // operators with function names would turn `+\sin` into prose.
+            return Ok(MNode::Group(merge_lits(row, |lit| {
+                lit.math_style.is_some()
+            })));
         }
         if name == "mathbb" {
             return Ok(styled(
@@ -1411,16 +1417,18 @@ fn styled(mut row: Row, upright: bool, bold: bool, script: Option<&str>) -> MNod
     for item in row.0.iter_mut() {
         apply_style(item, upright, bold, script);
     }
-    MNode::Group(merge_lits(row))
+    MNode::Group(merge_lits(row, |_| true))
 }
 
 /// Join neighbouring leaves of the same style into one run, so `\mathrm{Beta}`
 /// or an `\operatorname{rel}` is one word, not four separately spaced letters.
-fn merge_lits(row: Row) -> Row {
+fn merge_lits(row: Row, may_merge: impl Fn(&Lit) -> bool) -> Row {
     let mut out: Vec<MNode> = Vec::with_capacity(row.0.len());
     for node in row.0 {
         if let (Some(MNode::Lit(prev)), MNode::Lit(cur)) = (out.last_mut(), &node) {
-            if prev.upright == cur.upright
+            if may_merge(prev)
+                && may_merge(cur)
+                && prev.upright == cur.upright
                 && prev.bold == cur.bold
                 && prev.script == cur.script
                 && prev.math_style == cur.math_style
