@@ -2,6 +2,7 @@
 //! the source-level rewrites that run before macro expansion (port of
 //! `frontend/preprocess.py`).
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::LazyLock;
 
@@ -27,6 +28,18 @@ lazy_re!(GRAPHICSPATH_RE, r"\\graphicspath(?![A-Za-z@])");
 // subfiles: \subfile{f} / \subfileinclude{f} inline the subfile's document body
 lazy_re!(SUBFILE_RE, r"\\subfile(?:include)?\s*\{([^}]+)\}");
 lazy_re!(ENDINPUT_RE, r"\\endinput(?![A-Za-z@])");
+// shortvrb turns a delimiter into an active verbatim character. Handle the
+// common MakeShortVerb/DeleteShortVerb form before macro expansion so
+// commands printed as documentation (for example |\\appendix|) cannot be
+// executed by the parser.
+lazy_re!(
+    SHORTVERB_DECL_RE,
+    r"\\(?P<action>MakeShortVerb|DeleteShortVerb)\s*\*?\s*\{\s*\\?(?P<delim>[^\s{}])\s*\}"
+);
+lazy_re!(
+    SHORTVERB_ENV_BEGIN_RE,
+    r"\\begin\s*\{(?P<env>verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|alltt|filecontents\*?|comment|spverbatim|boxedverbatim)\}"
+);
 // import package: \import{dir/}{file}, \subimport{dir/}{file} (and *from variants)
 lazy_re!(
     IMPORT_RE,
@@ -81,7 +94,7 @@ static COMMENT_SCAN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         concat!(
             r"\\begin\s*\{{(?P<env>{})\}}",
-            r"|\\(?P<inline>verb\*?|lstinline|url|path|nolinkurl)(?![A-Za-z])",
+            r"|\\(?P<inline>verb\*?|Verb|lstinline|url|path|nolinkurl)(?![A-Za-z])",
             r"|\\[\\%]", // \\ and \% are not comment starts
             r"|%"
         ),
@@ -136,21 +149,307 @@ pub fn strip_comments(source: &str) -> String {
     out
 }
 
+fn escaped_at(source: &str, pos: usize) -> bool {
+    source[..pos]
+        .bytes()
+        .rev()
+        .take_while(|b| *b == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
+fn group_end(source: &str, start: usize, open: char, close: char) -> Option<usize> {
+    if !source[start..].starts_with(open) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut cursor = start;
+    while cursor < source.len() {
+        let c = source[cursor..].chars().next()?;
+        if c == '%' && !escaped_at(source, cursor) {
+            cursor = source[cursor..]
+                .find('\n')
+                .map(|offset| cursor + offset + 1)
+                .unwrap_or(source.len());
+            continue;
+        }
+        if !escaped_at(source, cursor) {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(cursor + c.len_utf8());
+                }
+            }
+        }
+        cursor += c.len_utf8();
+    }
+    None
+}
+
+fn skip_space(source: &str, mut cursor: usize) -> usize {
+    while cursor < source.len() {
+        let c = source[cursor..]
+            .chars()
+            .next()
+            .expect("valid UTF-8 position");
+        if !c.is_whitespace() {
+            break;
+        }
+        cursor += c.len_utf8();
+    }
+    cursor
+}
+
+fn control_word_end(source: &str, start: usize) -> Option<usize> {
+    if source.as_bytes().get(start) != Some(&b'\\') {
+        return None;
+    }
+    let mut cursor = start + 1;
+    while cursor < source.len() {
+        let byte = source.as_bytes()[cursor];
+        if !byte.is_ascii_alphabetic() && byte != b'@' {
+            break;
+        }
+        cursor += 1;
+    }
+    (cursor > start + 1).then_some(cursor)
+}
+
+fn optional_group_end(source: &str, start: usize) -> Option<usize> {
+    if !source[start..].starts_with('[') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut cursor = start;
+    while cursor < source.len() {
+        let c = source[cursor..].chars().next()?;
+        if !escaped_at(source, cursor) {
+            if c == '[' {
+                depth += 1;
+            } else if c == ']' {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(cursor + 1);
+                }
+            }
+        }
+        cursor += c.len_utf8();
+    }
+    None
+}
+
+/// Skip common macro definitions so declarations in replacement text are not
+/// mistaken for commands executed at the definition site.
+fn macro_definition_end(source: &str, start: usize) -> Option<usize> {
+    if escaped_at(source, start) {
+        return None;
+    }
+    let command_end = control_word_end(source, start)?;
+    let command = &source[start + 1..command_end];
+    let mut cursor = command_end;
+    match command {
+        "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => {
+            if source[cursor..].starts_with('*') {
+                cursor += 1;
+            }
+            cursor = skip_space(source, cursor);
+            if source[cursor..].starts_with('{') {
+                cursor = group_end(source, cursor, '{', '}')?;
+            } else if source[cursor..].starts_with('\\') {
+                cursor = control_word_end(source, cursor)?;
+            } else {
+                return None;
+            }
+            cursor = skip_space(source, cursor);
+            if let Some(end) = optional_group_end(source, cursor) {
+                cursor = skip_space(source, end);
+                if let Some(end) = optional_group_end(source, cursor) {
+                    cursor = skip_space(source, end);
+                }
+            }
+            group_end(source, cursor, '{', '}')
+        }
+        "newenvironment" | "renewenvironment" | "provideenvironment" => {
+            if source[cursor..].starts_with('*') {
+                cursor += 1;
+            }
+            cursor = skip_space(source, cursor);
+            cursor = group_end(source, cursor, '{', '}')?;
+            cursor = skip_space(source, cursor);
+            if let Some(end) = optional_group_end(source, cursor) {
+                cursor = skip_space(source, end);
+                if let Some(end) = optional_group_end(source, cursor) {
+                    cursor = skip_space(source, end);
+                }
+            }
+            cursor = group_end(source, cursor, '{', '}')?;
+            cursor = skip_space(source, cursor);
+            group_end(source, cursor, '{', '}')
+        }
+        "def" | "gdef" | "edef" | "xdef" => {
+            cursor = skip_space(source, cursor);
+            cursor = control_word_end(source, cursor)?;
+            while cursor < source.len() {
+                let c = source[cursor..].chars().next()?;
+                if c == '%' && !escaped_at(source, cursor) {
+                    cursor = source[cursor..]
+                        .find('\n')
+                        .map(|offset| cursor + offset + 1)
+                        .unwrap_or(source.len());
+                    continue;
+                }
+                if c == '{' && !escaped_at(source, cursor) {
+                    return group_end(source, cursor, '{', '}');
+                }
+                cursor += c.len_utf8();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn shortverb_environment_end(source: &str, pos: usize) -> Option<usize> {
+    let begin = SHORTVERB_ENV_BEGIN_RE.match_at(source, pos)?;
+    let env = begin.name("env")?;
+    let close = format!(r"\end{{{env}}}");
+    source[begin.end()..]
+        .find(&close)
+        .map(|off| begin.end() + off + close.len())
+}
+
+/// Protect the same literal arguments during input expansion, shortverb
+/// normalization, and comment stripping. Commands inside them are text.
+pub(crate) fn inline_literal_end(source: &str, pos: usize) -> Option<usize> {
+    let command_end = control_word_end(source, pos)?;
+    let mut command = &source[pos + 1..command_end];
+    if !matches!(
+        command,
+        "verb" | "Verb" | "lstinline" | "mintinline" | "url" | "path" | "nolinkurl"
+    ) {
+        return None;
+    }
+    let mut argument_start = command_end;
+    if command == "mintinline" {
+        argument_start = skip_space(source, argument_start);
+        if let Some(end) = optional_group_end(source, argument_start) {
+            argument_start = skip_space(source, end);
+        }
+        argument_start = group_end(source, argument_start, '{', '}')?;
+    }
+    if command == "verb" && source[argument_start..].starts_with('*') {
+        command = "verb*";
+        argument_start += 1;
+    }
+    let end = inline_verbatim_end(source, argument_start, command);
+    (end > argument_start).then_some(end)
+}
+
+fn shortverb_close(source: &str, start: usize, delimiter: char) -> Option<usize> {
+    let mut cursor = start + delimiter.len_utf8();
+    while cursor < source.len() {
+        let c = source[cursor..].chars().next()?;
+        if c == '\n' {
+            return None;
+        }
+        if c == delimiter {
+            return Some(cursor);
+        }
+        cursor += c.len_utf8();
+    }
+    None
+}
+
+/// Rewrite active shortvrb delimiters to ordinary \\verb commands.
+pub fn normalize_shortverbs(source: &str) -> String {
+    normalize_shortverbs_with_state(source, &mut std::collections::HashSet::new())
+}
+
+fn normalize_shortverbs_with_state(
+    source: &str,
+    active: &mut std::collections::HashSet<char>,
+) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+    while pos < source.len() {
+        if source.as_bytes()[pos] == b'%' && !escaped_at(source, pos) {
+            let end = source[pos..]
+                .find('\n')
+                .map(|offset| pos + offset)
+                .unwrap_or(source.len());
+            out.push_str(&source[pos..end]);
+            pos = end;
+            continue;
+        }
+        if source.as_bytes()[pos] == b'\\' && !escaped_at(source, pos) {
+            if let Some(end) = macro_definition_end(source, pos) {
+                out.push_str(&source[pos..end]);
+                pos = end;
+                continue;
+            }
+            if let Some(end) = shortverb_environment_end(source, pos) {
+                out.push_str(&source[pos..end]);
+                pos = end;
+                continue;
+            }
+            if let Some(end) = inline_literal_end(source, pos) {
+                out.push_str(&source[pos..end]);
+                pos = end;
+                continue;
+            }
+            if let Some(decl) = SHORTVERB_DECL_RE.match_at(source, pos) {
+                let delimiter = decl.name("delim").and_then(|d| d.chars().next());
+                out.push_str(&source[pos..decl.end()]);
+                if let Some(delimiter) = delimiter {
+                    if decl.name("action") == Some("MakeShortVerb") {
+                        active.insert(delimiter);
+                    } else {
+                        active.remove(&delimiter);
+                    }
+                }
+                pos = decl.end();
+                continue;
+            }
+        }
+        let c = source[pos..].chars().next().expect("valid UTF-8 position");
+        if active.contains(&c) && !escaped_at(source, pos) {
+            if let Some(close) = shortverb_close(source, pos, c) {
+                out.push_str(r"\verb");
+                out.push_str(&source[pos..close + c.len_utf8()]);
+                pos = close + c.len_utf8();
+                continue;
+            }
+        }
+        out.push(c);
+        pos += c.len_utf8();
+    }
+    out
+}
+
 /// End index of the argument of `\verb|..|`, `\lstinline[..]{..}`,
 /// `\url{..}` & co. that starts at `i` (`i` itself if there is none).
 fn inline_verbatim_end(s: &str, mut i: usize, cmd: &str) -> usize {
     let n = s.len();
     let b = s.as_bytes();
+    while i < n && matches!(b[i], b' ' | b'\t') {
+        i += 1;
+    }
     if cmd == "lstinline" && i < n && b[i] == b'[' {
         i = match s[i..].find(']') {
             Some(k) => i + k + 1,
             None => n,
         };
+        while i < n && matches!(b[i], b' ' | b'\t') {
+            i += 1;
+        }
     }
     if i >= n {
         return n;
     }
-    if b[i] == b'{' && cmd != "verb" && cmd != "verb*" {
+    if b[i] == b'{' && !matches!(cmd, "verb" | "verb*" | "Verb") {
         let mut depth = 0i64;
         for (j, &c) in b.iter().enumerate().skip(i) {
             match c {
@@ -190,148 +489,222 @@ fn inline_verbatim_end(s: &str, mut i: usize, cmd: &str) -> usize {
 /// (`gen/outer.tex` doing `\input{gen/inner}` means `gen/inner.tex`).
 /// Inside an `\import`-ed file, the import directory comes first.
 pub fn flatten_inputs(source: &str, base_dir: &str) -> io::Result<String> {
-    flatten_inputs_depth(source, base_dir, 0, &[])
+    flatten_shortverb_stream(
+        &control_chars(source),
+        base_dir,
+        0,
+        &[],
+        None,
+        &mut std::collections::HashSet::new(),
+    )
 }
 
-fn flatten_inputs_depth(
+fn find_input(name: &str, search: &[String]) -> Option<String> {
+    let candidates = if name.ends_with(".tex") {
+        vec![name.to_string()]
+    } else {
+        vec![name.to_string(), format!("{name}.tex")]
+    };
+    for directory in search {
+        for candidate in &candidates {
+            let path = pyos::join2(directory, candidate);
+            if pyos::isfile(&path) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn flatten_shortverb_file(
+    path: &str,
+    nested: Vec<String>,
+    body_only: bool,
+    base_dir: &str,
+    depth: usize,
+    inherited_encoding: Option<pyos::TexEncoding>,
+    shortverbs: &mut std::collections::HashSet<char>,
+) -> io::Result<String> {
+    let (mut source, file_encoding) =
+        pyos::read_tex_source_with_encoding(path, Errors::Strict, inherited_encoding)?;
+    source = control_chars(&source);
+    if body_only {
+        if let Some(begin) = source.find("\\begin{document}") {
+            let end = source.rfind("\\end{document}");
+            let from = begin + "\\begin{document}".len();
+            let to = match end {
+                Some(end) if end > begin => end,
+                _ => source.len(),
+            };
+            source = source[from..to.max(from)].to_string();
+        }
+    }
+    flatten_shortverb_stream(
+        &source,
+        base_dir,
+        depth + 1,
+        &dedupe(&nested),
+        Some(file_encoding),
+        shortverbs,
+    )
+}
+
+/// Expand files and normalize shortverb in source order so state changes in
+/// the caller and included files take effect at the actual input point.
+fn flatten_shortverb_stream(
     source: &str,
     base_dir: &str,
     depth: usize,
     dirs: &[String],
+    inherited_encoding: Option<pyos::TexEncoding>,
+    shortverbs: &mut std::collections::HashSet<char>,
 ) -> io::Result<String> {
     if depth > 20 {
-        return Ok(source.to_string());
+        return Ok(normalize_shortverbs_with_state(source, shortverbs));
     }
+    let encoding = pyos::tex_source_encoding(source)?.or(inherited_encoding);
     let dirs: Vec<String> = if dirs.is_empty() {
         vec![base_dir.to_string()]
     } else {
         dirs.to_vec()
     };
-    // Some projects copy graphicx's search list to LaTeX's input path and
-    // then `\input` drawing sources from it. Resolve inherited graphics
-    // paths before the current-directory fallback, as graphicx does.
     let mut search_dirs = graphicspath_dirs(source, base_dir);
     search_dirs.extend(dirs);
     let search_dirs = dedupe(&search_dirs);
-    let inline = |path: &str, nested: Vec<String>, body_only: bool| -> io::Result<String> {
-        let mut inner = strip_comments(&control_chars(&pyos::read_text(path, Errors::Strict)?));
-        if body_only {
-            // a subfile: only what is between \begin/\end{document}
-            if let Some(b) = inner.find("\\begin{document}") {
-                let e = inner.rfind("\\end{document}");
-                let from = b + "\\begin{document}".len();
-                let to = match e {
-                    Some(e) if e > b => e,
-                    _ => inner.len(),
-                };
-                inner = inner[from..to.max(from)].to_string();
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+
+    while pos < source.len() {
+        let c = source[pos..].chars().next().expect("valid UTF-8 position");
+
+        if shortverbs.contains(&c) && !escaped_at(source, pos) {
+            if let Some(close) = shortverb_close(source, pos, c) {
+                out.push_str(r"\verb");
+                out.push_str(&source[pos..close + c.len_utf8()]);
+                pos = close + c.len_utf8();
+                continue;
             }
         }
-        if let Some(end) = ENDINPUT_RE.search(&inner) {
-            // \endinput: TeX stops reading this file after the current line
-            let (es, ee) = (end.start(), end.end());
-            let rest = match inner[ee..].find('\n') {
-                Some(k) => inner[ee..ee + k].to_string(),
-                None => String::new(),
-            };
-            inner = format!("{}{}", &inner[..es], rest);
-        }
-        flatten_inputs_depth(&inner, base_dir, depth + 1, &dedupe(&nested))
-    };
-    let find = |name: &str, search: &[String]| -> Option<String> {
-        let candidates = if name.ends_with(".tex") {
-            vec![name.to_string()]
-        } else {
-            vec![name.to_string(), format!("{name}.tex")]
-        };
-        for directory in search {
-            for cand in &candidates {
-                let path = pyos::join2(directory, cand);
-                if pyos::isfile(&path) {
-                    return Some(path);
+
+        if c == '%' && !escaped_at(source, pos) {
+            let newline = source[pos..].find('\n').map(|offset| pos + offset);
+            if let Some(newline) = newline {
+                pos = newline + 1;
+                while pos < source.len() && matches!(source.as_bytes()[pos], b' ' | b'\t') {
+                    pos += 1;
                 }
-            }
-        }
-        None
-    };
-    // \protect\input{f} must not glue f's first word onto \protect
-    let glue = |src: &str, start: usize, text: String| -> String {
-        let head = &src[..start];
-        let mut from = start;
-        for (k, (idx, _)) in head.char_indices().rev().enumerate() {
-            if k == 64 {
+            } else {
                 break;
             }
-            from = idx;
+            continue;
         }
-        if CONTROL_WORD_END_RE.search(&head[from..]).is_some() {
-            format!(" {text}")
-        } else {
-            text
-        }
-    };
-    let mut err: Option<io::Error> = None;
-    let source = IMPORT_RE.sub_fn(source, |m| {
-        // \import{dir/}{file}: the file lives under dir, relative to the
-        // current file; its own \input{}s look in dir first
-        let directory = pystr::strip(m.group_str(1));
-        let name = pystr::strip(m.group_str(2));
-        let search: Vec<String> = search_dirs
-            .iter()
-            .map(|d| pyos::join2(d, directory))
-            .collect();
-        let Some(path) = find(name, &search) else {
-            return String::new();
-        };
-        let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
-        nested.extend(search_dirs.iter().skip(1).cloned());
-        match inline(&path, nested, false) {
-            Ok(text) => glue(source, m.start(), text),
-            Err(e) => {
-                err.get_or_insert(e);
-                String::new()
+
+        if c == '\\' && !escaped_at(source, pos) {
+            if let Some(end) = macro_definition_end(source, pos) {
+                out.push_str(&strip_comments(&source[pos..end]));
+                pos = end;
+                continue;
+            }
+            if let Some(end) = shortverb_environment_end(source, pos) {
+                out.push_str(&source[pos..end]);
+                pos = end;
+                continue;
+            }
+            if let Some(end) = inline_literal_end(source, pos) {
+                out.push_str(&source[pos..end]);
+                pos = end;
+                continue;
+            }
+            if let Some(decl) = SHORTVERB_DECL_RE.match_at(source, pos) {
+                if let Some(delimiter) = decl.name("delim").and_then(|d| d.chars().next()) {
+                    if decl.name("action") == Some("MakeShortVerb") {
+                        shortverbs.insert(delimiter);
+                    } else {
+                        shortverbs.remove(&delimiter);
+                    }
+                }
+                out.push_str(&source[pos..decl.end()]);
+                pos = decl.end();
+                continue;
+            }
+
+            if let Some(input) = IMPORT_RE.match_at(source, pos) {
+                let directory = pystr::strip(input.group_str(1));
+                let name = pystr::strip(input.group_str(2));
+                let search: Vec<String> = search_dirs
+                    .iter()
+                    .map(|dir| pyos::join2(dir, directory))
+                    .collect();
+                if let Some(path) = find_input(name, &search) {
+                    let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
+                    nested.extend(search_dirs.iter().skip(1).cloned());
+                    let text = flatten_shortverb_file(
+                        &path, nested, false, base_dir, depth, encoding, shortverbs,
+                    )?;
+                    out.push_str(&text);
+                }
+                pos = input.end();
+                continue;
+            }
+
+            if let Some(subfile) = SUBFILE_RE.match_at(source, pos) {
+                let name = pystr::strip(subfile.group_str(1));
+                if let Some(path) = find_input(name, &search_dirs) {
+                    let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
+                    nested.extend(search_dirs.iter().skip(1).cloned());
+                    let text = flatten_shortverb_file(
+                        &path, nested, true, base_dir, depth, encoding, shortverbs,
+                    )?;
+                    out.push_str(&text);
+                }
+                pos = subfile.end();
+                continue;
+            }
+
+            if let Some(input) = INPUT_RE.match_at(source, pos) {
+                let raw = match input.group(1) {
+                    Some(group) if !group.is_empty() => group,
+                    _ => input.group_str(2),
+                };
+                if let Some(path) = find_input(pystr::strip(raw), &search_dirs) {
+                    let mut nested = search_dirs.clone();
+                    nested.push(pyos::dirname(&path));
+                    let text = flatten_shortverb_file(
+                        &path, nested, false, base_dir, depth, encoding, shortverbs,
+                    )?;
+                    let head = &source[..pos];
+                    let mut from = pos;
+                    for (count, (index, _)) in head.char_indices().rev().enumerate() {
+                        if count == 64 {
+                            break;
+                        }
+                        from = index;
+                    }
+                    if CONTROL_WORD_END_RE.search(&head[from..]).is_some() {
+                        out.push(' ');
+                    }
+                    out.push_str(&text);
+                }
+                pos = input.end();
+                continue;
+            }
+
+            if let Some(endinput) = ENDINPUT_RE.match_at(source, pos) {
+                out.push_str(
+                    &source[endinput.end()
+                        ..source[endinput.end()..]
+                            .find('\n')
+                            .map(|offset| endinput.end() + offset)
+                            .unwrap_or(source.len())],
+                );
+                break;
             }
         }
-    });
-    let source = SUBFILE_RE.sub_fn(&source, |m| {
-        // a subfile's own paths are relative to its directory (subfiles package)
-        let Some(path) = find(pystr::strip(m.group_str(1)), &search_dirs) else {
-            return String::new();
-        };
-        let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
-        nested.extend(search_dirs.iter().skip(1).cloned());
-        match inline(&path, nested, true) {
-            Ok(text) => glue(&source, m.start(), text),
-            Err(e) => {
-                err.get_or_insert(e);
-                String::new()
-            }
-        }
-    });
-    let out = INPUT_RE.sub_fn(&source, |m| {
-        let raw = match m.group(1) {
-            Some(g) if !g.is_empty() => g,
-            _ => m.group_str(2),
-        };
-        let Some(path) = find(pystr::strip(raw), &search_dirs) else {
-            return String::new(); // missing include -> drop (graceful degradation)
-        };
-        // Inherited input paths precede the including-file sibling fallback.
-        // Otherwise sections/mcts.tex can input itself instead of graphics/mcts.tex.
-        let mut nested = search_dirs.clone();
-        nested.push(pyos::dirname(&path));
-        match inline(&path, nested, false) {
-            Ok(text) => glue(&source, m.start(), text),
-            Err(e) => {
-                err.get_or_insert(e);
-                String::new()
-            }
-        }
-    });
-    match err {
-        Some(e) => Err(e),
-        None => Ok(out),
+
+        out.push(c);
+        pos += c.len_utf8();
     }
+    Ok(out)
 }
 
 lazy_re!(CONTROL_WORD_END_RE, r"\\[A-Za-z@]+$");
@@ -347,8 +720,10 @@ fn dedupe(dirs: &[String]) -> Vec<String> {
     out
 }
 
-/// Paths declared by `\graphicspath`, resolved from the main document dir.
-fn graphicspath_dirs(source: &str, base_dir: &str) -> Vec<String> {
+/// Resolve every `\graphicspath` declaration against the main document
+/// directory. The same resolver is used for input flattening and backend
+/// image lookup so nested declarations cannot drift apart.
+pub fn graphicspath_dirs(source: &str, base_dir: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for command in GRAPHICSPATH_RE.find_iter(source) {
         let mut open = command.end();
@@ -886,9 +1261,38 @@ pub fn inject_exam_title(source: &str) -> String {
 
 /// The full preprocessing pass (`preprocess(source, base_dir)`).
 pub fn preprocess(source: &str, base_dir: &str) -> io::Result<String> {
-    // Flatten \input/\include FIRST so every later rewrite sees the included
-    // content too.
-    let mut source = flatten_inputs(&strip_comments(&control_chars(source)), base_dir)?;
+    let result = preprocess_with_conditionals(source, base_dir)?;
+    Ok(crate::conditionals::restore_conditional_sources(
+        &result.source,
+        &result.conditional_sources,
+    ))
+}
+
+pub(crate) struct Preprocessed {
+    pub source: String,
+    pub conditional_sources: HashMap<String, String>,
+    pub unproven_external_definitions: bool,
+}
+
+/// Carry unresolved conditional sources separately so later expansion cannot
+/// turn an unknown command-existence test into a silently selected branch.
+pub(crate) fn preprocess_with_conditionals(
+    source: &str,
+    base_dir: &str,
+) -> io::Result<Preprocessed> {
+    let mut conditional_sources = HashMap::new();
+    let mut external = crate::conditionals::has_unproven_external_definitions(source);
+    let source =
+        crate::conditionals::isolate_definition_queries(source, &mut conditional_sources, external);
+    // Protect unknown branches first, then flatten inputs before content
+    // rewrites so an unresolved arm cannot execute its input commands.
+    let mut source = flatten_inputs(&source, base_dir)?;
+    external |= crate::conditionals::has_unproven_external_definitions(&source);
+    source = crate::conditionals::isolate_definition_queries(
+        &source,
+        &mut conditional_sources,
+        external,
+    );
     if BEAMER_CLASS_RE.search(&source).is_some() {
         source = strip_overlays(&source); // \item<2-> \only<1>{..} -> no overlay spec
     }
@@ -900,14 +1304,18 @@ pub fn preprocess(source: &str, base_dir: &str) -> io::Result<String> {
     source = TIKZSTYLE_RE.sub("", &source);
     source = recover_tikz_boxes(&source);
     source = normalize_begin_star(&source);
-    source = crate::conditionals::resolve_conditionals(&source, base_dir);
+    source = crate::conditionals::resolve_preserving_definitions(&source, base_dir, external);
     source = inline_listing_files(&source, base_dir)?;
     source = rewrite_mathoperators(&source);
     source = VERBSTAR_RE.sub(r"\\verb", &source);
     source = MINTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
     source = LSTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
     source = strip_cmidrule_trims(&source);
-    Ok(normalize_listing_envs(&source))
+    Ok(Preprocessed {
+        source: normalize_listing_envs(&source),
+        conditional_sources,
+        unproven_external_definitions: external,
+    })
 }
 
 /// Read a balanced `open..close` group starting at byte `i` (which must hold
@@ -1097,8 +1505,143 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_literal_boundaries_include_options_language_and_code() {
+        for literal in [
+            r"\lstinline|\ifdefined\external A\else B\fi|",
+            r"\lstinline[language=TeX]{\ifdefined\external A\else B\fi}",
+            r"\mintinline{tex}|\ifdefined\external A\else B\fi|",
+            r"\mintinline[breaklines]{tex}{\ifdefined\external A\else B\fi}",
+            r"\url{\ifdefined\external A\else B\fi}",
+            r"\path|\ifdefined\external A\else B\fi|",
+        ] {
+            let source = format!("{literal}After.");
+            assert_eq!(
+                inline_literal_end(&source, 0),
+                Some(literal.len()),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn preprocessing_keeps_unknown_input_arms_and_public_output_has_no_private_tokens() {
+        let query = r"\ifdefined\external\input{does-not-exist}TRUE\else FALSE\fi";
+        let source = format!(
+            r"\documentclass{{article}}\begin{{document}}Before.{query} After.\end{{document}}"
+        );
+        let detailed = preprocess_with_conditionals(&source, "/nonexistent-base-dir").unwrap();
+        assert!(detailed.unproven_external_definitions);
+        assert_eq!(detailed.conditional_sources.len(), 1);
+        assert_eq!(detailed.conditional_sources.values().next().unwrap(), query);
+        assert_eq!(
+            crate::conditionals::restore_conditional_sources(
+                &detailed.source,
+                &detailed.conditional_sources
+            ),
+            source
+        );
+        assert_eq!(
+            preprocess(&source, "/nonexistent-base-dir").unwrap(),
+            source
+        );
+    }
+
+    #[test]
+    fn preprocessing_defers_a_definition_query_fragment_until_its_macro_is_used() {
+        let source = r"\documentclass{article}\newcommand{\StartDefinitionQuery}{\ifdefined}\begin{document}Before.\StartDefinitionQuery\external TRUE\else FALSE\fi After.\end{document}";
+        let detailed = preprocess_with_conditionals(source, "/nonexistent-base-dir").unwrap();
+        assert!(detailed.unproven_external_definitions);
+        assert!(detailed.conditional_sources.is_empty());
+        assert_eq!(detailed.source, source);
+    }
+
+    #[test]
     fn comment_stripping_eats_the_newline() {
         assert_eq!(strip_comments("a % c\n  b \\% d"), "a b \\% d");
+    }
+
+    #[test]
+    fn shortverb_text_is_protected_before_comments_and_macro_expansion() {
+        let source = "\\MakeShortVerb{\\|}% |commented \\appendix|\n|literal % text \\appendix|";
+        let normalized = normalize_shortverbs(source);
+        assert!(
+            normalized.contains(r"\verb|literal % text \appendix|"),
+            "{normalized}"
+        );
+        assert_eq!(
+            strip_comments(&normalized),
+            r"\MakeShortVerb{\|}\verb|literal % text \appendix|"
+        );
+    }
+
+    #[test]
+    fn shortverb_delimiters_follow_make_delete_state_and_skip_verbatim() {
+        let source = r"\MakeShortVerb{\|}|before|\begin{verbatim}|literal \appendix|\end{verbatim}\DeleteShortVerb{\|}|after|";
+        let normalized = normalize_shortverbs(source);
+        assert!(normalized.contains(r"\verb|before|"), "{normalized}");
+        assert!(
+            normalized.contains(r"\begin{verbatim}|literal \appendix|\end{verbatim}"),
+            "{normalized}"
+        );
+        assert!(normalized.ends_with("|after|"), "{normalized}");
+    }
+
+    #[test]
+    fn shortverb_scanner_does_not_treat_escaped_commands_as_real() {
+        let source = r"\MakeShortVerb{\|}\\verb|literal \appendix|";
+        let normalized = normalize_shortverbs(source);
+        assert!(
+            normalized.contains(r"\\verb\verb|literal \appendix|"),
+            "escaped command must not hide the active delimiter: {normalized}"
+        );
+    }
+
+    #[test]
+    fn shortverb_state_obeys_input_position_and_flows_back_to_parent() {
+        let dir = std::env::temp_dir().join(format!(
+            "t2w-shortverb-order-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("chapter.tex"), r"Child |\appendix|").unwrap();
+        let base = dir.to_str().unwrap();
+
+        let before = flatten_inputs(
+            r"\MakeShortVerb{\|}\input{chapter}\DeleteShortVerb{\|} |plain|",
+            base,
+        )
+        .unwrap();
+        assert!(before.contains(r"\verb|\appendix|"), "{before}");
+        assert!(before.ends_with(" |plain|"), "{before}");
+
+        let after = flatten_inputs(r"\input{chapter}\MakeShortVerb{\|}", base).unwrap();
+        assert!(after.contains(r"Child |\appendix|"), "{after}");
+
+        std::fs::write(dir.join("comment.tex"), r"|left % right|").unwrap();
+        let comments = flatten_inputs(r"\MakeShortVerb{\|}\input{comment}", base).unwrap();
+        assert!(comments.contains(r"\verb|left % right|"), "{comments}");
+
+        std::fs::write(
+            dir.join("enable.tex"),
+            r"\MakeShortVerb{\|}Child |\appendix|",
+        )
+        .unwrap();
+        let returned = flatten_inputs(r"\input{enable} |parent|", base).unwrap();
+        assert!(returned.contains(r"\verb|\appendix|"), "{returned}");
+        assert!(returned.ends_with(r" \verb|parent|"), "{returned}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shortverb_declarations_inside_macro_definitions_do_not_change_state() {
+        let source = r"\newcommand{\enableShortverb}{\MakeShortVerb{\|}} |plain text|";
+        let normalized = normalize_shortverbs(source);
+        assert!(normalized.ends_with(" |plain text|"), "{normalized}");
     }
 
     #[test]

@@ -17,6 +17,9 @@
 //! themselves are removed. Anything undecidable (`\ifnum`, `\ifx`, engine
 //! tests such as `\ifxetex`) is left untouched. Verbatim text is never touched.
 
+// With an external class or package, command-existence tests are preserved
+// as whole source islands because the local macro inventory is incomplete.
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -159,9 +162,18 @@ lazy_re!(
     )
 );
 lazy_re!(TOKEN_RE, concat!(r"\\(", cs!(), ")"));
+const THUTHESIS_MATH_SWITCHES: &[&str] = &[
+    "thu@math@style@TeX",
+    "thu@math@style@GB",
+    "thu@math@style@ISO",
+];
 lazy_re!(UNMASK_RE, r"\x00(\d+)\x00");
 lazy_re!(TAIL_CS_RE, r"\\[A-Za-z@]+$");
 lazy_re!(NEWIF_ARG_RE, concat!(r"\s*\\if(", cs!(), ")"));
+lazy_re!(
+    DOCUMENTCLASS_RE,
+    r"\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}"
+);
 lazy_re!(IFDEFINED_ARG_RE, concat!(r"\s*\\(", cs!(), ")"));
 lazy_re!(IFCSNAME_ARG_RE, concat!(r"\s*(", cs!(), r")\s*\\endcsname"));
 lazy_re!(BOOLEAN_TEST_RE, r"\\boolean\s*\{([^{}]*)\}");
@@ -172,6 +184,513 @@ lazy_re!(
 );
 
 pub fn resolve_conditionals(source: &str, base_dir: &str) -> String {
+    let external = has_unproven_external_definitions(source);
+    if external {
+        let mut sources = HashMap::new();
+        let protected = isolate_definition_queries(source, &mut sources, true);
+        let resolved = resolve_preserving_definitions(&protected, base_dir, true);
+        return restore_conditional_sources(&resolved, &sources);
+    }
+    resolve_preserving_definitions(source, base_dir, false)
+}
+
+pub(crate) const CONDITIONAL_SOURCE_MACRO: &str = "texTwoWordConditionalSource";
+const CONDITIONAL_TOKEN_PREFIX: &str = "\u{e002}tex2word-conditional-source:";
+const CONDITIONAL_TOKEN_END: char = '\u{e003}';
+
+fn conditional_token(id: &str) -> String {
+    format!("{CONDITIONAL_TOKEN_PREFIX}{id}{CONDITIONAL_TOKEN_END}")
+}
+
+// Existence cannot be inferred from the pure expander's best-effort macro
+// inventory. This is deliberately document-wide and conservative: it does
+// not claim to execute a class or to know its load-time exports.
+pub(crate) fn has_unproven_external_definitions(source: &str) -> bool {
+    let (source, _) = protect_query_literals(source);
+    let mut pos = 0;
+    while let Some((_, end, name)) = query_control(&source, pos) {
+        if matches!(
+            name,
+            "documentclass"
+                | "LoadClass"
+                | "LoadClassWithOptions"
+                | "usepackage"
+                | "RequirePackage"
+                | "RequirePackageWithOptions"
+        ) {
+            return true;
+        }
+        pos = end;
+    }
+    false
+}
+
+// Unlike a regex search, this skips comments and escaped control symbols.
+// Literal regions are hidden by callers, using the shared source protector.
+fn query_control(source: &str, mut pos: usize) -> Option<(usize, usize, &str)> {
+    let bytes = source.as_bytes();
+    while pos < bytes.len() {
+        if bytes[pos] == b'%' {
+            pos = source[pos..]
+                .find('\n')
+                .map_or(source.len(), |n| pos + n + 1);
+        } else if bytes[pos] == b'\\' {
+            let start = pos;
+            pos += 1;
+            let name_start = pos;
+            while bytes
+                .get(pos)
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+            {
+                pos += 1;
+            }
+            if pos > name_start {
+                return Some((start, pos, &source[name_start..pos]));
+            }
+            if let Some(c) = source[pos..].chars().next() {
+                pos += c.len_utf8();
+            }
+        } else {
+            pos += source[pos..].chars().next()?.len_utf8();
+        }
+    }
+    None
+}
+
+// Match preprocessing's inline-literal boundaries as well as the expander's
+// environment/verb protection. This is temporary masking, never rewriting
+// the literal spelling or using its printed commands as executable source.
+fn protect_query_literals(source: &str) -> (String, Vec<(String, String)>) {
+    let (protected, outer_literals) = crate::macros::protect_literal_regions(source);
+    let mut prefix = "\u{e004}tex2word-query-literal:".to_string();
+    while source.contains(&prefix) {
+        prefix.push('x');
+    }
+    let mut literals = Vec::new();
+    let mut out = String::with_capacity(protected.len());
+    let (mut pos, mut copied) = (0usize, 0usize);
+    while let Some((start, end, _)) = query_control(&protected, pos) {
+        pos = end;
+        let Some(stop) = crate::preprocess::inline_literal_end(&protected, start) else {
+            continue;
+        };
+        let marker = format!("{prefix}{}\u{e005}", literals.len());
+        out.push_str(&protected[copied..start]);
+        out.push_str(&marker);
+        literals.push((marker, protected[start..stop].to_string()));
+        copied = stop;
+        pos = stop;
+    }
+    out.push_str(&protected[copied..]);
+    // An inline argument can contain an already-protected verb region.
+    // Restore the containing literal first, then its nested saved regions.
+    literals.extend(outer_literals);
+    (out, literals)
+}
+
+fn query_space(source: &str, mut pos: usize) -> usize {
+    loop {
+        while source
+            .as_bytes()
+            .get(pos)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            pos += 1;
+        }
+        if source.as_bytes().get(pos) != Some(&b'%') {
+            return pos;
+        }
+        pos = source[pos..]
+            .find('\n')
+            .map_or(source.len(), |n| pos + n + 1);
+    }
+}
+
+fn query_token_end(source: &str, pos: usize) -> Option<usize> {
+    let mut pos = query_space(source, pos);
+    let c = source[pos..].chars().next()?;
+    pos += c.len_utf8();
+    if c == '\\' {
+        let start = pos;
+        while source
+            .as_bytes()
+            .get(pos)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+        {
+            pos += 1;
+        }
+        if pos == start {
+            pos += source[pos..].chars().next()?.len_utf8();
+        }
+    }
+    Some(pos)
+}
+
+fn query_group_end(source: &str, pos: usize, open: u8, close: u8) -> Option<usize> {
+    let mut pos = query_space(source, pos);
+    if source.as_bytes().get(pos) != Some(&open) {
+        return None;
+    }
+    pos += 1;
+    let (mut depth, mut braces) = (1usize, 0usize);
+    while pos < source.len() {
+        match source.as_bytes()[pos] {
+            b'\\' => pos = query_token_end(source, pos)?,
+            b'%' => {
+                pos = source[pos..]
+                    .find('\n')
+                    .map_or(source.len(), |n| pos + n + 1)
+            }
+            b'{' if open != b'{' => {
+                braces += 1;
+                pos += 1;
+            }
+            b'}' if open != b'{' => {
+                braces = braces.checked_sub(1)?;
+                pos += 1;
+            }
+            ch if ch == open && braces == 0 => {
+                depth += 1;
+                pos += 1;
+            }
+            ch if ch == close && braces == 0 => {
+                depth -= 1;
+                pos += 1;
+                if depth == 0 {
+                    return Some(pos);
+                }
+            }
+            _ => pos += source[pos..].chars().next()?.len_utf8(),
+        }
+    }
+    None
+}
+
+// A replacement body is data until its command is used. In particular a
+// fragment such as \newcommand{\Start}{\ifdefined\external} must reach the
+// expander intact, rather than matching a later invocation's \fi here.
+fn query_definition_end(source: &str, end: usize, name: &str) -> Option<usize> {
+    let command = matches!(
+        name,
+        "newcommand"
+            | "renewcommand"
+            | "providecommand"
+            | "DeclareRobustCommand"
+            | "DeclareMathOperator"
+    );
+    let xparse = matches!(
+        name,
+        "NewDocumentCommand"
+            | "RenewDocumentCommand"
+            | "ProvideDocumentCommand"
+            | "DeclareDocumentCommand"
+    );
+    let environment = matches!(
+        name,
+        "newenvironment"
+            | "renewenvironment"
+            | "provideenvironment"
+            | "NewEnviron"
+            | "RenewEnviron"
+            | "NewDocumentEnvironment"
+            | "RenewDocumentEnvironment"
+            | "ProvideDocumentEnvironment"
+            | "DeclareDocumentEnvironment"
+    );
+    let mut pos = query_space(source, end);
+    if source.as_bytes().get(pos) == Some(&b'*') {
+        pos = query_space(source, pos + 1);
+    }
+    if matches!(name, "def" | "gdef" | "edef" | "xdef") {
+        pos = query_token_end(source, pos)?;
+        while pos < source.len() {
+            match source.as_bytes()[pos] {
+                b'{' => return query_group_end(source, pos, b'{', b'}'),
+                b'\\' => pos = query_token_end(source, pos)?,
+                b'%' => pos = query_space(source, pos),
+                _ => pos += source[pos..].chars().next()?.len_utf8(),
+            }
+        }
+        return None;
+    }
+    if !(command || xparse || environment) {
+        return None;
+    }
+    pos = if source.as_bytes().get(pos) == Some(&b'{') {
+        query_group_end(source, pos, b'{', b'}')?
+    } else {
+        query_token_end(source, pos)?
+    };
+    if xparse || name.contains("DocumentEnvironment") {
+        pos = query_group_end(source, pos, b'{', b'}')?;
+    } else {
+        for _ in 0..2 {
+            let next = query_space(source, pos);
+            if source.as_bytes().get(next) != Some(&b'[') {
+                break;
+            }
+            pos = query_group_end(source, next, b'[', b']')?;
+        }
+    }
+    let bodies = if environment && !matches!(name, "NewEnviron" | "RenewEnviron") {
+        2
+    } else {
+        1
+    };
+    for _ in 0..bodies {
+        let next = query_space(source, pos);
+        pos = if source.as_bytes().get(next) == Some(&b'{') {
+            query_group_end(source, next, b'{', b'}')?
+        } else {
+            query_token_end(source, next)?
+        };
+    }
+    Some(pos)
+}
+
+fn query_head_end(source: &str, mut pos: usize, name: &str) -> Option<usize> {
+    let count = match name {
+        "if" | "ifcat" | "ifx" => 2,
+        "ifdefined" => 1,
+        _ => 0,
+    };
+    for _ in 0..count {
+        pos = query_token_end(source, pos)?;
+    }
+    if name == "ifcsname" {
+        while let Some((_, end, token)) = query_control(source, pos) {
+            pos = end;
+            if token == "endcsname" {
+                return Some(pos);
+            }
+        }
+        return None;
+    }
+    Some(pos)
+}
+
+fn query_primitive_end(
+    source: &str,
+    end: usize,
+    name: &str,
+    switches: &HashSet<String>,
+) -> Option<usize> {
+    let mut pos = query_head_end(source, end, name)?;
+    let mut depth = 1usize;
+    while let Some((_, end, token)) = query_control(source, pos) {
+        pos = end;
+        if let Some(stop) = query_definition_end(source, end, token) {
+            pos = stop;
+            continue;
+        }
+        if token == "newif" {
+            pos = query_token_end(source, pos)?;
+            continue;
+        }
+        if token == "fi" {
+            depth -= 1;
+            if depth == 0 {
+                return Some(end);
+            }
+        } else if token.starts_with("if")
+            && (PRIMITIVE_IFS.contains(&token) || switches.contains(&token[2..]))
+        {
+            depth += 1;
+            pos = query_head_end(source, pos, token)?;
+        }
+    }
+    None
+}
+
+fn query_brace_end(source: &str, mut pos: usize) -> Option<usize> {
+    for _ in 0..3 {
+        pos = query_group_end(source, pos, b'{', b'}')?;
+    }
+    Some(pos)
+}
+
+fn add_conditional_source(
+    source: &str,
+    raw: String,
+    sources: &mut HashMap<String, String>,
+) -> String {
+    let mut next = sources.len();
+    let id = loop {
+        let id = format!("conditional-{next}");
+        if !sources.contains_key(&id) && !source.contains(&id) && !raw.contains(&id) {
+            break id;
+        }
+        next += 1;
+    };
+    let token = conditional_token(&id);
+    sources.insert(id, raw);
+    token
+}
+
+pub(crate) fn restore_conditional_sources(
+    source: &str,
+    sources: &HashMap<String, String>,
+) -> String {
+    let mut output = source.to_string();
+    for _ in 0..=sources.len() {
+        let previous = output.clone();
+        for (id, raw) in sources {
+            output = output.replace(&conditional_token(id), raw);
+        }
+        if previous == output {
+            break;
+        }
+    }
+    output
+}
+
+/// Hide whole unproved tests before any branch is selected. The private
+/// tokens contain no control sequence, so even an explicit user definition
+/// of the eventual parser marker cannot consume a protected source island.
+pub(crate) fn isolate_definition_queries(
+    source: &str,
+    sources: &mut HashMap<String, String>,
+    external: bool,
+) -> String {
+    if !external {
+        return source.to_string();
+    }
+    let (protected, literals) = protect_query_literals(source);
+    let switches: HashSet<String> = NEWIF_RE
+        .findall(&protected)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let first_opaque = sources
+        .keys()
+        .filter_map(|id| protected.find(&conditional_token(id)))
+        .min();
+    let (mut pos, mut copied, mut opaque_seen) = (0usize, 0usize, false);
+    let mut out = String::new();
+    while let Some((start, mut end, mut name)) = query_control(&protected, pos) {
+        if first_opaque.is_some_and(|offset| offset < start) {
+            opaque_seen = true;
+        }
+        if let Some(stop) = query_definition_end(&protected, end, name) {
+            pos = stop;
+            continue;
+        }
+        if name == "newif" {
+            pos = query_token_end(&protected, end).unwrap_or(end);
+            continue;
+        }
+        if name == "unless" {
+            if let Some((test_start, test_end, test)) = query_control(&protected, end) {
+                if query_space(&protected, end) == test_start {
+                    name = test;
+                    end = test_end;
+                }
+            }
+        }
+        let existence = matches!(
+            name,
+            "ifdefined"
+                | "ifcsname"
+                | "ifdef"
+                | "ifundef"
+                | "ifdefmacro"
+                | "ifcsdef"
+                | "ifcsundef"
+                | "@ifundefined"
+        ) || (name == "ifthenelse"
+            && query_group_end(&protected, end, b'{', b'}')
+                .is_some_and(|stop| protected[end..stop].contains("\\isundefined")));
+        let primitive = PRIMITIVE_IFS.contains(&name)
+            || name
+                .strip_prefix("if")
+                .is_some_and(|n| switches.contains(n));
+        let brace = matches!(
+            name,
+            "ifthenelse"
+                | "iftoggle"
+                | "nottoggle"
+                | "ifbool"
+                | "notbool"
+                | "ifdef"
+                | "ifundef"
+                | "ifdefmacro"
+                | "ifcsdef"
+                | "ifcsundef"
+                | "IfFileExists"
+                | "InputIfFileExists"
+                | "@ifpackageloaded"
+                | "IfPackageLoadedTF"
+                | "@ifclassloaded"
+                | "IfClassLoadedTF"
+                | "@ifundefined"
+        );
+        if !existence
+            && !(opaque_seen && (primitive || brace) && !matches!(name, "iftrue" | "iffalse"))
+        {
+            pos = end;
+            continue;
+        }
+        let stop = if primitive {
+            query_primitive_end(&protected, end, name, &switches)
+        } else {
+            query_brace_end(&protected, end)
+        }
+        .unwrap_or(protected.len());
+        let raw =
+            crate::macros::restore_literal_regions(protected[start..stop].to_string(), &literals);
+        let raw = restore_conditional_sources(&raw, sources);
+        out.push_str(&protected[copied..start]);
+        out.push_str(&add_conditional_source(&protected, raw, sources));
+        copied = stop;
+        pos = stop;
+        opaque_seen = true;
+    }
+    out.push_str(&protected[copied..]);
+    crate::macros::restore_literal_regions(out, &literals)
+}
+
+/// Only expose native marker macros after expansion has finished. Existing
+/// user-written marker calls are source, never authority to look up an ID.
+pub(crate) fn materialize_conditional_sources(
+    source: &str,
+    sources: &mut HashMap<String, String>,
+) -> String {
+    let (protected, mut literals) = protect_query_literals(source);
+    let (mut pos, mut copied) = (0usize, 0usize);
+    let mut out = String::new();
+    while let Some((start, end, name)) = query_control(&protected, pos) {
+        pos = end;
+        if name != CONDITIONAL_SOURCE_MACRO {
+            continue;
+        }
+        let stop = query_group_end(&protected, end, b'{', b'}').unwrap_or(end);
+        let raw =
+            crate::macros::restore_literal_regions(protected[start..stop].to_string(), &literals);
+        out.push_str(&protected[copied..start]);
+        out.push_str(&add_conditional_source(&protected, raw, sources));
+        copied = stop;
+        pos = stop;
+    }
+    out.push_str(&protected[copied..]);
+    for id in sources.keys() {
+        out = out.replace(
+            &conditional_token(id),
+            &format!("\\{CONDITIONAL_SOURCE_MACRO}{{{id}}}"),
+        );
+    }
+    // A macro argument may have moved an existing island into printed code.
+    // Its source belongs to that literal, not to an executable marker call.
+    for (_, raw) in &mut literals {
+        *raw = restore_conditional_sources(raw, sources);
+    }
+    crate::macros::restore_literal_regions(out, &literals)
+}
+
+pub(crate) fn resolve_preserving_definitions(
+    source: &str,
+    base_dir: &str,
+    preserve: bool,
+) -> String {
     if !source.contains("\\if")
         && !source.contains("\\If")
         && !source.contains("@if")
@@ -180,22 +699,256 @@ pub fn resolve_conditionals(source: &str, base_dir: &str) -> String {
     {
         return source.to_string();
     }
-    let (masked, saved) = mask(source);
+    let (source, literals) = protect_query_literals(source);
+    let (masked, saved) = mask(&source);
     let mut r = Resolver::new(&masked, base_dir);
+    r.preserve_definition_bodies = preserve;
     let out = r.run();
-    unmask(&out, &saved)
+    crate::macros::restore_literal_regions(unmask(&out, &saved), &literals)
+}
+
+/// Resolve the small part of thuthesis state that affects the differential
+/// operator. The class evaluates this state when a macro is used, so doing
+/// this before user macro expansion is too early. Only top-level literal
+/// \thusetup{...} calls in the preamble are safe to evaluate here.
+pub(crate) fn resolve_thuthesis_math_style(
+    source: &str,
+    expanded: &str,
+    base_dir: &str,
+) -> (String, bool) {
+    let (source, _) = mask(&crate::preprocess::strip_comments(source));
+    let Some(class) = DOCUMENTCLASS_RE.search(&source) else {
+        return (expanded.to_string(), false);
+    };
+    if class.group_str(2).trim() != "thuthesis" {
+        return (expanded.to_string(), false);
+    }
+    let (mut output, saved) = mask(expanded);
+    if !TOKEN_RE.find_iter(&output).iter().any(|m| {
+        matches!(
+            m.group_str(1),
+            "ifthu@math@style@TeX" | "ifthu@math@style@GB" | "ifthu@math@style@ISO"
+        )
+    }) {
+        return (expanded.to_string(), false);
+    }
+    let preamble_end = source.find(r"\begin{document}").unwrap_or(source.len());
+    let mut state = "GB";
+    let mut uncertain = apply_thusetup_keys(class.group_str(1), &mut state).is_none();
+    // Local packages are not executed by this restricted state model. A
+    // package that can alter the state must not be hidden by a class default.
+    let packages = crate::macros::local_package_sources(&source, base_dir);
+    let (packages, _) = mask(&packages);
+    if TOKEN_RE.find_iter(&packages).iter().any(|m| {
+        if m.group_str(1) == "thusetup" {
+            let Some((args, _)) = groups(&packages, m.end(), 1) else {
+                return true;
+            };
+            // Metadata and citation settings do not alter math-style, even
+            // when a package stores them in a hook or a generated command.
+            apply_thusetup_keys(args[0], &mut "GB") != Some(false)
+        } else {
+            is_thuthesis_math_assignment(m.group_str(1))
+        }
+    }) {
+        uncertain = true;
+    }
+    let mut cursor = 0;
+    let mut depth = 0i32;
+    let mut conditional_depth = 0usize;
+    while cursor < source.len() {
+        let c = source[cursor..].chars().next().unwrap();
+        if c == '\\' {
+            // Read a complete token, including control symbols such as \{.
+            let Some(token) = TOKEN_RE.match_at(&source, cursor) else {
+                cursor += 1;
+                if let Some(c) = source[cursor..].chars().next() {
+                    cursor += c.len_utf8();
+                }
+                continue;
+            };
+            let name = token.group_str(1);
+            cursor = token.end();
+            if name == "newif" {
+                // Its following if-token declares a switch; it does not
+                // open a conditional. Preserve it for the assignment audit.
+                if let Some(argument) = NEWIF_ARG_RE.match_at(&source, cursor) {
+                    cursor = argument.end();
+                }
+            } else if name == "begingroup" {
+                depth += 1;
+            } else if name == "endgroup" {
+                depth -= 1;
+            } else if name == "fi" && depth == 0 {
+                conditional_depth = conditional_depth.saturating_sub(1);
+            } else if name.starts_with("if") && depth == 0 {
+                conditional_depth += 1;
+            } else if name == "thusetup" {
+                let Some((args, end)) = groups(&source, cursor, 1) else {
+                    uncertain = true;
+                    continue;
+                };
+                let mut next_state = state;
+                match apply_thusetup_keys(args[0], &mut next_state) {
+                    Some(false) => {}
+                    Some(true)
+                        if depth == 0 && conditional_depth == 0 && token.start() < preamble_end =>
+                    {
+                        state = next_state;
+                    }
+                    // Related settings in hooks, groups, unknown conditionals
+                    // or the body cannot be flattened to one global style.
+                    Some(true) | None => uncertain = true,
+                }
+                cursor = end;
+            } else if is_thuthesis_math_assignment(name) {
+                uncertain = true;
+            }
+        } else {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            cursor += c.len_utf8();
+        }
+    }
+    if uncertain {
+        return (expanded.to_string(), true);
+    }
+    output = TOKEN_RE.sub_fn(&output, |m| {
+        if let Some(style) = m.group_str(1).strip_prefix("ifthu@math@style@") {
+            if matches!(style, "TeX" | "GB" | "ISO") {
+                return if style == state {
+                    r"\iftrue"
+                } else {
+                    r"\iffalse"
+                }
+                .to_string();
+            }
+        }
+        m.as_str().to_string()
+    });
+    (
+        unmask(&resolve_conditionals(&output, base_dir), &saved),
+        false,
+    )
+}
+
+fn is_thuthesis_math_assignment(name: &str) -> bool {
+    THUTHESIS_MATH_SWITCHES.iter().any(|switch| {
+        name.strip_suffix("true") == Some(*switch) || name.strip_suffix("false") == Some(*switch)
+    })
+}
+
+/// Some(false) means literal unrelated keys, Some(true) means supported
+/// math-style keys, and None means the setting cannot be proved harmless.
+fn apply_thusetup_keys(content: &str, state: &mut &'static str) -> Option<bool> {
+    let mut related = false;
+    for item in split_top_level(content, ',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = split_key_value(item) else {
+            if item.contains('\\') || matches!(item, "math-style" | "language" | "main-language") {
+                return None;
+            }
+            continue;
+        };
+        let value = value.trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '*'))
+        {
+            return None;
+        }
+        match key {
+            "math-style" => match value {
+                "GB" => {
+                    *state = "GB";
+                    related = true;
+                }
+                "ISO" => {
+                    *state = "ISO";
+                    related = true;
+                }
+                "TeX" => {
+                    *state = "TeX";
+                    related = true;
+                }
+                _ => return None,
+            },
+            "language" | "main-language" => match value {
+                "chinese" => {
+                    *state = "GB";
+                    related = true;
+                }
+                "english" => {
+                    *state = "TeX";
+                    related = true;
+                }
+                _ => return None,
+            },
+            _ => {
+                // Literal metadata keys cannot change the style themselves.
+                // A nested state-changing program in their value still can.
+                if TOKEN_RE.find_iter(value).iter().any(|m| {
+                    m.group_str(1) == "thusetup" || is_thuthesis_math_assignment(m.group_str(1))
+                }) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(related)
+}
+
+fn split_key_value(item: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    for (i, c) in item.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '=' if depth == 0 => return Some((item[..i].trim(), item[i + 1..].trim())),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_top_level(text: &str, separator: char) -> Vec<&str> {
+    let mut result = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            c if c == separator && depth == 0 => {
+                result.push(&text[start..i]);
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    result.push(&text[start..]);
+    result
 }
 
 /// Evaluate a macro body with switch assignments already made by local
 /// packages. Definitions and inactive package options are removed by the
 /// caller before this context is scanned. Unknown tests stay in the body.
 pub(crate) fn resolve_in_context(source: &str, context: &str, base_dir: &str) -> String {
-    let (masked, saved) = mask(source);
+    let (source, literals) = protect_query_literals(source);
+    let (context, _) = protect_query_literals(context);
+    let (masked, saved) = mask(&source);
     let combined = format!("{context}\n{masked}");
     let mut resolver = Resolver::new(&combined, base_dir);
     resolver.strict_unknown = true;
-    resolver.scan(context);
-    unmask(&resolver.scan(&masked), &saved)
+    resolver.scan(&context);
+    crate::macros::restore_literal_regions(unmask(&resolver.scan(&masked), &saved), &literals)
 }
 
 pub(crate) fn mask(source: &str) -> (String, Vec<String>) {
@@ -232,17 +985,36 @@ struct Resolver<'a> {
     packages: HashSet<String>,
     classes: HashSet<String>,
     strict_unknown: bool,
+    preserve_definition_bodies: bool,
 }
 
 impl<'a> Resolver<'a> {
     fn new(src: &'a str, base_dir: &'a str) -> Self {
+        let classes = loaded(src, "documentclass|LoadClass");
         let mut switches = Dict::new();
         for n in NEWIF_RE.findall(src) {
-            switches.insert(n, false);
+            // thuthesis math switches are use-time state. Leave declarations,
+            // assignments and their tests intact until macro expansion ends.
+            if !(classes.contains("thuthesis") && THUTHESIS_MATH_SWITCHES.contains(&n)) {
+                switches.insert(n, false);
+            }
         }
         let mut defined = HashSet::new();
         let packages = loaded(src, "usepackage|RequirePackage");
-        let classes = loaded(src, "documentclass|LoadClass");
+        if let Some(document_class) = DOCUMENTCLASS_RE
+            .search(src)
+            .filter(|m| pystr::strip(m.group_str(2)) == "IEEEtran")
+        {
+            let options = document_class.group_str(1);
+            let captions_off = options
+                .split(',')
+                .any(|option| pystr::strip(option) == "captionsoff");
+            // IEEEtran declares this \newif switch in its class file, which
+            // is not part of the preprocessed document source. Seed the
+            // class option here so ordinary document conditionals resolve
+            // with the same default/option value as the class.
+            switches.insert("CLASSOPTIONcaptionsoff", captions_off);
+        }
         if ["book", "report", "memoir", "scrbook", "scrreprt", "amsbook"]
             .iter()
             .any(|c| classes.contains(*c))
@@ -259,6 +1031,7 @@ impl<'a> Resolver<'a> {
             packages,
             classes,
             strict_unknown: false,
+            preserve_definition_bodies: false,
         }
     }
 
@@ -279,6 +1052,13 @@ impl<'a> Resolver<'a> {
             out.push(Cow::Borrowed(&s[i..m.start()]));
             let name = m.group_str(1);
             let j = m.end();
+            if self.preserve_definition_bodies {
+                if let Some(stop) = query_definition_end(s, j, name) {
+                    out.push(Cow::Borrowed(&s[m.start()..stop]));
+                    i = stop;
+                    continue;
+                }
+            }
             // remember definitions in document order (for \ifdefined & co.)
             if let Some(d) = DEF_RE.match_at(s, m.start()) {
                 if let Some(g) = d.groups().into_iter().flatten().find(|g| !g.is_empty()) {
@@ -307,6 +1087,15 @@ impl<'a> Resolver<'a> {
     }
 
     fn handle(&mut self, s: &str, _start: usize, j: usize, name: &str) -> Option<(String, usize)> {
+        if self.classes.contains("thuthesis")
+            && name
+                .strip_prefix("if")
+                .is_some_and(|switch| THUTHESIS_MATH_SWITCHES.contains(&switch))
+        {
+            let switches: HashSet<_> = THUTHESIS_MATH_SWITCHES.iter().copied().collect();
+            let (_, _, end) = match_fi(s, j, &switches)?;
+            return Some((s[_start..end].to_string(), end));
+        }
         if name == "unless" {
             let token = TOKEN_RE.search_from(s, j)?;
             if !s[j..token.start()].trim().is_empty() {
@@ -323,6 +1112,11 @@ impl<'a> Resolver<'a> {
         // -- declarations and assignments -------------------------------------- //
         if name == "newif" {
             if let Some(m) = NEWIF_ARG_RE.match_at(s, j) {
+                if self.classes.contains("thuthesis")
+                    && THUTHESIS_MATH_SWITCHES.contains(&m.group_str(1))
+                {
+                    return Some((s[_start..m.end()].to_string(), m.end()));
+                }
                 self.switches.set_default(m.group_str(1), false);
                 return Some((String::new(), m.end()));
             }
@@ -534,7 +1328,10 @@ impl<'a> Resolver<'a> {
         } else {
             value = None;
         }
-        let switches: HashSet<&str> = self.switches.keys().map(String::as_str).collect();
+        let mut switches: HashSet<&str> = self.switches.keys().map(String::as_str).collect();
+        if self.classes.contains("thuthesis") {
+            switches.extend(THUTHESIS_MATH_SWITCHES.iter().copied());
+        }
         let (else_at, fi_start, fi_end) = match_fi(s, cond_end, &switches)?;
         let Some(value) = value else {
             if self.strict_unknown {
@@ -727,6 +1524,212 @@ mod tests {
     }
 
     #[test]
+    fn external_definition_queries_remain_complete_source_islands() {
+        for query in [
+            r"\ifdefined\external TRUE\else FALSE\fi",
+            r"\ifcsname external\endcsname TRUE\else FALSE\fi",
+            r"\ifdef{\external}{TRUE}{FALSE}",
+            r"\ifundef{\external}{TRUE}{FALSE}",
+            r"\ifdefmacro{\external}{TRUE}{FALSE}",
+            r"\ifcsdef{external}{TRUE}{FALSE}",
+            r"\ifcsundef{external}{TRUE}{FALSE}",
+            r"\@ifundefined{external}{TRUE}{FALSE}",
+            r"\ifthenelse{\isundefined{\external}}{TRUE}{FALSE}",
+        ] {
+            let source = format!(r"\documentclass{{article}}Before.{query} After.");
+            let mut sources = HashMap::new();
+            let protected = isolate_definition_queries(&source, &mut sources, true);
+            assert_eq!(sources.len(), 1, "{query}");
+            assert_eq!(sources.values().next().unwrap(), query);
+            assert_eq!(restore_conditional_sources(&protected, &sources), source);
+            assert_eq!(rc(&source), source);
+        }
+    }
+
+    #[test]
+    fn external_load_detection_skips_comments_literals_and_escaped_commands() {
+        for source in [
+            "% \\documentclass{article}\nplain",
+            r"\verb|\usepackage{example}|",
+            r"\begin{verbatim}\LoadClass{book}\end{verbatim}",
+            r"\\usepackage{example}",
+        ] {
+            assert!(!has_unproven_external_definitions(source), "{source}");
+        }
+        assert!(has_unproven_external_definitions(
+            "% ignored\n\\RequirePackage{example}"
+        ));
+        let source = r"\ifdefined\external TRUE\else FALSE\fi";
+        let mut sources = HashMap::new();
+        assert_eq!(
+            isolate_definition_queries(source, &mut sources, false),
+            source
+        );
+        assert!(sources.is_empty());
+    }
+
+    #[test]
+    fn inline_literal_forms_do_not_execute_printed_definition_queries() {
+        let query = r"\ifdefined\section TRUE\else FALSE\fi";
+        let literals = [
+            format!(r"\lstinline|{query}|"),
+            format!(r"\lstinline[language=TeX]{{{query}}}"),
+            format!(r"\mintinline{{tex}}|{query}|"),
+            format!(r"\mintinline[breaklines]{{tex}}{{{query}}}"),
+            format!(r"\url{{{query}}}"),
+            format!(r"\url|{query}|"),
+            format!(r"\path{{{query}}}"),
+            format!(r"\path|{query}|"),
+            format!(r"\nolinkurl{{{query}}}"),
+        ];
+        for literal in literals {
+            let source = format!(r"\documentclass{{article}}Before.{literal}After.");
+            let mut sources = HashMap::new();
+            assert_eq!(
+                isolate_definition_queries(&source, &mut sources, true),
+                source
+            );
+            assert!(sources.is_empty(), "{literal}");
+            assert_eq!(rc(&source), source);
+            assert_eq!(
+                resolve_in_context(&literal, r"\documentclass{article}", "."),
+                literal
+            );
+            assert_eq!(
+                materialize_conditional_sources(&source, &mut sources),
+                source
+            );
+            assert!(sources.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_source_island_moved_into_literal_code_restores_its_printed_source() {
+        let query = r"\ifdefined\external TRUE\else FALSE\fi";
+        let mut sources = HashMap::new();
+        let island = isolate_definition_queries(query, &mut sources, true);
+        for (literal, expected) in [
+            (format!(r"\verb|{island}|"), format!(r"\verb|{query}|")),
+            (
+                format!(r"\lstinline|{island}|"),
+                format!(r"\lstinline|{query}|"),
+            ),
+            (
+                format!(r"\mintinline{{tex}}{{{island}}}"),
+                format!(r"\mintinline{{tex}}{{{query}}}"),
+            ),
+            (format!(r"\url{{{island}}}"), format!(r"\url{{{query}}}")),
+            (format!(r"\path{{{island}}}"), format!(r"\path{{{query}}}")),
+        ] {
+            let materialized = materialize_conditional_sources(&literal, &mut sources);
+            assert_eq!(materialized, expected);
+            assert!(!materialized.contains(CONDITIONAL_TOKEN_PREFIX));
+            assert!(!materialized.contains(CONDITIONAL_SOURCE_MACRO));
+        }
+        assert_eq!(sources.len(), 1);
+    }
+
+    #[test]
+    fn island_boundaries_skip_primitive_operands_and_unless_stays_attached() {
+        let query = r"\unless\ifdefined\fi TRUE\ifx\iftrue\fi nested\else other\fi\else FALSE\fi";
+        let source = format!("Before.{query} After.");
+        let mut sources = HashMap::new();
+        let protected = isolate_definition_queries(&source, &mut sources, true);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources.values().next().unwrap(), query);
+        assert_eq!(restore_conditional_sources(&protected, &sources), source);
+        assert!(protected.ends_with("After."));
+    }
+
+    #[test]
+    fn island_boundaries_do_not_end_at_fi_inside_a_replacement_body() {
+        for definition in [
+            r"\def\saved{\fi}",
+            r"\newcommand{\saved}{\fi}",
+            r"\NewDocumentCommand{\saved}{m}{\fi #1}",
+        ] {
+            let query = format!(r"\ifdefined\external {definition}TRUE\else FALSE\fi");
+            let source = format!("Before.{query} After.");
+            let mut sources = HashMap::new();
+            let protected = isolate_definition_queries(&source, &mut sources, true);
+            assert_eq!(sources.len(), 1);
+            assert_eq!(sources.values().next().unwrap(), &query);
+            assert!(protected.ends_with("After."));
+        }
+    }
+
+    #[test]
+    fn unused_definition_bodies_are_not_resolved_or_isolated() {
+        let definition = r"\newcommand{\unused}{\ifdefined\external TRUE\else FALSE\fi}";
+        let source =
+            format!(r"\documentclass{{article}}{definition}\iftrue selected\else dropped\fi");
+        let mut sources = HashMap::new();
+        let protected = isolate_definition_queries(&source, &mut sources, true);
+        assert!(sources.is_empty());
+        assert_eq!(protected, source);
+        assert_eq!(
+            rc(&source),
+            format!(r"\documentclass{{article}}{definition} selected")
+        );
+    }
+
+    #[test]
+    fn a_definition_fragment_is_isolated_only_after_macro_expansion() {
+        let query = r"\ifdefined\ExternalDefinition TRUE_BRANCH\else FALSE_BRANCH\fi";
+        let source = r"\documentclass{article}\newcommand{\StartDefinitionQuery}{\ifdefined}\begin{document}Before.\StartDefinitionQuery\ExternalDefinition TRUE_BRANCH\else FALSE_BRANCH\fi After.\end{document}";
+        let mut sources = HashMap::new();
+        let protected = isolate_definition_queries(source, &mut sources, true);
+        assert!(sources.is_empty());
+        let preserved = resolve_preserving_definitions(&protected, ".", true);
+        let expanded = crate::macros::expand_macros(&preserved, ".");
+        let isolated = isolate_definition_queries(&expanded, &mut sources, true);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources.values().next().unwrap(), query);
+        assert!(isolated.contains("Before."));
+        assert!(isolated.contains(" After."));
+    }
+
+    #[test]
+    fn opaque_assignments_cannot_choose_a_later_switch_but_literals_resolve() {
+        let first = r"\ifdefined\external\selectedtrue TRUE\else\selectedtrue FALSE\fi";
+        let later = r"\ifselected YES\else NO\fi";
+        let source = format!(
+            r"\documentclass{{article}}\newif\ifselected\selectedfalse{first}{later}\iftrue stable\else unstable\fi"
+        );
+        let mut sources = HashMap::new();
+        let protected = isolate_definition_queries(&source, &mut sources, true);
+        assert_eq!(sources.len(), 2);
+        assert!(sources.values().any(|raw| raw == first));
+        assert!(sources.values().any(|raw| raw == later));
+        let resolved = resolve_preserving_definitions(&protected, ".", true);
+        assert_eq!(
+            restore_conditional_sources(&resolved, &sources),
+            format!(r"\documentclass{{article}}{first}{later} stable")
+        );
+    }
+
+    #[test]
+    fn repeated_isolation_and_materialization_do_not_trust_user_marker_ids() {
+        let first_query = r"\ifdefined\first A\else B\fi";
+        let second_query = r"\ifcsname second\endcsname C\else D\fi";
+        let mut sources = HashMap::new();
+        let first = isolate_definition_queries(first_query, &mut sources, true);
+        let first_id = sources.keys().next().unwrap().clone();
+        let second =
+            isolate_definition_queries(&format!("{first}{second_query}"), &mut sources, true);
+        assert_eq!(sources.len(), 2);
+        let forged = format!(r"\{CONDITIONAL_SOURCE_MACRO}{{{first_id}}}");
+        let materialized =
+            materialize_conditional_sources(&format!("{second}{forged}"), &mut sources);
+        assert_eq!(sources.len(), 3);
+        assert!(sources.values().any(|raw| raw == &forged));
+        assert!(sources.values().any(|raw| raw == first_query));
+        assert!(sources.values().any(|raw| raw == second_query));
+        assert!(!materialized.contains(CONDITIONAL_TOKEN_PREFIX));
+        assert_eq!(materialized.matches(CONDITIONAL_SOURCE_MACRO).count(), 3);
+    }
+
+    #[test]
     fn newif_switch_follows_assignments() {
         assert_eq!(
             rc(r"\newif\ifdraft \ifdraft A\else B\fi \drafttrue \ifdraft C\else D\fi"),
@@ -772,7 +1775,7 @@ mod tests {
         assert_eq!(rc(r"\ifcsname section\endcsname S\else T\fi"), r" S");
         assert_eq!(
             rc(r"\documentclass{book}\ifdefined\chapter A\else B\fi"),
-            r"\documentclass{book} A"
+            r"\documentclass{book}\ifdefined\chapter A\else B\fi"
         );
     }
 
@@ -813,7 +1816,7 @@ mod tests {
         );
         assert_eq!(
             rc(r"\documentclass{amsbook}\@ifclassloaded{amsbook}{Y}{N}\@ifundefined{zz}{A}{B}"),
-            r"\documentclass{amsbook}YA"
+            r"\documentclass{amsbook}Y\@ifundefined{zz}{A}{B}"
         );
     }
 
