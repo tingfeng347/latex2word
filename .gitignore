@@ -27,6 +27,7 @@ dist/
 
 # uv / venv
 .venv/
+.venv-*/
 
 # tooling caches
 .pytest_cache/
@@ -38,6 +39,7 @@ dist/
 # build artifacts
 *.docx
 !tests/**/*.docx
+!crates/*/tests/fixtures/**/*.docx
 
 
 # macOS
@@ -54,6 +56,8 @@ tools/**/__pycache__/
 # Local validation output. Keep source fixtures, but do not accidentally stage
 # rendered PDFs, DOCX files, logs, page images, or temporary Cargo projects.
 /tmp/
+/output/
+/diagnostics/
 /examples/detikzify/*
 !/examples/detikzify/*.tex
 !/examples/detikzify/*.bib
