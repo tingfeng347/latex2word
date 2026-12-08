@@ -61,5 +61,8 @@ git log --reverse --oneline cdf7a13..HEAD
 | `d0859ee` | `fix(math): keep left superscripts and subscripts in their correct slots` |
 | `3737029` | `fix(math): preserve phantom visibility and independent box extents` |
 | `2867a44` | `fix(latex): discover dependencies in nested content and frontmatter` |
+| `572601c` | `fix(math): preserve native no-bar fraction types` |
 
 三项均附独立回归，先复现具体错误再修复。固定发布版完成 23 个 CLI 用例；普通 Rust 1,141 项及 Python 261 项通过，严格 golden 仍有 7 个失败测试。WPS 八公式专项的显示检查通过，严格布局与搜索文字失败，另存未完成。结果按阶段记入[原生公式说明](native-math-readback.md)和开发状态，仍为本地提交，未推送。
+
+`572601c` 另加 6 项分数类型回归和 2 个原生 DOCX 回读回归：普通横线分数、`noBar` 堆叠、二项式和零厚度 `genfrac` 保留结构；当前无法表达的线性／斜分数明确失败。
