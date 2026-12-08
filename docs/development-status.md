@@ -2,6 +2,12 @@
 
 更新日期：2026-12-08。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
 
+## 公式引用语义修复
+
+当前源码已修复普通 \ref 与 \eqref 指向公式时的混淆。兼容 IR 中两者都使用 ref_kind="equation"；普通 \ref 的裸编号标记只存在于内存状态，DOCX 清单另存可选的 ref_rendering.equation_bare_indices，因此从带清单 DOCX 回转 LaTeX 时可恢复原命令。该差异无法由单独的 Python 兼容 IR JSON 表示；只导出再导入该 JSON 时会丢失普通 \ref 的渲染区别。
+
+crossref_target_ownership 的 3 项测试通过，覆盖公开 IR、DOCX 裸编号／括号显示，以及带清单 DOCX 的普通和 reconcile 回转；严格 crossref golden 也通过。完整 Rust workspace（排除 goldens）测试通过，严格 golden 全套仍有 convert、functions、parse、reverse 和 reverse_all 差异；convert 仍为 133/496。格式检查与严格 Clippy 通过。验证没有更改 golden 或其比较规则。
+
 ## 本轮原生公式与完整项目构建
 
 原生公式回读现在保留函数名和参数、多个显示片段、delimiter 的全部参数、公式数组、上下横线和普通分组框；不支持的内容节点明确报错，不再静默丢失或复活清单中的旧公式。显式 roman 默认值、布尔属性和旧版 nary `lim` 兼容性也已修复。`mathsf`、`mathtt` 正向生成对应的原生数学字体，递归保留分式／下标中的字母，同时保持函数边界。实现和回归索引见[原生公式回读](native-math-readback.md)。
