@@ -71,7 +71,7 @@ Python 命令需要 [项目依赖](../scripts/requirements-pdf-replica.txt)。�
 
 ### 2026-12-07/08 本轮最终验证
 
-代码、流水线和固定工作台均对应 `2867a44`。本机证据目录为 `diagnostics/math-native-properties-2026-12-07/`，与上面的历史结果分开保存。固定二进制 SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`。
+本机证据目录为 `diagnostics/math-native-properties-2026-12-07/`，与上面的历史结果分开保存。该轮 WPS、CLI 冒烟和工作台使用冻结发布版 `2867a44`，固定二进制 SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`；当前源代码随后又加入 `572601c` 的分数类型修复，未重新发布工作台或重跑整套严格验证。
 
 | 检查 | 结果 | 本机证据 |
 | --- | --- | --- |
