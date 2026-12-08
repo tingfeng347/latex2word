@@ -14,6 +14,7 @@
 | `m:eqArr` | 保留全部行、文本中的对齐控制、run 边界对齐点和嵌套数学结构；分别输出 `gathered` 或 `aligned` | [原生 OMML 测试](../crates/tex2word-math/tests/native_omml.rs)、DOCX 回读测试 |
 | `m:bar` | 区分默认／顶部横线和底部横线；`underline` 可再转换为原生横线对象 | 原生 OMML 测试、DOCX 回读测试 |
 | `m:box` | 普通分组保留内容，operator emulator 使用 `mathop`；不误写成可见边框 | 同上 |
+| `m:f` 分数类型 | 普通 `bar` 保留为 `\frac`；`noBar` 保留为无横线堆叠并回读为零厚度 `\genfrac`；`lin`、`skw` 等当前 AST 无法表达的类型明确拒绝 | [分数类型回归](../crates/tex2word-math/tests/fraction_types.rs)、DOCX 回读测试 |
 | `mathsf`、`mathtt` | 保存 sans-serif／monospace 原生数学字体，递归到分式和上下标；保留显式内层字体及函数边界 | [数学字体回归](../crates/tex2word-math/tests/math_alphabets.rs) |
 | 旧版 nary `lim` | 与当前 `limLow` 的回读拼写保持一致，未编辑时保留源公式；实际变量编辑继续回读 | DOCX 回读测试 |
 | `prescript`／`m:sPre` | 依 mathtools 参数顺序保留左上标、左下标和基内容，LaTeX 导出补入 `mathtools` | [独立原生属性断言](../crates/tex2word-math/tests/native_math_properties.rs)、DOCX 回读测试 |
@@ -30,6 +31,8 @@
 这些回归覆盖内容、数学结构与部分样式，不证明任意 OfficeMath 属性均已完整支持。数组的精确行距／垂直定位、分组框的全部布局属性、多个显示片段之间的人工换行与段落对齐，以及数学字体的应用兼容性仍需继续验证。新增读取能力不能抵消既有严格 golden 差异和完整项目版式失败。
 
 透明 phantom 的 `transp=true` 和可见零宽对象仍不能完整表示，回读明确失败，避免静默改变间距或复活清单中的旧公式。非法 `smash` 选项同样拒绝。
+
+分数类型也按同一边界处理：OMML 规范中 `m:fPr/m:type` 省略或缺省值是普通横线分数，`noBar` 是无横线堆叠；当前 AST 没有可靠的线性或斜分数模型，所以 `lin`、`skw` 和未知值会报错，不把它们静默变成 `\frac`。
 
 上述 DOCX 编辑测试通过修改实际转换包中的原生 XML 模拟编辑，不冒充 Word 或 WPS 保存。已有真实 WPS 保存语料继续参与回归，来源见 [fixture 清单](../crates/tex2word/tests/fixtures/roundtrip/README.md)。
 

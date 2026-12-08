@@ -162,6 +162,8 @@ pub enum MNode {
     Row(Row),
     Group(Row),
     Frac(Row, Row),
+    /// A stacked numerator and denominator without a fraction rule (m:f/noBar).
+    NoBarFrac(Row, Row),
     /// Native function application: (function name, argument).
     Function(Row, Row),
     Sup(Box<MNode>, Box<MNode>),
@@ -845,7 +847,7 @@ impl Parser {
         if matches!(name, "binom" | "dbinom" | "tbinom") {
             let a = self.parse_group()?;
             let b = self.parse_group()?;
-            let inner = MNode::Matrix(vec![vec![a], vec![b]], false);
+            let inner = MNode::NoBarFrac(a, b);
             return Ok(MNode::Fenced("(".into(), ")".into(), Row(vec![inner])));
         }
         if name == "sqrt" {
@@ -942,9 +944,21 @@ impl Parser {
         if name == "genfrac" {
             let open = row_text(&self.parse_group()?);
             let close = row_text(&self.parse_group()?);
-            self.parse_group()?; // rule thickness
+            let rule = row_text(&self.parse_group()?);
             self.parse_group()?; // math style
-            let frac = MNode::Frac(self.parse_group()?, self.parse_group()?);
+            let numerator = self.parse_group()?;
+            let denominator = self.parse_group()?;
+            let rule = pystr::strip(&rule);
+            let frac = if rule.is_empty() {
+                MNode::Frac(numerator, denominator)
+            } else if zero_dimension(rule) {
+                MNode::NoBarFrac(numerator, denominator)
+            } else {
+                return Err(MathError::unsupported(
+                    "\\genfrac",
+                    "nonzero or unrecognized rule thickness",
+                ));
+            };
             if open.is_empty() && close.is_empty() {
                 return Ok(frac);
             }
@@ -1561,7 +1575,7 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
                 apply_symbol_style(item, style, script, tex_bold);
             }
         }
-        MNode::Frac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
+        MNode::Frac(a, b) | MNode::NoBarFrac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             for item in a.0.iter_mut().chain(b.0.iter_mut()) {
                 apply_symbol_style(item, style, script, tex_bold);
             }
@@ -1606,6 +1620,24 @@ fn flatten(mut row: Row) -> MNode {
         return row.0.pop().unwrap();
     }
     MNode::Group(row)
+}
+
+fn zero_dimension(value: &str) -> bool {
+    // A literal zero needs no unit in TeX. Recognize physical and font-relative
+    // dimensions, without treating a very small nonzero value as zero.
+    let value = value.trim().replace('−', "-");
+    let number = [
+        "pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "sp", "em", "ex",
+    ]
+    .into_iter()
+    .find_map(|unit| value.strip_suffix(unit))
+    .unwrap_or(&value)
+    .trim();
+    !number.is_empty()
+        && !number.contains(['e', 'E'])
+        && number.contains('0')
+        && number.chars().all(|c| matches!(c, '0' | '.' | '+' | '-'))
+        && number.parse::<f64>().is_ok_and(|value| value == 0.0)
 }
 
 fn row_text(row: &Row) -> String {
@@ -1783,7 +1815,7 @@ fn attach_in_children(node: &mut MNode) {
         | MNode::Bar(r, _)
         | MNode::Fenced(_, _, r)
         | MNode::GroupChr(r, _, _) => attach_nary_bodies(r),
-        MNode::Frac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
+        MNode::Frac(a, b) | MNode::NoBarFrac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             attach_nary_bodies(a);
             attach_nary_bodies(b);
         }

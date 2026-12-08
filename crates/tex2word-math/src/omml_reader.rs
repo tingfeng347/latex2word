@@ -217,10 +217,18 @@ fn parse(e: &Element) -> Result<Option<MNode>, String> {
                 .map(equation_array_cells)
                 .collect::<Result<_, _>>()?,
         ),
-        "f" => MNode::Frac(
-            children_to_row(find(e, "num"))?,
-            children_to_row(find(e, "den"))?,
-        ),
+        "f" => {
+            let numerator = children_to_row(find(e, "num"))?;
+            let denominator = children_to_row(find(e, "den"))?;
+            // Both an omitted type and a type without val default to bar.
+            match chr_val(find(e, "fPr"), "type", "bar").as_str() {
+                "bar" => MNode::Frac(numerator, denominator),
+                "noBar" => MNode::NoBarFrac(numerator, denominator),
+                kind => return Err(format!(
+                    "{UNSUPPORTED_ELEMENT_ERROR_PREFIX} {{{M}}}f; cannot preserve fraction type {kind:?}"
+                )),
+            }
+        }
         "func" => {
             // Native editors may wrap a name (including its limits) and its
             // argument in a function object. Neither child is a property:
@@ -557,6 +565,11 @@ pub fn ast_to_latex(node: &MNode) -> String {
         MNode::Lit(l) => lit_latex(l),
         MNode::Row(r) | MNode::Group(r) => row_latex(r),
         MNode::Frac(n, d) => format!("\\frac{{{}}}{{{}}}", row_latex(n), row_latex(d)),
+        MNode::NoBarFrac(n, d) => format!(
+            "\\genfrac{{}}{{}}{{0pt}}{{}}{{{}}}{{{}}}",
+            row_latex(n),
+            row_latex(d)
+        ),
         MNode::Function(name, argument) => format!(
             "{}{}",
             function_name_latex(&MNode::Row(name.clone())),

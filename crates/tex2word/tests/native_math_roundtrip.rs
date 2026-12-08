@@ -160,6 +160,53 @@ fn edited_native_prescripts_keep_isotope_numbers_and_compile_dependencies() {
 }
 
 #[test]
+fn edited_native_stacks_keep_their_content_and_rule_in_both_readback_paths() {
+    for keep_manifest in [true, false] {
+        let edited = replace_native_math(
+            r"\documentclass{article}\begin{document}Before $x+1$ after.\end{document}",
+            r#"<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n+9</m:t></m:r></m:num><m:den><m:r><m:t>k+8</m:t></m:r></m:den></m:f>"#,
+            keep_manifest,
+        );
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [
+            r"\genfrac{}{}{0pt}{}{n+9}{k+8}",
+            r"\usepackage{amsmath}",
+            "Before",
+            "after.",
+        ] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "revived stale source: {latex}");
+        let converted = convert_source(&latex, ".", &ConvertOptions::default()).unwrap();
+        let archive = Archive::new(&converted.docx).unwrap();
+        let xml = String::from_utf8(archive.read("word/document.xml").unwrap()).unwrap();
+        assert!(xml.contains(r#"<m:type m:val="noBar"/>"#), "{xml}");
+        assert_eq!(converted.report.math_omml, 1);
+    }
+}
+
+#[test]
+fn unrepresented_native_fraction_types_cannot_revive_manifest_math() {
+    for kind in ["lin", "skw", "invalid"] {
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}$x+1$\end{document}",
+                &format!(
+                    r#"<m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num><m:r><m:t>9</m:t></m:r></m:num><m:den><m:r><m:t>8</m:t></m:r></m:den></m:f>"#
+                ),
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element"),
+                "{error}"
+            );
+            assert!(error.0.contains(kind), "{error}");
+        }
+    }
+}
+
+#[test]
 fn native_phantom_visibility_and_extent_edits_survive_manifest_reconciliation() {
     for (properties, expected) in [
         ("", r"\mathord{y+9}"),

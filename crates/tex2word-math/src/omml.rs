@@ -270,8 +270,12 @@ fn emit_single(node: &MNode) -> Element {
             function.append(fill_row("m:e", argument));
             function
         }
-        MNode::Frac(num, den) => {
+        MNode::Frac(num, den) | MNode::NoBarFrac(num, den) => {
             let mut f = el("m:f", &[]);
+            if matches!(node, MNode::NoBarFrac(..)) {
+                let properties = sub(&mut f, "m:fPr", &[]);
+                sub(properties, "m:type", &[("m:val", "noBar")]);
+            }
             f.append(fill_row("m:num", num));
             f.append(fill_row("m:den", den));
             f
