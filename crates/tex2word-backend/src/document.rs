@@ -4855,7 +4855,7 @@ fn ref_runs(node: &Ref, p: &mut Element) {
         // Pagination belongs to the target application. A real live PAGEREF
         // with an explicitly unknown cache is preferable to inventing page 0.
         "page" => fields::pageref_field(bookmark, "?"),
-        "equation" => {
+        "equation" if !node.equation_bare => {
             p.append(run("(", &RunStyle::default()));
             for r in fields::ref_field(bookmark, "??", false) {
                 p.append(r);

@@ -4661,6 +4661,7 @@ fn make_ref(key: &str, kind: &str, style: &str) -> Inline {
         ref_kind: kind.into(),
         bookmark: None,
         style: style.into(),
+        equation_bare: false,
     })
 }
 

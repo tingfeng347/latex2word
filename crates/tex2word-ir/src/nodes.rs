@@ -112,17 +112,86 @@ node! {
     }
 }
 
-node! {
-    /// A cross-reference (`\ref`/`\eqref`/`\cref`/`\pageref`/…). `bookmark` is
-    /// filled in by the cross-reference pass. `style` is `plain` (bare number),
-    /// `abbrev` (`fig. N`) or `full` (`Figure N`).
-    Ref {
-        key: String = "key" => String::new(),
-        /// `generic`, `equation`, `figure`, `table`, `section`, `theorem`,
-        /// `page`, `name`, `listitem` (and `algorithm` once resolved).
-        ref_kind: String = "ref_kind" => "generic".into(),
-        bookmark: Option<String> = "bookmark" => None,
-        style: String = "style" => "plain".into(),
+/// A cross-reference (`\ref`/`\eqref`/`\cref`/`\pageref`/…). `bookmark` is
+/// filled in by the cross-reference pass. `style` is `plain` (bare number),
+/// `abbrev` (`fig. N`) or `full` (`Figure N`).
+///
+/// `equation_bare` is an implementation detail. It preserves the distinction
+/// between ordinary `\ref{eq:...}` and `\eqref{eq:...}` without changing the
+/// Python-compatible JSON shape of the IR: both references have
+/// `ref_kind="equation"` after resolution, while only `\eqref` renders
+/// parentheses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ref {
+    pub key: String,
+    /// `generic`, `equation`, `figure`, `table`, `section`, `theorem`,
+    /// `page`, `name`, `listitem` (and `algorithm` once resolved).
+    pub ref_kind: String,
+    pub bookmark: Option<String>,
+    pub style: String,
+    pub equation_bare: bool,
+}
+
+impl Default for Ref {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            ref_kind: "generic".into(),
+            bookmark: None,
+            style: "plain".into(),
+            equation_bare: false,
+        }
+    }
+}
+
+impl Ref {
+    pub const TYPE: &'static str = "Ref";
+
+    /// Whether this resolved equation reference uses ordinary \ref rendering.
+    pub fn is_bare_equation(&self) -> bool {
+        self.equation_bare
+    }
+
+    /// Mark an equation target as originating from ordinary \ref.
+    pub fn set_bare_equation(&mut self) {
+        self.equation_bare = true;
+    }
+}
+
+impl ToJson for Ref {
+    fn to_json(&self) -> Value {
+        Value::Object(vec![
+            ("@type".into(), Value::Str(Self::TYPE.into())),
+            ("key".into(), self.key.to_json()),
+            ("ref_kind".into(), self.ref_kind.to_json()),
+            ("bookmark".into(), self.bookmark.to_json()),
+            ("style".into(), self.style.to_json()),
+        ])
+    }
+}
+
+impl FromJson for Ref {
+    fn from_json(v: &Value) -> Result<Self, JsonError> {
+        let obj = v
+            .as_object()
+            .ok_or_else(|| JsonError::new("expected an object for Ref"))?;
+        let mut out = Self::default();
+        if let Some(x) = lookup(obj, "key") {
+            out.key = String::from_json(x).map_err(|e| JsonError::new(format!("Ref.key: {e}")))?;
+        }
+        if let Some(x) = lookup(obj, "ref_kind") {
+            out.ref_kind =
+                String::from_json(x).map_err(|e| JsonError::new(format!("Ref.ref_kind: {e}")))?;
+        }
+        if let Some(x) = lookup(obj, "bookmark") {
+            out.bookmark = Option::<String>::from_json(x)
+                .map_err(|e| JsonError::new(format!("Ref.bookmark: {e}")))?;
+        }
+        if let Some(x) = lookup(obj, "style") {
+            out.style =
+                String::from_json(x).map_err(|e| JsonError::new(format!("Ref.style: {e}")))?;
+        }
+        Ok(out)
     }
 }
 

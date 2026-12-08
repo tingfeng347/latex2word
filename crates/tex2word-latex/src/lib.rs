@@ -1608,7 +1608,7 @@ fn ref_latex(node: &Ref) -> String {
     match (node.style.as_str(), node.ref_kind.as_str()) {
         ("abbrev", _) => format!("\\cref{{{}}}", node.key),
         ("full", _) => format!("\\Cref{{{}}}", node.key),
-        (_, "equation") => format!("\\eqref{{{}}}", node.key),
+        (_, "equation") if !node.equation_bare => format!("\\eqref{{{}}}", node.key),
         (_, "page") => format!("\\pageref{{{}}}", node.key),
         _ => format!("\\ref{{{}}}", node.key),
     }

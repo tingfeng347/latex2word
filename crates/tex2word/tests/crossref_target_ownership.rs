@@ -89,3 +89,73 @@ See \ref{eq:group} and \ref{eq:first}.
     assert!(instructions.contains(&"REF eq_first \\h"));
     assert!(instructions.contains(&"REF eq_group \\h"));
 }
+
+#[test]
+fn equation_ref_and_eqref_share_public_kind_but_render_distinctly() {
+    use tex2word_ir::{Inline, ToJson};
+
+    let converted = convert_source(
+        r"\documentclass{article}\begin{document}
+\begin{equation}x=1\label{eq:one}\end{equation}
+Bare \ref{eq:one}; parenthesized \eqref{eq:one}.
+\end{document}",
+        ".",
+        &ConvertOptions::default(),
+    )
+    .unwrap();
+    let paragraph = converted
+        .document
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Paragraph(paragraph) => Some(paragraph),
+            _ => None,
+        })
+        .unwrap();
+    let refs: Vec<_> = paragraph
+        .inlines
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Ref(reference) => Some(reference),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refs.len(), 2);
+    assert!(refs
+        .iter()
+        .all(|reference| reference.ref_kind == "equation"));
+    assert_eq!(
+        refs.iter()
+            .map(|reference| reference.equation_bare)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+
+    // The implementation-only distinction must not leak into compatible IR JSON.
+    for reference in refs {
+        let json = reference.to_json();
+        assert!(json
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(key, _)| key != "equation_bare"));
+        assert_eq!(json.get("ref_kind").unwrap().as_str(), Some("equation"));
+    }
+
+    for reconcile in [false, true] {
+        let latex = tex2word::roundtrip::to_latex(&converted.docx, reconcile)
+            .unwrap()
+            .unwrap();
+        assert!(latex.contains(r"\ref{eq:one}"), "{latex}");
+        assert!(latex.contains(r"\eqref{eq:one}"), "{latex}");
+    }
+
+    let archive = Archive::new(&converted.docx).unwrap();
+    let document = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+    let text: String = document
+        .iter(Some(&qn("w:t")))
+        .into_iter()
+        .filter_map(|text| text.text.clone())
+        .collect();
+    assert!(text.contains("Bare 1; parenthesized (1)."), "{text}");
+}

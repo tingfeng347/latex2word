@@ -7,6 +7,7 @@ use tex2word_backend::package::MANIFEST_PART;
 use tex2word_frontend::docx_reader::{read_docx, read_docx_for_roundtrip};
 use tex2word_ir::json::{self, DumpOptions, Value};
 use tex2word_ir::re::Regex;
+use tex2word_ir::walk::{inline_lists_mut, meta_inline_lists_mut};
 use tex2word_ir::{pyos, pystr, Block, Document, FromJson, Inline, Paragraph, ToJson};
 use tex2word_ooxml::{
     parse::fromstring,
@@ -17,6 +18,52 @@ use tex2word_ooxml::{
 use crate::difflib;
 
 pub const MANIFEST_VERSION: i64 = 1;
+
+/// Indices of ordinary \ref nodes that target equations. The Python-shaped
+/// IR has no field for this distinction, so preserve it as optional private
+/// manifest metadata rather than changing the compatible IR JSON.
+pub(crate) fn equation_bare_ref_indices(document: &Document) -> Vec<usize> {
+    let mut index = 0;
+    let mut bare = Vec::new();
+    let mut collect = |inlines: &mut Vec<Inline>| {
+        for inline in inlines {
+            if let Inline::Ref(reference) = inline {
+                if reference.equation_bare {
+                    bare.push(index);
+                }
+                index += 1;
+            }
+        }
+    };
+    let mut document = document.clone();
+    inline_lists_mut(&mut document.blocks, &mut collect);
+    meta_inline_lists_mut(&mut document.meta, &mut collect);
+    bare
+}
+
+pub(crate) fn restore_equation_bare_refs(
+    document: &mut Document,
+    indices: &[usize],
+) -> Result<(), String> {
+    if indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("invalid ref_rendering.equation_bare_indices order".into());
+    }
+    let mut index = 0;
+    let mut restore = |inlines: &mut Vec<Inline>| {
+        for inline in inlines {
+            if let Inline::Ref(reference) = inline {
+                reference.equation_bare = indices.binary_search(&index).is_ok();
+                index += 1;
+            }
+        }
+    };
+    inline_lists_mut(&mut document.blocks, &mut restore);
+    meta_inline_lists_mut(&mut document.meta, &mut restore);
+    if indices.last().is_some_and(|last| *last >= index) {
+        return Err("ref_rendering.equation_bare_indices points past the IR".into());
+    }
+    Ok(())
+}
 
 /// The manifest `generated` time; honours `SOURCE_DATE_EPOCH`.
 fn generated_timestamp() -> String {
@@ -47,13 +94,29 @@ pub fn build_manifest(doc: &Document) -> Vec<u8> {
             )
         })
         .collect();
-    let payload = Value::Object(vec![
+    let mut payload_fields = vec![
         ("tool".into(), Value::Str("tex2word".into())),
         ("manifest_version".into(), Value::Int(MANIFEST_VERSION)),
         ("generated".into(), Value::Str(generated_timestamp())),
         ("labels".into(), Value::Object(labels)),
         ("ir".into(), doc.to_json()),
-    ]);
+    ];
+    let bare_refs = equation_bare_ref_indices(doc);
+    if !bare_refs.is_empty() {
+        payload_fields.push((
+            "ref_rendering".into(),
+            Value::Object(vec![(
+                "equation_bare_indices".into(),
+                Value::Array(
+                    bare_refs
+                        .into_iter()
+                        .map(|index| Value::Int(index as i64))
+                        .collect(),
+                ),
+            )]),
+        ));
+    }
+    let payload = Value::Object(payload_fields);
     json::dumps(
         &payload,
         DumpOptions {
@@ -83,7 +146,27 @@ pub fn recover_ir(docx_bytes: &[u8]) -> Result<Option<Document>, String> {
         return Ok(None);
     };
     match payload.get("ir") {
-        Some(ir) => Document::from_json(ir).map(Some).map_err(|e| e.to_string()),
+        Some(ir) => {
+            let mut document = Document::from_json(ir).map_err(|e| e.to_string())?;
+            let indices = match payload.get("ref_rendering") {
+                None => Vec::new(),
+                Some(metadata) => metadata
+                    .get("equation_bare_indices")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "invalid ref_rendering metadata in manifest".to_string())?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_i64()
+                            .filter(|index| *index >= 0)
+                            .and_then(|index| usize::try_from(index).ok())
+                            .ok_or_else(|| "invalid equation-bare reference index".to_string())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            };
+            restore_equation_bare_refs(&mut document, &indices)?;
+            Ok(Some(document))
+        }
         None => Ok(None),
     }
 }
