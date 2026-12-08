@@ -1,6 +1,6 @@
 # 开发状态与验证边界
 
-更新日期：2026-12-07。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
+更新日期：2026-12-08。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
 
 ## 本轮原生公式与完整项目构建
 
@@ -8,7 +8,7 @@
 
 完整项目参考构建新增默认 MakeIndex 索引和已声明的 glossaries 术语表调度，包括缩略语和自定义符号表。辅助输入变化后重新构建，最多 8 遍 TeX 检查收敛，记录输入、输出和日志哈希。缺少工具、产物缺失或索引条目被拒收都会明确失败。实际 PDF 条目、排序、原项目不变和布局副本非干扰均有回归；支持范围见[辅助构建](reference-auxiliary-builds.md)。
 
-这些改动没有新的 WPS GUI 编辑、保存、重开验收。默认 article 索引参考 PDF 已包含条目，但单双栏切换仍使代表性布局几何采集返回 `unavailable`；非干扰检查通过不等于布局采集或目标应用通过。
+这些改动没有把新的 WPS GUI 编辑、保存、重开结果混入程序化回归。随后固定发布版 `2867a44` 做了八项原生公式专项导出：目标显示行为通过，但严格整页比较失败，且原生另存未完成；默认 article 索引参考 PDF 已包含条目，但单双栏切换仍使代表性布局几何采集返回 `unavailable`。
 
 ## 前轮图注与提交整理
 
@@ -69,29 +69,33 @@ Python 命令需要 [项目依赖](../scripts/requirements-pdf-replica.txt)。�
 
 本机完整日志保存在 `diagnostics/commit-split-2026-12-07/`，包括普通测试、Python、严格 golden、Clippy、格式检查、暂存文件编译检查和发布版冒烟测试。日志与运行产物不入库；回归输入和测试源代码已入库，便于重新执行验证。提交顺序与依赖说明见[提交整理记录](commit-split-2026-12-07.md)。
 
-### 本轮最终验证
+### 2026-12-07/08 本轮最终验证
 
-代码与流水线分别对应 `2aa5163`、`3227b5b`。本机证据目录为 `diagnostics/native-math-readback-2026-12-07/`，与上面的前轮结果分开保存：
+代码、流水线和固定工作台均对应 `2867a44`。本机证据目录为 `diagnostics/math-native-properties-2026-12-07/`，与上面的历史结果分开保存。固定二进制 SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`。
 
 | 检查 | 结果 | 本机证据 |
 | --- | --- | --- |
-| 格式与严格 Clippy | 通过，0 警告 | `reviewed-clippy.log` |
-| 普通 Rust workspace，排除 goldens | 1,122 通过、0 失败、23 忽略 | `reviewed-workspace.log` |
-| Python 全套 | 261 通过、0 失败；最后的输入／日志哈希补充另通过 5 项定向回归，不与全套重复相加 | `final-python.log`、`reference-indexes-final.log` |
-| 严格 golden | 22 通过、7 失败，仍涉及 6 个测试目标 | `reviewed-goldens.log` |
-| 发布版构建 | 通过 | `release-build-002.log` |
-| 固定发布版 DOCX 实际编辑回读 | 10 个受支持案例保留内容且实际通过 pdflatex 编译；2 个未知节点案例明确失败并保留已有输出文件 | `release-smoke.json`、`release-smoke-004/` |
-| 实际索引及三类术语表参考构建 | 2 例收敛、PDF 含预期条目、源项目不变、布局副本非干扰通过；索引几何采集仍 unavailable | `reference-smoke/` |
+| 格式与严格 Clippy | 通过，0 警告 | `fmt.log`、`clippy.log` |
+| 普通 Rust workspace，排除 goldens | 1,141 通过、0 失败、23 忽略 | `workspace.log` |
+| Python 全套 | 261 通过、0 失败 | `python-suite.log` |
+| 严格 golden | 22 通过、7 失败，仍涉及 6 个测试目标 | `strict-goldens.log` |
+| 发布版构建 | 通过 | `release.log` |
+| 固定发布版 DOCX 实际编辑回读 | 18 个原生公式案例和 1 个嵌套内容案例实际通过 `pdflatex`；4 个不支持属性负例明确失败且输出未覆盖 | `release-smoke-summary.json`、`release-smoke/` |
+| 前轮实际索引及三类术语表参考构建 | 2 例收敛、PDF 含预期条目、源项目不变、布局副本非干扰通过；索引几何采集仍 unavailable；本轮未重复 | `diagnostics/native-math-readback-2026-12-07/reference-smoke/` |
 
-严格 golden 的 convert 仍为 133/496、parse 为 114/671、reverse_all 为 175/496（520 个阶段差异／错误）；crossref 仍停在原来的 equation 引用类型差异。函数级差异由前轮 75/13,022 增至 87/13,022，打印项包含 `mathop` 改用原生分组框等结构变化；未打印尾部仍未逐项审查。DOCX 读取为 6/37，其中新增一项是旧 nary `lim` 的分隔空格规范化；LaTeX 逆向由 2/45 减为 1/45，旧 `lim` 未编辑时保留源拼写的回归已通过，剩余一例仍涉及旧双栏清单。没有更新 fixture、白名单、归一化规则或门槛来消除差异。
+严格 golden 的 convert 仍为 133/496、parse 为 114/671、reverse_all 为 179/496（560 个阶段差异／错误）；crossref 仍停在原来的 equation 引用类型差异。functions 为 87/13,022，DOCX 读取为 6/37，LaTeX 逆向为 3/45。新增的 40 个失败阶段已用新旧发布二进制逐项对照：正向 DOCX 各 ZIP part 一致，LaTeX 只增加必要的 `hyperref`、`natbib`、`amsmath` 或 `amssymb` 行，没有删除或正文变化；仍按严格结果记录为失败，没有更新 fixture、白名单、归一化规则或门槛。
 
-冒烟初次执行因验证脚本复用 ZipInfo 而中断，失败日志保留；最终脚本复制 ZIP 元数据并核对固定二进制的 SHA 和完整提交身份。中间一次执行的手填提交标签有误，该记录保留但不作为最终身份依据；最终采用 `release-binary-002.json` 校验的 `release-smoke-004` 结果。这些是程序化 XML 编辑和实际 TeX 编译，均不冒充本轮 WPS 保存或整本验收。
+前轮 `2aa5163` 的冒烟记录保留在 `diagnostics/native-math-readback-2026-12-07/`：曾因复用 ZipInfo 中断，随后又纠正了手填提交标签；其有效结果为 `release-binary-002.json` 校验的 `release-smoke-004`。本轮 `2867a44` 的最终身份由 `release-binary.json` 校验，最终结果为本轮目录内的 `release-smoke-summary.json`。这些是程序化 XML 编辑和实际 TeX 编译，不冒充 WPS 保存或整本验收。
+
+## WPS 原生公式专项
+
+WPS 12.1.29697 的专项导出为 1 页普通高清 PDF，8 个公式的显示检查通过：prescript 的 14 在 6 上方；visible、hidden、hphantom、vphantom 以及三种 `smash` 的可见性和分式未裁切检查通过。该专项不是完整项目验收。严格比较失败，mean ink F1 为 `0.027173184935651944`；PDF 搜索层检出 1 个 U+FFFD，数学字母 C 未可靠保留为可搜索 C。原生另存面板导航未能确认，已取消，没有 saved.docx、重开、to-latex 或保存后回读证据。详见 `diagnostics/math-native-properties-2026-12-07/wps-real-001/summary.json` 与 `report.md`。
 
 ## 本地工作台当前版本
 
-2026-12-07 本轮已将 `http://127.0.0.1:8765` 更新到转换器代码 `2aa516316308e53616ab32fc44fb9e755f66f888` 的固定发布版，并加载流水线提交 `3227b5b681e57915dca1779a9a0cf1005eebbb43`。刷新页面后可继续试转。固定二进制为 `output/local-product/repair-cycle-10/toolchain/tex2word-2aa5163-20261207`，SHA-256 为 `4858013b0cd610c42338b718b35eb6014679d7767de269a4c440eb16dc6942d1`。后续文档提交不改变二进制身份。
+2026-12-07/08 本轮已将 `http://127.0.0.1:8765` 更新到转换器代码 `2867a447ba1fa6d01fa2fdf9f3a53d1d66eb52ac` 的固定发布版。刷新页面后可继续试转。固定二进制为 `output/local-product/repair-cycle-10/toolchain/tex2word-2867a44-20261207`，SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`。后续文档提交不改变二进制身份。
 
-更新前确认 4 份历史任务均 completed，没有运行中或排队任务；更新后首页和 jobs API 均返回 HTTP 200，历史 `job.json` 的 SHA-256 逐一保持一致。旧固定二进制保留。命令、二进制哈希和任务哈希保存在本轮诊断目录的 `workbench-upgrade.json`。这次检查覆盖服务启动、实际命令行转换和参考构建；没有新建工作台转换任务或重新操作 WPS。前轮 `ec5b7d2` 的升级记录继续保存在 `diagnostics/commit-split-2026-12-07/workbench-upgrade.json`。
+更新前确认 4 份历史任务均 completed，没有运行中或排队任务；更新后首页和 jobs API 均返回 HTTP 200，历史 `job.json` 的 SHA-256 逐一保持一致。旧固定二进制保留。命令、二进制哈希和任务哈希保存在本轮诊断目录的 `workbench-upgrade.json`。升级检查没有新建工作台转换任务；WPS 专项单独记录于上一节。前轮 `ec5b7d2` 的升级记录继续保存在 `diagnostics/commit-split-2026-12-07/workbench-upgrade.json`。
 
 ## 仍待完善
 
