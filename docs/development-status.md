@@ -2,6 +2,12 @@
 
 更新日期：2026-12-08。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
 
+## 布局样例的强调与字体
+
+article-sample2e 的 `em` 环境和嵌套强调已修复；WPS 实际 PDF 现为外层斜体、内层 `additional` 正体。源码新增 8 项解析和 3 项 DOCX 往返测试，仍保持正文可编辑。具体行为、真实字体资源与验证边界见[字体与强调记录](typography-emphasis.md)。本轮还加入已实际采集的 WPS 浅色高清控件精确模板，保留深色模板和严格像素匹配。
+
+整篇严格验收仍失败：参考使用 Computer Modern，WPS 布局版实际使用 Helvetica Neue，平均 ink F1 为 0.286959，与修复前 0.287065 基本相同。候选 NewComputerModern10 在本机 WPS 中没有实际生效，原因不确定；临时字体副本已清理，没有用它替换产品默认值。本轮产物是调试构建生成的对比样例，没有发布或重启工作台，不能将旧工作台二进制当作包含这次修复。
+
 ## 公式引用语义修复
 
 当前源码已修复普通 \ref 与 \eqref 指向公式时的混淆。兼容 IR 中两者都使用 ref_kind="equation"；普通 \ref 的裸编号标记只存在于内存状态，DOCX 清单另存可选的 ref_rendering.equation_bare_indices，因此从带清单 DOCX 回转 LaTeX 时可恢复原命令。该差异无法由单独的 Python 兼容 IR JSON 表示；只导出再导入该 JSON 时会丢失普通 \ref 的渲染区别。
