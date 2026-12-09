@@ -89,6 +89,7 @@ struct EquationGroupState {
 struct RunStyle {
     bold: bool,
     italic: bool,
+    upright: bool,
     underline: bool,
     typewriter: bool,
     smallcaps: bool,
@@ -107,7 +108,14 @@ impl RunStyle {
         let mut s = self.clone();
         match flag {
             "bold" => s.bold = true,
-            "italic" => s.italic = true,
+            "italic" => {
+                s.italic = true;
+                s.upright = false;
+            }
+            "upright" => {
+                s.italic = false;
+                s.upright = true;
+            }
             "underline" => s.underline = true,
             "typewriter" => s.typewriter = true,
             "smallcaps" => s.smallcaps = true,
@@ -124,6 +132,7 @@ impl RunStyle {
     fn italic(&self) -> RunStyle {
         RunStyle {
             italic: true,
+            upright: false,
             ..self.clone()
         }
     }
@@ -4417,6 +4426,7 @@ fn run_with_symbol_font(text: &str, st: &RunStyle, symbol_font: bool) -> Element
     let size = st.size.filter(|s| *s != 0);
     if st.bold
         || st.italic
+        || st.upright
         || st.underline
         || st.typewriter
         || st.smallcaps
@@ -4459,6 +4469,8 @@ fn run_with_symbol_font(text: &str, st: &RunStyle, symbol_font: bool) -> Element
         }
         if st.italic {
             sub(rpr, "w:i", &[]);
+        } else if st.upright {
+            sub(rpr, "w:i", &[("w:val", "0")]);
         }
         if st.smallcaps {
             sub(rpr, "w:smallCaps", &[]);

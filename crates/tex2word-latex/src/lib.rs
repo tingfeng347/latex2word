@@ -71,6 +71,7 @@ fn emph_cmd(kind: &str) -> &'static str {
     match kind {
         "bold" => "textbf",
         "italic" => "emph",
+        "upright" => "textup",
         "underline" => "underline",
         "typewriter" => "texttt",
         "smallcaps" => "textsc",
@@ -213,6 +214,7 @@ pub struct LatexWriter {
     columns: i64,
     source_chapter: bool,
     source_toc: bool,
+    italic: bool,
 }
 
 enum ClassSignatureToken {
@@ -223,6 +225,29 @@ enum ClassSignatureToken {
 impl LatexWriter {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// IR shapes are absolute. Keep nested explicit italics from becoming
+    /// a second \emph, which would switch them back to upright in LaTeX.
+    fn emphasis_content<T>(
+        &mut self,
+        emphasis: &Emphasis,
+        render: impl FnOnce(&mut Self, &[Inline]) -> R<T>,
+    ) -> R<(&'static str, T)> {
+        let previous = self.italic;
+        let command = if emphasis.kind == "italic" && previous {
+            "textit"
+        } else {
+            emph_cmd(&emphasis.kind)
+        };
+        match emphasis.kind.as_str() {
+            "italic" => self.italic = true,
+            "upright" => self.italic = false,
+            _ => {}
+        }
+        let result = render(self, &emphasis.inlines);
+        self.italic = previous;
+        result.map(|content| (command, content))
     }
 
     /// Serialize a document.
@@ -1094,11 +1119,11 @@ impl LatexWriter {
                     font.half_points as f64 / 2.0,
                     self.backmatter_inlines(&font.inlines)?
                 ),
-                Inline::Emphasis(emphasis) => format!(
-                    "\\{}{{{}}}",
-                    emph_cmd(&emphasis.kind),
-                    self.backmatter_inlines(&emphasis.inlines)?
-                ),
+                Inline::Emphasis(emphasis) => {
+                    let (command, content) =
+                        self.emphasis_content(emphasis, Self::backmatter_inlines)?;
+                    format!("\\{command}{{{content}}}")
+                }
                 Inline::Colored(color) => {
                     let mut inner = self.backmatter_inlines(&color.inlines)?;
                     if let Some(foreground) = &color.fg {
@@ -1453,14 +1478,16 @@ impl LatexWriter {
                 continue;
             }
             let (mut nested, prefix, suffix) = match inline {
-                Inline::Emphasis(emphasis) => (
-                    self.class_signature_tokens(
-                        &emphasis.inlines,
-                        underline || emphasis.kind == "underline",
-                    )?,
-                    format!("\\{}{{", emph_cmd(&emphasis.kind)),
-                    "}".to_string(),
-                ),
+                Inline::Emphasis(emphasis) => {
+                    let (command, content) =
+                        self.emphasis_content(emphasis, |writer, inlines| {
+                            writer.class_signature_tokens(
+                                inlines,
+                                underline || emphasis.kind == "underline",
+                            )
+                        })?;
+                    (content, format!("\\{command}{{"), "}".to_string())
+                }
                 Inline::FontSize(font) => (
                     self.class_signature_tokens(&font.inlines, underline)?,
                     format!(
@@ -1518,7 +1545,8 @@ impl LatexWriter {
         Ok(match node {
             Inline::Text(t) => latex_escape(&t.value),
             Inline::Emphasis(e) => {
-                format!("\\{}{{{}}}", emph_cmd(&e.kind), self.inlines(&e.inlines)?)
+                let (command, content) = self.emphasis_content(e, Self::inlines)?;
+                format!("\\{command}{{{content}}}")
             }
             Inline::Math(m) => format!("${}$", m.latex),
             Inline::Ref(r) => ref_latex(r),

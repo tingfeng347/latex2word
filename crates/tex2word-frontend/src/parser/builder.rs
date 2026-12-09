@@ -78,6 +78,22 @@ fn typewriter_scope(initial: bool, marks: &[(usize, Mark)]) -> bool {
     })
 }
 
+fn italic_scope(initial: bool, marks: &[(usize, Mark)]) -> bool {
+    marks.iter().fold(initial, |current, (_, mark)| match mark {
+        Mark::Emph("italic") => true,
+        Mark::Emph("upright" | "smallcaps") | Mark::NormalFont | Mark::UprightShape => false,
+        _ => current,
+    })
+}
+
+fn resolved_emphasis(kind: &'static str, italic: bool) -> &'static str {
+    match (kind, italic) {
+        ("emph", true) => "upright",
+        ("emph", false) => "italic",
+        _ => kind,
+    }
+}
+
 fn font_size_scope(marks: &[(usize, Mark)]) -> Option<i64> {
     marks.iter().rev().find_map(|(_, mark)| match mark {
         Mark::FontSize(size) => Some(*size),
@@ -146,6 +162,8 @@ pub(crate) struct Builder {
     /// texttt font-slot proof. This is deliberately not a Unicode encoding.
     pub(crate) char_default_fonts: bool,
     char_typewriter: bool,
+    /// Effective shape while parsing nested commands and block containers.
+    char_italic: bool,
     acr_seen: HashSet<String>,
     /// \nocite{key} / \nocite{*}
     pub nocite_keys: Vec<String>,
@@ -252,6 +270,7 @@ impl Builder {
             siunitx_ranges: super::siunitx_ranges::RangeState::default(),
             char_default_fonts: false,
             char_typewriter: false,
+            char_italic: false,
             acr_seen: HashSet::new(),
             nocite_keys: Vec::new(),
             book_mode: false,
@@ -675,10 +694,13 @@ impl Builder {
                     return out;
                 }
                 if let Some(kind) = emphasis_decl(name) {
+                    let kind = resolved_emphasis(kind, self.char_italic);
                     // The legacy declarations use normalfont before their
                     // shape/series switch; unlike bfseries/itshape they can
                     // leave an enclosing typewriter family.
                     let previous = self.char_typewriter;
+                    let previous_italic = self.char_italic;
+                    self.char_italic = italic_scope(self.char_italic, &[(0, Mark::Emph(kind))]);
                     if matches!(name, "bf" | "it" | "sl" | "sc") {
                         self.char_typewriter = false;
                     }
@@ -687,21 +709,40 @@ impl Builder {
                         paragraph_start.as_deref_mut(),
                     ); // {\bfseries ...}
                     self.char_typewriter = previous;
+                    self.char_italic = previous_italic;
                     out.push(Inline::Emphasis(Emphasis {
                         inlines: rest,
                         kind: kind.into(),
                     }));
                     return out;
                 }
-                if matches!(name, "rmfamily" | "sffamily" | "normalfont" | "rm" | "sf") {
+                if matches!(
+                    name,
+                    "rmfamily" | "sffamily" | "normalfont" | "rm" | "sf" | "upshape"
+                ) {
                     let previous = self.char_typewriter;
-                    self.char_typewriter = false;
+                    let previous_italic = self.char_italic;
+                    let upright = matches!(name, "normalfont" | "rm" | "sf" | "upshape");
+                    if name != "upshape" {
+                        self.char_typewriter = false;
+                    }
+                    if upright {
+                        self.char_italic = false;
+                    }
                     let rest = self.scoped_inlines_with_paragraph_start(
                         &nodes[i + 1..],
                         paragraph_start.as_deref_mut(),
                     );
                     self.char_typewriter = previous;
-                    out.extend(rest);
+                    self.char_italic = previous_italic;
+                    if upright && previous_italic {
+                        out.push(Inline::Emphasis(Emphasis {
+                            inlines: rest,
+                            kind: "upright".into(),
+                        }));
+                    } else {
+                        out.extend(rest);
+                    }
                     return out;
                 }
             }
@@ -837,6 +878,17 @@ impl Builder {
         if OPAQUE_ENVS.contains(&base) || is_dropped_env(base) {
             return;
         }
+        if name == "em" {
+            let previous = self.char_italic;
+            self.char_italic = !previous;
+            let inner = self.scoped_inlines(node.nodelist().unwrap_or(&[]));
+            self.char_italic = previous;
+            out.push(Inline::Emphasis(Emphasis {
+                inlines: inner,
+                kind: resolved_emphasis("emph", previous).into(),
+            }));
+            return;
+        }
         let inner = self.scoped_inlines(node.nodelist().unwrap_or(&[]));
         out.extend(inner);
     }
@@ -883,21 +935,38 @@ impl Builder {
         if is_font_reset(name) {
             // \textrm/\textnormal/... -> upright passthrough
             let previous = self.char_typewriter;
+            let previous_italic = self.char_italic;
+            let upright = matches!(name, "textup" | "textnormal" | "text");
+            if upright {
+                self.char_italic = false;
+            }
             if matches!(name, "textrm" | "textsf" | "textnormal" | "text") {
                 self.char_typewriter = false;
             }
             let inner = self.inlines(&group_nodes(node));
             self.char_typewriter = previous;
-            out.extend(inner);
+            self.char_italic = previous_italic;
+            if upright && previous_italic {
+                out.push(Inline::Emphasis(Emphasis {
+                    inlines: inner,
+                    kind: "upright".into(),
+                }));
+            } else {
+                out.extend(inner);
+            }
             return;
         }
         if let Some(kind) = emphasis_kind(name) {
+            let kind = resolved_emphasis(kind, self.char_italic);
             let previous = self.char_typewriter;
+            let previous_italic = self.char_italic;
+            self.char_italic = italic_scope(self.char_italic, &[(0, Mark::Emph(kind))]);
             if name == "texttt" {
                 self.char_typewriter = true;
             }
             let inner = self.inlines(&group_nodes(node));
             self.char_typewriter = previous;
+            self.char_italic = previous_italic;
             out.push(Inline::Emphasis(Emphasis {
                 inlines: inner,
                 kind: kind.into(),
@@ -1714,6 +1783,9 @@ impl Builder {
         let mut inline_buf = Vec::new();
         let mut paragraph_start = ParagraphStart::default();
         let mut scope_marks = Vec::new();
+        if self.char_italic {
+            scope_marks.push((0, Mark::Emph("italic")));
+        }
         self.blocks_in_flow_into(
             nodes,
             FlowMode {
@@ -1776,10 +1848,41 @@ impl Builder {
                     paragraph_start.continue_after_display();
                     continue;
                 }
+                NodeKind::Environment {
+                    environmentname,
+                    nodelist,
+                    ..
+                } if environmentname == "em" => {
+                    // Like a bare {\em ...} group: preserve the surrounding
+                    // paragraph stream and scope through nested block content.
+                    let range_scope = self.siunitx_ranges.clone();
+                    let scope_base = scope_marks.len();
+                    let kind =
+                        resolved_emphasis("emph", italic_scope(self.char_italic, scope_marks));
+                    scope_marks.push((inline_buf.len(), Mark::Emph(kind)));
+                    self.blocks_in_flow_into(
+                        nodelist,
+                        mode,
+                        out,
+                        inline_buf,
+                        paragraph_start,
+                        scope_marks,
+                    );
+                    self.siunitx_ranges = range_scope;
+                    apply_marks(inline_buf, scope_marks);
+                    scope_marks.truncate(scope_base);
+                    for (start, _) in scope_marks.iter_mut() {
+                        *start = inline_buf.len();
+                    }
+                    continue;
+                }
                 NodeKind::Environment { .. } => {
                     flush(inline_buf, scope_marks, paragraph_start, out);
                     let start = out.len();
+                    let previous_italic = self.char_italic;
+                    self.char_italic = italic_scope(previous_italic, scope_marks);
                     self.environment(node, out);
+                    self.char_italic = previous_italic;
                     let base = node.environmentname().unwrap_or("").trim_end_matches('*');
                     if base == "thebibliography" {
                         for block in &mut out[start..] {
@@ -2264,6 +2367,7 @@ impl Builder {
                     continue;
                 }
                 if let Some(kind) = emphasis_decl(name) {
+                    let kind = resolved_emphasis(kind, italic_scope(self.char_italic, scope_marks));
                     // Legacy LaTeX font commands select normalfont before
                     // their requested axis, unlike the NFSS declarations.
                     if matches!(name, "bf" | "it" | "sl" | "sc" | "tt") {
@@ -2290,6 +2394,8 @@ impl Builder {
             }
             // otherwise inline content
             let previous_typewriter = self.char_typewriter;
+            let previous_italic = self.char_italic;
+            self.char_italic = italic_scope(previous_italic, scope_marks);
             self.char_typewriter = typewriter_scope(previous_typewriter, scope_marks);
             if let NodeKind::Group { nodelist, .. } = &node.kind {
                 let range_scope = self.siunitx_ranges.clone();
@@ -2302,6 +2408,7 @@ impl Builder {
                 paragraph_start.observe(inline_buf);
             }
             self.char_typewriter = previous_typewriter;
+            self.char_italic = previous_italic;
         }
     }
 

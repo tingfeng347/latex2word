@@ -118,7 +118,8 @@ pub(crate) fn is_author_block(name: &str) -> bool {
 pub(crate) fn emphasis_kind(name: &str) -> Option<&'static str> {
     Some(match name {
         "textbf" => "bold",
-        "textit" | "emph" | "textsl" => "italic",
+        "emph" => "emph",
+        "textit" | "textsl" => "italic",
         "underline" | "uline" | "uuline" => "underline",
         "texttt" => "typewriter",
         "textsc" => "smallcaps",
@@ -135,7 +136,8 @@ pub(crate) fn emphasis_kind(name: &str) -> Option<&'static str> {
 pub(crate) fn emphasis_decl(name: &str) -> Option<&'static str> {
     Some(match name {
         "bfseries" | "bf" => "bold",
-        "itshape" | "it" | "em" | "slshape" | "sl" => "italic",
+        "em" => "emph",
+        "itshape" | "it" | "slshape" | "sl" => "italic",
         "ttfamily" | "tt" | "UrlFont" => "typewriter",
         "scshape" | "sc" => "smallcaps",
         _ => return None,

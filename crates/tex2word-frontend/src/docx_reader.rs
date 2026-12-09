@@ -3972,6 +3972,15 @@ fn styled_inline(r: &Element, mut node: Inline) -> R<Inline> {
             });
         }
     }
+    if rpr
+        .find(&w("i"))
+        .is_some_and(|value| !toggle_on(Some(value)))
+    {
+        node = Inline::Emphasis(Emphasis {
+            inlines: vec![node],
+            kind: "upright".into(),
+        });
+    }
     if rpr.find(&w("rStyle")).and_then(wval) == Some("SourceCodeChar")
         || rpr
             .find(&w("rFonts"))

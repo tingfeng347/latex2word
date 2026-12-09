@@ -96,7 +96,7 @@ node! {
 }
 
 node! {
-    /// A styled span. `kind` is one of `italic`, `bold`, `underline`,
+    /// A styled span. `kind` is one of `italic`, `upright`, `bold`, `underline`,
     /// `smallcaps`, `typewriter`, `superscript`, `subscript`, `strike`,
     /// `highlight` (JSON field `kind_`).
     Emphasis {
