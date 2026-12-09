@@ -1,18 +1,22 @@
 # 开发状态与验证边界
 
-更新日期：2026-12-08。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
+更新日期：2026-12-09。当前分支可用于本地试转，完整项目的可靠交付目标仍未达成。
 
 ## 布局样例的强调与字体
 
-article-sample2e 的 `em` 环境和嵌套强调已修复；WPS 实际 PDF 现为外层斜体、内层 `additional` 正体。源码新增 8 项解析和 3 项 DOCX 往返测试，仍保持正文可编辑。具体行为、真实字体资源与验证边界见[字体与强调记录](typography-emphasis.md)。本轮还加入已实际采集的 WPS 浅色高清控件精确模板，保留深色模板和严格像素匹配。
+article-sample2e 的 `em` 环境和嵌套强调已修复；WPS 实际 PDF 现为外层斜体、内层 `additional` 正体。引用和诗行由共享 Quote 样式引入的默认斜体也已修复，保留显式强调与用户 reference-doc 样式。新增 8 项解析、3 项强调往返及 3 项引用样式测试通过，正文保持原生可编辑。具体行为、实际字体与证据见[字体与强调记录](typography-emphasis.md)。
 
-整篇严格验收仍失败：参考使用 Computer Modern，WPS 布局版实际使用 Helvetica Neue，平均 ink F1 为 0.286959，与修复前 0.287065 基本相同。候选 NewComputerModern10 在本机 WPS 中没有实际生效，原因不确定；临时字体副本已清理，没有用它替换产品默认值。本轮产物是调试构建生成的对比样例，没有发布或重启工作台，不能将旧工作台二进制当作包含这次修复。
+最终样张显式使用 CMU Serif，并通过新建 WPS 实例加载已安装字体。实际 PDF 正文资源为 CMUSerif-Roman／Bold／Italic，平均 ink F1 从前轮 Helvetica Neue 的 0.286959 变为 0.352711，但整篇仍失败。引用修复前的 CMU 候选为 0.353897，不能把引用修复称为整篇指标提升。最终仍为 3 页，公式有实际缺字、数学资源为 DejaVuMathTeXGyre；5 个原生 OMML 不等于显示正确。标题间距、断行、分页和引号也存在差异。
+
+WPS 适配器支持可选 `--fresh-instance`，绑定本次新增 PID、路径及启动身份，关闭工作副本后仅正常退出本次已确认无窗口的实例，保留用户原有进程。支持实际采集的浅色／深色高清控件模板，仍按完整控件精确像素校验。CMU 的 4 个字体副本保留在用户字体目录，未修改产品默认字体或自动映射。此前 NewComputerModern／Latin Modern 候选失败的原因仍不确定。
+
+本轮最终普通 Rust workspace 为 1,164 通过、0 失败、23 忽略，格式与严格 Clippy 通过。严格 golden 仍为 23 通过、6 失败：convert 148/496（前轮 133/496，新增 15 例均首先报告 styles.xml 差异）、functions 138/13,022、parse 114/671、DOCX 读取 6/37、LaTeX 逆向 3/45、reverse_all 191/496（575 个阶段差异／错误）。未更改比较规则或期望。最新 PDF、全三页对照、回执及日志在本机 `output/font-resolution-20261209/`。样张使用调试构建，没有发布、重启工作台或推送远程。
 
 ## 公式引用语义修复
 
 当前源码已修复普通 \ref 与 \eqref 指向公式时的混淆。兼容 IR 中两者都使用 ref_kind="equation"；普通 \ref 的裸编号标记只存在于内存状态，DOCX 清单另存可选的 ref_rendering.equation_bare_indices，因此从带清单 DOCX 回转 LaTeX 时可恢复原命令。该差异无法由单独的 Python 兼容 IR JSON 表示；只导出再导入该 JSON 时会丢失普通 \ref 的渲染区别。
 
-crossref_target_ownership 的 3 项测试通过，覆盖公开 IR、DOCX 裸编号／括号显示，以及带清单 DOCX 的普通和 reconcile 回转；严格 crossref golden 也通过。完整 Rust workspace（排除 goldens）测试通过，严格 golden 全套仍有 convert、functions、parse、reverse 和 reverse_all 差异；convert 仍为 133/496。格式检查与严格 Clippy 通过。验证没有更改 golden 或其比较规则。
+crossref_target_ownership 的 3 项测试通过，覆盖公开 IR、DOCX 裸编号／括号显示，以及带清单 DOCX 的普通和 reconcile 回转；严格 crossref golden 也通过。该轮 convert 为 133/496；2026-12-09 引用样式修复后的最新严格结果见上一节。验证没有更改 golden 或其比较规则。
 
 ## 本轮原生公式与完整项目构建
 
@@ -105,13 +109,15 @@ WPS 12.1.29697 的专项导出为 1 页普通高清 PDF，8 个公式的显示�
 
 ## 本地工作台当前版本
 
-2026-12-07/08 本轮已将 `http://127.0.0.1:8765` 更新到转换器代码 `2867a447ba1fa6d01fa2fdf9f3a53d1d66eb52ac` 的固定发布版。刷新页面后可继续试转。固定二进制为 `output/local-product/repair-cycle-10/toolchain/tex2word-2867a44-20261207`，SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`。后续文档提交不改变二进制身份。
+2026-12-09 的只读检查发现，正在运行的工作台进程使用 `output/local-product/repair-cycle-10/toolchain/tex2word-b370d1b-20261208`。本轮没有重启它，其版本不包含随后提交的强调、WPS 实例和引用样式修复。运行参数与该文件的哈希保存在 `output/font-resolution-20261209/validation-summary.json`；不能将本轮调试样张的结果等同于工作台行为。
+
+以下为 2026-12-07/08 的历史升级记录：当时将 `http://127.0.0.1:8765` 更新到转换器代码 `2867a447ba1fa6d01fa2fdf9f3a53d1d66eb52ac` 的固定发布版。固定二进制为 `output/local-product/repair-cycle-10/toolchain/tex2word-2867a44-20261207`，SHA-256 为 `4b2b4fad7b9b7fb3ddbe9281fab9273198860ed39b57f60d8f88d779d999d177`。
 
 更新前确认 4 份历史任务均 completed，没有运行中或排队任务；更新后首页和 jobs API 均返回 HTTP 200，历史 `job.json` 的 SHA-256 逐一保持一致。旧固定二进制保留。命令、二进制哈希和任务哈希保存在本轮诊断目录的 `workbench-upgrade.json`。升级检查没有新建工作台转换任务；WPS 专项单独记录于上一节。前轮 `ec5b7d2` 的升级记录继续保存在 `diagnostics/commit-split-2026-12-07/workbench-upgrade.json`。
 
 ## 仍待完善
 
 - 完整文档的浮动页、页首间距、表格宽度、数学字体和可搜索文字仍有实际差异。
-- 严格 golden 仍存在失败，覆盖转换、解析、引用和逆向路径；失败需要按真实行为逐项审查。
+- 严格 golden 仍存在失败，覆盖转换、解析和逆向路径；公式引用专项已通过，其他差异需要按真实行为逐项审查。
 - 当前 WPS 控件像素校验的适用外观范围有限，不能视为跨版本、跨主题兼容承诺。
 - 需要继续以新的实际项目和真实 WPS／Word 编辑、保存、重开结果验证内容、可编辑性与整本版式。
