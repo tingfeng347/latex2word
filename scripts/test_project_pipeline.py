@@ -597,7 +597,9 @@ class ProjectPipelineTests(unittest.TestCase):
             identity = pipeline.provenance(self.args)
         required = ('heading_layout.py', 'wps_quality_pixels.py', 'wps_quality_capture.swift',
                     'assets/wps-quality/high-12.1.29697-dark-2x.png',
-                    'assets/wps-quality/high-12.1.29697-dark-2x.json')
+                    'assets/wps-quality/high-12.1.29697-dark-2x.json',
+                    'assets/wps-quality/high-12.1.29697-light-2x.png',
+                    'assets/wps-quality/high-12.1.29697-light-2x.json')
         for name in required:
             with self.subTest(name=name):
                 helper = identity['supporting_scripts'][name]

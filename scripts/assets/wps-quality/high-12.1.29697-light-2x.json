@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "application_bundle": "com.kingsoft.wpsoffice.mac",
+  "application_version": "12.1.29697",
+  "label": "高清品质（文件体积大）",
+  "theme": "light",
+  "size_px": [
+    488,
+    56
+  ],
+  "comparison": "exact RGB pixels; no tolerance, OCR or title substitution",
+  "observed_source": {
+    "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-cz4erb04/quality-evidence-64yj7dpn/quality-control.png": "54bebdd35288d7e1195c3b16dd558e2761de4aafeceb08ba716f663edb8be097",
+    "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-cz4erb04/quality-evidence-64yj7dpn/export-window.png": "285c2d0dc7b39be42e7a6b332674224c0b616032bf77b3bef6623c3cbc7747ff",
+    "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-cz4erb04/quality-evidence-64yj7dpn/capture.json": "c6689bafda6c7051b533bd7c3c80504715100024ec01ced141fb825869116b18",
+    "output/ab-real-article-sample2e-20261208/emphasis-fix/wps-receipt.json": "389ced63b10eb4bece7d37d3f1df1cf1b88280e12b1d2917900e9d7362888b25"
+  },
+  "template": "high-12.1.29697-light-2x.png",
+  "template_sha256": "54bebdd35288d7e1195c3b16dd558e2761de4aafeceb08ba716f663edb8be097",
+  "preserved_source": {
+    "diagnostics/typography-emphasis/light-template-source/quality-control.png": "54bebdd35288d7e1195c3b16dd558e2761de4aafeceb08ba716f663edb8be097",
+    "diagnostics/typography-emphasis/light-template-source/export-window.png": "285c2d0dc7b39be42e7a6b332674224c0b616032bf77b3bef6623c3cbc7747ff",
+    "diagnostics/typography-emphasis/light-template-source/capture.json": "c6689bafda6c7051b533bd7c3c80504715100024ec01ced141fb825869116b18",
+    "diagnostics/typography-emphasis/light-template-source/request.json": "2683a5194ec196dc6ae248f5baad6fb7fec658066f28089b3d436a4b2ea82474"
+  }
+}

@@ -14,6 +14,12 @@ class QualityPixelsTests(unittest.TestCase):
     def test_observed_complete_high_control_is_recognized(self):
         self.assertEqual(exact_high_quality(self.high, "12.1.29697")["value"], "高清品质（文件体积大）")
 
+    def test_observed_light_high_control_is_recognized(self):
+        path = ASSETS / "high-12.1.29697-light-2x.png"
+        evidence = exact_high_quality(path, "12.1.29697")
+        self.assertEqual(evidence["value"], "高清品质（文件体积大）")
+        self.assertEqual(evidence["theme"], "light")
+
     def test_one_changed_pixel_fails_without_any_tolerance(self):
         with tempfile.TemporaryDirectory() as directory:
             with Image.open(self.high) as original:
@@ -36,6 +42,20 @@ class QualityPixelsTests(unittest.TestCase):
                 exact_high_quality(path, "12.1.29697")
         with self.assertRaises(ValueError):
             exact_high_quality(self.high, "another-build")
+
+    def test_light_template_still_rejects_changed_pixels_and_partial_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with Image.open(ASSETS / "high-12.1.29697-light-2x.png") as original:
+                image = original.copy()
+                partial = original.crop((0, 0, 150, 56))
+            values = list(image.getpixel((30, 20)))
+            values[0] ^= 1
+            image.putpixel((30, 20), tuple(values))
+            for index, candidate in enumerate([image, partial]):
+                path = Path(directory) / f"changed-{index}.png"
+                candidate.save(path)
+                with self.assertRaisesRegex(ValueError, "pixels differ"):
+                    exact_high_quality(path, "12.1.29697")
 
 
 if __name__ == "__main__":
