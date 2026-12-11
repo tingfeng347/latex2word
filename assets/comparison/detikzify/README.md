@@ -35,3 +35,29 @@ export SOURCE_DATE_EPOCH=315532800 FORCE_SOURCE_DATE=1 TZ=UTC
   /absolute/path/result.docx /absolute/path/result.pdf --timeout 150
 pdftoppm -r 115 -f 1 -l 1 -png /absolute/path/result.pdf /absolute/path/page
 ```
+
+## 两种模式对比（2026-12-11）
+
+README 的模式对比继续使用同一份 DeTikZify arXiv v3 源码及官方参考 PDF。高保真版采用 2026-12-11 的 WPS 导出；原生版采用同日第三轮双表矫正产物，包含此前的首页调整。它是已矫正的交付候选，不是默认转换结果，也未证明是所有候选中的最优解。
+
+| 项目 | 高保真版 | 已矫正原生版 |
+| --- | --- | --- |
+| DOCX | [下载](high-fidelity.docx) | [下载](native-refined.docx) |
+| 页数（原版 29 页） | 29 | 33 |
+| 与原版同页的图表标题 | 16/16 | 5/16 |
+| 语义数据表 / OMML 公式 | 0 / 0 | 12 / 62 |
+| 主要限制 | 文字按坐标排布；第 28 页可搜索字符覆盖率低于 99.5% 门槛 | 全文多 4 页，其他图表仍有落页和样式偏差 |
+| 验证证据 | [验收报告](high-fidelity-acceptance.json) · [WPS 回执](high-fidelity-wps.json) | [结构、图表与底纹核对](native-refined-audit.json) · [WPS 回执](native-refined-wps.json) |
+
+高保真 DOCX 中的 22 个单格表用于旋转文字定位，不是论文数据表。原生版 84 个目标表格单元格的底色采样与参考 RGB 一致；图表标题累计落页绝对误差为 46 页次。原生编辑能力基于包内结构检查，尚未在编辑器中逐项验证。高保真版的视觉与结构分项通过，搜索文字分项失败，因此整体验收未通过。
+
+截图完整保留每页内容，不裁切、不美化。新版文件名为 `high-fidelity-page-{1,2}.png` 与 `native-refined-page-{1,2}.png`；`latex2word-page-{1,2}.png` 保留默认原生转换的旧对比，以免混淆矫正前后效果。
+
+[截图与文件来源](two-mode-provenance.json)记录输入 PDF 哈希、实际页数、DOCX 哈希、对象数量及截图哈希。回执和报告保留生成时的本地路径；离开原机器后可用其中哈希与本目录文件核对。
+
+重新生成截图时，对来源记录中的每份 PDF 执行：
+
+```sh
+pdftoppm -r 115 -f 1 -l 1 -singlefile -png input.pdf mode-page-1
+pdftoppm -r 115 -f 2 -l 2 -singlefile -png input.pdf mode-page-2
+```

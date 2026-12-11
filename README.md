@@ -53,23 +53,45 @@ latex2word 改进了 Rust 转换引擎的排版还原和可编辑性，尤其是
 
 在 `sample2e` 实测中，WPS 导出的 PDF 经字符映射修复后，文本提取中的替换字符从 22 个降为 0，3 页在 144 dpi 渲染下逐像素一致。完整项目的分页和版式仍需逐篇验收。见[当前验证状态](docs/maintenance/development-status.md)。
 
-## 真实论文转换对比
+## 高保真模式与原生模式
 
-用 NeurIPS 2024 论文 **DeTikZify** 的同一份 [arXiv v3 LaTeX 源码](assets/comparison/detikzify/arxiv-2405.15306v3-source.tar.gz)，分别通过上游 `rstex2word` 和当前 `latex2word` 的默认模式生成可编辑 DOCX。两份 DOCX 都由 macOS WPS 12.1.29697 导出 PDF，以下是同一分辨率渲染的首页。
+想尽量保留原版外观，选**高保真模式**；需要继续修改正文、表格和公式，选**原生模式**。
 
-| 官方 LaTeX PDF | 上游 `rstex2word` | 当前 `latex2word` |
+| 对比项 | 高保真模式 | 原生模式 |
 | --- | --- | --- |
-| [![原论文首页](assets/comparison/detikzify/reference-page-1.png)](assets/comparison/detikzify/reference-page-1.png) | [![上游 DOCX 的 WPS 导出首页](assets/comparison/detikzify/rstex2word-page-1.png)](assets/comparison/detikzify/rstex2word-page-1.png) | [![当前 DOCX 的 WPS 导出首页](assets/comparison/detikzify/latex2word-page-1.png)](assets/comparison/detikzify/latex2word-page-1.png) |
+| 排版方式 | 按同版本 LaTeX PDF 的坐标重建文字和局部图形，优先保留分页与落点 | 从 LaTeX 结构生成 Word 段落、表格和公式，由 Word/WPS 排版 |
+| 正文编辑 | 可编辑已映射文字；固定位置对象之间不自动重排 | 正文按普通段落编辑和重排 |
+| 表格与公式 | 保留外观；不恢复原生数据表和 OfficeMath 公式对象 | 支持的表格和公式保留为原生对象 |
+| 适合用途 | 以原版版式为主的交付、对照与少量文字修改 | 持续修订、协作写作和表格、公式编辑 |
+| 使用说明 | [高保真生成与验收](docs/features/pdf-replica.md) | [原生转换](docs/features/cli.md) · [排版矫正 SOP](sop/README.md) |
 
-当前版修复了上游首页可见的 `\IfStrEq`、`\dblfootnotemark` 等模板命令残留，标题与作者区也更接近官方版式。
+### 同一篇 LaTeX 的实际效果
 
-| 官方 PDF 第 2 页 | 上游 DOCX 第 2 页 | 当前 DOCX 第 2 页 |
+选用本页首个论文样本 **DeTikZify** 的同一份 [arXiv v3 源码](assets/comparison/detikzify/arxiv-2405.15306v3-source.tar.gz)和官方 PDF。两种 DOCX 均由 macOS WPS 12.1.29697 导出。原生版选用已有验证记录中完成首页、双表位置与底纹矫正的版本；**包含转换后的排版矫正，不代表默认转换效果**。
+
+下面是从实际 PDF 重新生成的完整页面截图，统一为 115 DPI，点击可查看大图。
+
+| 原版 LaTeX · 第 1 页 | 高保真模式 · 第 1 页 | 原生模式（已矫正）· 第 1 页 |
 | --- | --- | --- |
-| [![原论文 Figure 1](assets/comparison/detikzify/reference-page-2.png)](assets/comparison/detikzify/reference-page-2.png) | [![上游的 Figure 1 仅剩图注](assets/comparison/detikzify/rstex2word-page-2.png)](assets/comparison/detikzify/rstex2word-page-2.png) | [![当前版恢复 Figure 1 图形](assets/comparison/detikzify/latex2word-page-2.png)](assets/comparison/detikzify/latex2word-page-2.png) |
+| [![原版 LaTeX 首页](assets/comparison/detikzify/reference-page-1.png)](assets/comparison/detikzify/reference-page-1.png) | [![高保真模式的 WPS 导出首页](assets/comparison/detikzify/high-fidelity-page-1.png)](assets/comparison/detikzify/high-fidelity-page-1.png) | [![已矫正原生模式的 WPS 导出首页](assets/comparison/detikzify/native-refined-page-1.png)](assets/comparison/detikzify/native-refined-page-1.png) |
 
-当前版恢复了 Figure 1 图形。图内代码使用原始文本，省略语法高亮。官方 PDF 共 **29 页**，上游 DOCX 经 WPS 导出为 **99 页**，当前版为 **33 页**。图位和全文分页仍有差异。
+| 原版 LaTeX · 第 2 页 | 高保真模式 · 第 2 页 | 原生模式（已矫正）· 第 2 页 |
+| --- | --- | --- |
+| [![原版 LaTeX 的 Figure 1](assets/comparison/detikzify/reference-page-2.png)](assets/comparison/detikzify/reference-page-2.png) | [![高保真模式的 Figure 1](assets/comparison/detikzify/high-fidelity-page-2.png)](assets/comparison/detikzify/high-fidelity-page-2.png) | [![已矫正原生模式的 Figure 1](assets/comparison/detikzify/native-refined-page-2.png)](assets/comparison/detikzify/native-refined-page-2.png) |
 
-[上游 DOCX](assets/comparison/detikzify/rstex2word.docx) · [当前 DOCX](assets/comparison/detikzify/latex2word.docx) · [对比记录与复现命令](assets/comparison/detikzify/README.md)
+| 本样本实测 | 原版 LaTeX | 高保真模式 | 原生模式（已矫正） |
+| --- | ---: | ---: | ---: |
+| 总页数 | 29 | 29 | 33 |
+| 与原版同页的图表标题 | 16/16 | 16/16 | 5/16 |
+| 原生数据表 / OfficeMath 公式 | — | 0 / 0 | 12 / 62 |
+
+高保真版更接近原版分页与图表落点，但第 28 页的可搜索字符覆盖率仍低于验收门槛，**尚未通过整体验收**。原生版保留表格和公式对象，两个目标表已恢复位置与底纹，全文仍多 4 页，不能视为版式完全还原。编辑能力的表述基于 DOCX 结构检查，尚未在编辑器中逐项验证。
+
+[下载高保真 DOCX](assets/comparison/detikzify/high-fidelity.docx) · [下载已矫正原生 DOCX](assets/comparison/detikzify/native-refined.docx) · [对比来源、验收报告与校验值](assets/comparison/detikzify/README.md#两种模式对比2026-12-11)
+
+### 与上游默认转换对比
+
+同一篇论文的上游 `rstex2word` 默认转换经 WPS 导出为 **99 页**，本仓库默认原生转换为 **33 页**。当前版清除了上游首页可见的模板命令残留，并恢复 Figure 1 图形；图内代码使用原始文本，省略语法高亮。上游与默认原生版的截图、DOCX 和复现步骤保留在[对比记录](assets/comparison/detikzify/README.md)。
 
 ## 功能概览
 

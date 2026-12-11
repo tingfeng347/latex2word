@@ -1,0 +1,56 @@
+{
+  "sample": "DeTikZify arXiv 2405.15306v3",
+  "render": {
+    "tool": "pdftoppm",
+    "dpi": 115,
+    "pages": [
+      1,
+      2
+    ]
+  },
+  "artifacts": {
+    "reference": {
+      "source_path": "output/detikzify-two-mode-ai-20261211/reference.pdf",
+      "sha256": "a342217524b16e7392c1d35fb87f7f27779980caa07b46d74f97fd44aa035209",
+      "pages": 29,
+      "page_size_pt": [
+        612.0,
+        792.0
+      ],
+      "page_1_png_sha256": "40624aa74da0d7d16b033235f35c355fc60f40b639db5f01e4d64b35161953d7",
+      "page_2_png_sha256": "9fdb4bb1426871a324c2560810b04219dc63731b28affab56e4e67b44ff002bc"
+    },
+    "high-fidelity": {
+      "source_path": "output/detikzify-two-mode-ai-20261211/high/target-export.pdf",
+      "sha256": "934121a129a668857a95f8267e7b12bd0b71ca22fce0b33857ed20edde048533",
+      "pages": 29,
+      "page_size_pt": [
+        612.0,
+        792.0
+      ],
+      "page_1_png_sha256": "3d071d97c0a743157981cbb24fcaf40293b16ccda1ba78936fa41623ee2eca7a",
+      "page_2_png_sha256": "71d23652d6bc2bcca74383f449ae5f889d690e327c3e59045c0870cf75c93238",
+      "docx_sha256": "a7291fccb303e2f758d670b88ed79cfd4a34255063fad37df8fdba42dc85e08e",
+      "structure": {
+        "tables": 22,
+        "omml_equations": 0
+      }
+    },
+    "native-refined": {
+      "source_path": "output/detikzify-table-fix-20261211/third/target-export.pdf",
+      "sha256": "5e779f1bf60945b873e55521d8206e984aefdb4eef147940d51aa804228d3270",
+      "pages": 33,
+      "page_size_pt": [
+        612.0,
+        792.0
+      ],
+      "page_1_png_sha256": "966bb785b38ffb06cebae1db50139ce46e35e3072e66b26785c8d1e2e3fc0209",
+      "page_2_png_sha256": "bca543236ddd24d8feeb45cd2be5ce86c963a4104cbba9ac03bf3099a281994c",
+      "docx_sha256": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232",
+      "structure": {
+        "tables": 12,
+        "omml_equations": 62
+      }
+    }
+  }
+}

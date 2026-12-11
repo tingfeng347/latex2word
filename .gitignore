@@ -54,6 +54,8 @@ target/
 !crates/*/tests/fixtures/**/*.docx
 !/assets/comparison/detikzify/rstex2word.docx
 !/assets/comparison/detikzify/latex2word.docx
+!/assets/comparison/detikzify/high-fidelity.docx
+!/assets/comparison/detikzify/native-refined.docx
 ~$*
 .~lock.*#
 
