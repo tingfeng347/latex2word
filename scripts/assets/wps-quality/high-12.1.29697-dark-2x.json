@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "application_bundle": "com.kingsoft.wpsoffice.mac",
+  "application_version": "12.1.29697",
+  "label": "高清品质（文件体积大）",
+  "size_px": [
+    488,
+    56
+  ],
+  "comparison": "exact RGB pixels; no tolerance, OCR or title substitution",
+  "observed_source": {
+    "scripts/assets/wps-quality/high-12.1.29697-dark-2x.png": "eb34ad6851e4f9f4835b296d9956dcab6c5d486d97db295ba5d09ae20b7109d7",
+    "diagnostics/repair-051-wps-gui/04-high-closed-raw.json": "138bd87531c7402f314d9c00a7d644261e0750612f6727a9c20184669805bca8",
+    "diagnostics/repair-051-wps-gui/04-high-closed-window-31992.png": "1f4fea19f554ace4eb14b3eded03c89070afca635f8683aa9d14640a5eeeb162",
+    "diagnostics/repair-051-wps-gui/observations.md": "4a132e15eeb71be644b767a6f7fd8cbfade39070a9abd834c6cd464ddacbf0b4"
+  },
+  "template": "high-12.1.29697-dark-2x.png",
+  "template_sha256": "eb34ad6851e4f9f4835b296d9956dcab6c5d486d97db295ba5d09ae20b7109d7"
+}

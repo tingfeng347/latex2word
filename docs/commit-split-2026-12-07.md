@@ -1,0 +1,37 @@
+# 2026-12-07 提交整理记录
+
+本轮以原分支的 `cdf7a13` 为基点，把此前未提交的代码和本轮图注修复按职责与依赖顺序提交。下列提交均为本地提交。完整项目语料单独保存，运行产物和诊断日志由 `.gitignore` 排除。
+
+| 提交 | 内容 |
+| --- | --- |
+| `0c9b927` | `chore(repo): exclude local evaluation artifacts` |
+| `fa3e480` | `test(corpus): add frozen complete-project fixtures` |
+| `c459eed` | `fix(io): decode declared LaTeX source encodings` |
+| `3659874` | `fix(fidelity): restore compatible PDF rendering` |
+| `4b90b7e` | `fix(review): validate endpoints and page comparisons` |
+| `da16bb8` | `fix(latexwalker): parse static char primitive arguments` |
+| `cd0f1b4` | `fix(frontend): preserve macro scopes and source declarations` |
+| `82989c9` | `feat(ooxml): track native column state and symbol fonts` |
+| `a18dd92` | `fix(math): preserve complete operators and editable symbol runs` |
+| `12770df` | `fix(bib): preserve public bbl fields and extended dates` |
+| `ef58280` | `feat(tikz): emit editable native paths and text groups` |
+| `dc614bc` | `feat(conversion): preserve source-owned layout and class pages` |
+| `4dd9d08` | `fix(roundtrip): reconcile native edits without reviving stale content` |
+| `9f46984` | `feat(cli): expose layout and font conversion options` |
+| `38069c0` | `test(goldens): report complete regression differences` |
+| `6cfb55f` | `feat(validation): verify PDF layout and native document semantics` |
+| `efc3938` | `feat(wps): export native PDFs with verified application settings` |
+| `a6d1d37` | `feat(workbench): add complete-project conversion and local upload queue` |
+| `ec5b7d2` | `fix(roundtrip): preserve formulas and formatting in native captions` |
+
+最后的 `docs(project)` 提交收录使用指南、历史验证记录及[当前开发状态](development-status.md)。
+
+转换核心的共享 IR 增加了枚举变体和字段，parser、DOCX 读取器、原生 writer、LaTeX writer 及管线需要同步采用这些类型，因此合在 `feat(conversion)` 中。核心和回读两个提交分别从暂存文件导出后通过全目标编译检查。
+
+本轮图注修复独立为 `ec5b7d2`，便于单独查看和回退。此前改动未通过严格 golden 的地方照实保留，没有更新期望值、归一化规则、白名单或门槛来消除失败。普通测试、严格回归和真实 WPS 的证据边界见开发状态。
+
+查看完整顺序：
+
+~~~sh
+git log --reverse --oneline cdf7a13..HEAD
+~~~

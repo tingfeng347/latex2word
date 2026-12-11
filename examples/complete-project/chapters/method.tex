@@ -1,0 +1,27 @@
+\section{Objects and relationships}\label{sec:objects}
+Equation~\ref{eq:sum}, Figure~\ref{fig:asset} and Table~\ref{tab:assets}
+are separate native or embedded objects. Section~\ref{sec:introduction}
+comes from another input file.
+\begin{equation}\label{eq:sum}
+  \sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+\end{equation}
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.36\linewidth]{shapes.png}
+  \caption{A synthetic image asset, generated for this development fixture.}
+  \label{fig:asset}
+\end{figure}
+\begin{table}[ht]
+  \centering
+  \caption{Files that must be preserved by the upload path.}
+  \label{tab:assets}
+  \begin{tabular}{ll}
+    \toprule
+    Kind & Relative location \\
+    \midrule
+    Chapters & chapters/ \\
+    Images & assets/ \\
+    Bibliography & references.bib \\
+    \bottomrule
+  \end{tabular}
+\end{table}

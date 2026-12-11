@@ -1813,17 +1813,80 @@ impl Reader {
 
     /// The caption text of a `'<prefix> N: text'` Caption paragraph.
     fn caption_after(&self, p: &Element, prefix: &str) -> R<Option<Vec<Inline>>> {
-        let text = plain_text(&self.inlines(p)?);
-        if !text.starts_with(prefix) {
+        fn children(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
+            match inline {
+                Inline::Emphasis(node) => Some(&mut node.inlines),
+                Inline::Colored(node) => Some(&mut node.inlines),
+                Inline::FontSize(node) => Some(&mut node.inlines),
+                Inline::Link(node) => Some(&mut node.inlines),
+                _ => None,
+            }
+        }
+        fn strip_prefix(
+            inlines: Vec<Inline>,
+            header: &mut String,
+            found: &mut bool,
+        ) -> Option<Vec<Inline>> {
+            let mut out = Vec::new();
+            for mut inline in inlines {
+                if !*found {
+                    if let Inline::Text(text) = &mut inline {
+                        if let Some((before, after)) = text.value.split_once(':') {
+                            header.push_str(before);
+                            text.value = after.to_string();
+                            *found = true;
+                        } else {
+                            header.push_str(&text.value);
+                            continue;
+                        }
+                    } else {
+                        let nested = children(&mut inline)?;
+                        *nested = strip_prefix(std::mem::take(nested), header, found)?;
+                        if nested.is_empty() {
+                            continue;
+                        }
+                    }
+                }
+                out.push(inline);
+            }
+            Some(out)
+        }
+        fn trim_edge(inlines: &mut Vec<Inline>, start: bool) {
+            while !inlines.is_empty() {
+                let index = if start { 0 } else { inlines.len() - 1 };
+                let empty = if let Inline::Text(text) = &mut inlines[index] {
+                    text.value = if start {
+                        text.value.trim_start()
+                    } else {
+                        text.value.trim_end()
+                    }
+                    .into();
+                    text.value.is_empty()
+                } else if let Some(nested) = children(&mut inlines[index]) {
+                    trim_edge(nested, start);
+                    nested.is_empty()
+                } else {
+                    false
+                };
+                if !empty {
+                    break;
+                }
+                inlines.remove(index);
+            }
+        }
+        let mut header = String::new();
+        let mut found = false;
+        let Some(mut body) = strip_prefix(self.inlines(p)?, &mut header, &mut found) else {
+            return Ok(None);
+        };
+        if !found || header.split_whitespace().next() != Some(prefix) {
             return Ok(None);
         }
-        let rest = text.split_once(':').map(|(_, r)| r).unwrap_or("");
-        let rest = pystr::strip(rest);
-        Ok(if rest.is_empty() {
-            None
-        } else {
-            Some(vec![text_inline(rest)])
-        })
+        // Trim only edge text; math, styles and reference objects retain
+        // their identities and internal whitespace.
+        trim_edge(&mut body, true);
+        trim_edge(&mut body, false);
+        Ok((!body.is_empty()).then_some(body))
     }
 
     fn alignment(p: &Element) -> Option<String> {

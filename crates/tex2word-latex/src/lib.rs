@@ -1684,6 +1684,14 @@ fn scan(blocks: &[Block], feat: &mut Features) {
             Block::Figure(f) => {
                 feat.graphics = true;
                 feat.tikz |= f.source.contains("\\begin{tikzpicture}");
+                if let Some(caption) = &f.caption {
+                    scan_inlines(caption, feat);
+                }
+                for subfigure in &f.subfigures {
+                    if let Some(caption) = &subfigure.caption {
+                        scan_inlines(caption, feat);
+                    }
+                }
                 if !f.subfigures.is_empty() {
                     feat.subfig = true;
                 }
@@ -1720,7 +1728,10 @@ fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
     for node in inlines {
         match node {
             Inline::Math(_) => feat.math = true,
-            Inline::Link(_) => feat.links = true,
+            Inline::Link(link) => {
+                feat.links = true;
+                scan_inlines(&link.inlines, feat);
+            }
             Inline::Ref(r) => {
                 feat.refs = true;
                 if r.style == "abbrev" || r.style == "full" {
@@ -1743,4 +1754,10 @@ fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
 /// Serialize an IR document to LaTeX.
 pub fn write_latex(doc: &Document) -> R<String> {
     LatexWriter::new().write(doc)
+}
+
+/// Serialize inline content for a larger source fragment. Full document
+/// serialization still discovers and emits the required packages.
+pub fn write_inline_fragment(inlines: &[Inline]) -> R<String> {
+    LatexWriter::new().inlines(inlines)
 }

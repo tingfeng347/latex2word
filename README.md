@@ -58,6 +58,35 @@ tex2word render --command 'your-render-wrapper {input} {output}' input.docx outp
 Run `tex2word convert --help` for every option. Setting `SOURCE_DATE_EPOCH`
 makes the output fully reproducible.
 
+### Complete-project evaluation pipeline
+
+For a complete trusted LaTeX directory or ZIP, see the
+[project pipeline guide](docs/project-pipeline.md): stage the project, compile
+its reference, convert to DOCX, export through the actual target application,
+and check the differences. It distinguishes semantic native conversion from
+fixed pdf-layout reconstruction, preserves frozen-corpus exposure records,
+and imports human review without rerunning conversion. The
+[local upload workbench](docs/local-product.md) adds a loopback HTTP page for
+trusted project ZIPs, a persistent serial queue, stage progress, diagnostics,
+and artifact downloads. Run it with the same configured Python environment:
+
+~~~bash
+python scripts/project_server.py --port 8765 --converter target/release/tex2word
+# Open http://127.0.0.1:8765
+~~~
+
+This remains a local tool; public hosting, hostile-TeX isolation, and general
+conversion reliability are not established. The
+[first six-class blind run](docs/blind-v1-results.md)
+produced five DOCX/WPS exports, but zero of six cases met strict acceptance;
+the record also discloses a date-policy confound and unknown human repair rates.
+The [2026-11-28 implementation and validation report](docs/local-product-results.md)
+adds real upload/download CUA evidence, three new held-out projects (0/3 strict
+machine acceptance), and a separate six-case regression run (0/6). All six
+regression cases now export through WPS; this execution improvement does not
+establish general conversion quality or a measured human repair rate.
+See the [product goal and remaining gaps](docs/product-goal.md).
+
 ### Multimodal fidelity review
 
 tex2word review compares two directories of rendered page images or two PDF
@@ -139,6 +168,19 @@ but DOCX renderers use different layout engines. Identical pixels across Word
 releases, WPS, and LibreOffice are not guaranteed; each target renderer still
 needs visual acceptance testing.
 
+### PDF-coordinate reconstruction (Python)
+
+For an existing PDF whose published page layout is authoritative,
+[the PDF replica workflow](docs/pdf-replica.md) provides the separate
+scripts/pdf_to_positioned_docx.py tool and a target-application export gate.
+It defaults to system fonts and places visible native text at PDF coordinates,
+with local graphics and explicitly reported individual-glyph fallbacks.
+This fixed layout does not automatically reflow after edits: it contains
+**zero OMML equations and zero native Word tables**. Use the ordinary LaTeX
+conversion for semantic equations, tables, and a reflowable document.
+See the guide for the checked Python dependency set, reconstruction commands,
+and WPS/Word visual and searchable-text acceptance criteria.
+
 ## Library
 
 ```rust
@@ -199,6 +241,12 @@ the report.
 
 ## Parity with Python
 
+The current development branch includes Rust-specific source-layout and
+round-trip extensions. Its strict baseline is not currently green; the
+coverage figures below describe the recorded corpus, not current pass counts.
+See [development status](docs/development-status.md) for the latest local
+validation, known failures, and the boundary of the WPS evidence.
+
 The `tex2word-goldens` crate checks a maintained regression baseline derived
 from the Python reference (CPython 3.12, pylatexenc 2.11, lxml 6 / libxml2 2.14,
 zlib 1.3). Earlier Rust snapshot updates changed some expected values; some
@@ -211,9 +259,10 @@ establish byte-for-byte parity with every original Python artifact. See the
   reviewed booktabs row-rule and border changes before strict IR/part-hash
   comparison. Of 671 parse paths, 644 compare directly and 27 use the same
   exact IR-path list. Reports and unrelated fields remain strict.
-- **Reverse path**: `read_docx`, `to_latex` (with and without reconciliation,
-  and after simulated Word edits), `recover_ir` and `write_latex` match on
-  every recorded conversion.
+- **Reverse path**: the suite replays `read_docx`, `to_latex` (with and without
+  reconciliation, and after simulated Word edits), `recover_ir` and
+  `write_latex` over the recorded conversions. Current strict differences are
+  tracked separately in the development status.
 - **Building blocks**: the LaTeX walker, `latex2text`, macro expansion,
   preprocessing, BibTeX/`.bbl` parsing, LaTeX→OMML, the regex engine (13,560
   function-level cases), XML round-trips and libxml2's error messages for

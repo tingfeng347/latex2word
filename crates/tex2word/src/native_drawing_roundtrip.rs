@@ -664,31 +664,30 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
         ));
     }
 
-    fn caption_plain_text(value: &Value) -> Result<String, String> {
-        fn append(inline: &Inline, out: &mut String) -> Result<(), String> {
+    fn caption_latex(value: &Value) -> Result<String, String> {
+        fn validate(inline: &Inline) -> Result<(), String> {
             match inline {
-                Inline::Text(text) => out.push_str(&text.value),
+                Inline::Text(_) | Inline::Math(_) | Inline::LineBreak(_) => {}
                 Inline::Emphasis(node) => {
                     for child in &node.inlines {
-                        append(child, out)?;
+                        validate(child)?;
                     }
                 }
                 Inline::Link(node) => {
                     for child in &node.inlines {
-                        append(child, out)?;
+                        validate(child)?;
                     }
                 }
                 Inline::Colored(node) => {
                     for child in &node.inlines {
-                        append(child, out)?;
+                        validate(child)?;
                     }
                 }
                 Inline::FontSize(node) => {
                     for child in &node.inlines {
-                        append(child, out)?;
+                        validate(child)?;
                     }
                 }
-                Inline::LineBreak(_) => out.push(' '),
                 _ => {
                     return Err(err(
                         "native figure caption contains unsupported inline content",
@@ -698,11 +697,10 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
             Ok(())
         }
         let inlines = Vec::<Inline>::from_json(value).map_err(|e| err(e.to_string()))?;
-        let mut out = String::new();
         for inline in &inlines {
-            append(inline, &mut out)?;
+            validate(inline)?;
         }
-        Ok(out)
+        tex2word_latex::write_inline_fragment(&inlines).map_err(|error| err(error.to_string()))
     }
 
     let mut value = document.to_json();
@@ -741,7 +739,7 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
             .get("caption")
             .filter(|caption| !matches!(caption, Value::Null));
         let caption = match caption_value {
-            Some(value) => match caption_plain_text(value) {
+            Some(value) => match caption_latex(value) {
                 Ok(caption) => Some(caption),
                 Err(_) => {
                     mismatch = true;
@@ -766,10 +764,7 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
             } else {
                 ""
             };
-            source.push_str(&format!(
-                "\n\\caption{star}{{{}}}",
-                tex2word_latex::latex_escape(&caption)
-            ));
+            source.push_str(&format!("\n\\caption{star}{{{caption}}}"));
         }
         if let Some(label) = label {
             source.push_str(&format!("\n\\label{{{label}}}"));
@@ -1656,6 +1651,77 @@ mod tests {
         for child in &mut root.children {
             edit_label(child, text);
         }
+    }
+
+    fn manifestless_caption(runs: Vec<Element>) -> Vec<u8> {
+        let docx = package(|root| {
+            let content = root
+                .find_mut(&qn("w:body"))
+                .unwrap()
+                .find_mut(&qn("w:sdt"))
+                .unwrap()
+                .find_mut(&qn("w:sdtContent"))
+                .unwrap();
+            let caption = content
+                .children
+                .iter_mut()
+                .find(|node| {
+                    node.find(&qn("w:pPr"))
+                        .and_then(|props| props.find(&qn("w:pStyle")))
+                        .and_then(|style| style.get(&qn("w:val")))
+                        == Some("Caption")
+                })
+                .unwrap();
+            caption.children.retain(|run| {
+                run.find(&qn("w:t")).and_then(|text| text.text.as_deref())
+                    != Some("Editable native figure.")
+            });
+            caption.children.extend(runs);
+        });
+        let archive = Archive::new(&docx).unwrap();
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .filter(|name| **name != "word/tex2word/manifest.json")
+            .map(|name| (name.to_string(), archive.read(name).unwrap()))
+            .collect();
+        tex2word_ooxml::zip::write(&members)
+    }
+
+    fn caption_text(text: &str, bold: bool) -> Element {
+        let mut run = el("w:r", &[]);
+        if bold {
+            let mut props = el("w:rPr", &[]);
+            props.append(el("w:b", &[]));
+            run.append(props);
+        }
+        let mut value = el("w:t", &[]);
+        value.text = Some(text.into());
+        run.append(value);
+        run
+    }
+
+    #[test]
+    fn manifestless_native_figure_keeps_caption_math_and_required_packages() {
+        let docx = manifestless_caption(vec![
+            caption_text("Rate: ", false),
+            tex2word_math::omml::render_inline(r"\frac{x}{y}").unwrap(),
+        ]);
+        let latex = crate::roundtrip::to_latex(&docx, true).unwrap().unwrap();
+        assert!(latex.contains(r"\caption{Rate: $\frac{x}{y}$}"), "{latex}");
+        assert!(latex.contains(r"\usepackage{amsmath}"), "{latex}");
+        assert!(latex.contains(r"\usepackage{tikz}"), "{latex}");
+        assert!(latex.contains(r"\label{fig:edit}"), "{latex}");
+    }
+
+    #[test]
+    fn manifestless_native_figure_keeps_caption_emphasis_and_escaping() {
+        let docx = manifestless_caption(vec![caption_text("Rate_50% & cost", true)]);
+        let latex = crate::roundtrip::to_latex(&docx, true).unwrap().unwrap();
+        assert!(
+            latex.contains(r"\caption{\textbf{Rate\_50\% \& cost}}"),
+            "{latex}"
+        );
     }
 
     #[test]
