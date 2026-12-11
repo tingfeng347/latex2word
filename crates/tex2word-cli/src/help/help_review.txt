@@ -1,7 +1,5 @@
-usage: tex2word review [-h] [-o OUTPUT] [--provider PROVIDER]
-                       [--api-url URL] [--api-key-env ENV] [--model MODEL]
-                       [--max-pages N] [--max-regions N] [--render-dpi DPI]
-                       [--no-llm]
+usage: tex2word review [-h] [-o OUTPUT] [--max-regions N]
+                       [--render-dpi DPI]
                        reference_pages candidate_pages
 
 positional arguments:
@@ -12,14 +10,6 @@ options:
   -h, --help            show this help message and exit
   -o OUTPUT, --output OUTPUT
                         write the review JSON (default: review.json)
-  --provider PROVIDER   openai, deepseek, compatible, or both (default: compatible)
-  --api-url URL         OpenAI-compatible gateway base URL or full endpoint
-  --api-key-env ENV     environment variable containing the API key
-                        (default: TEX2WORD_LLM_API_KEY)
-  --model MODEL         multimodal model name; defaults to gpt-6.1-sol for
-                        openai and deepseek-v4.1-flash for deepseek
-  --max-pages N         most-different page pairs sent to the model (default: 4)
   --max-regions N       top deterministic difference regions per page
                         (default: 12)
   --render-dpi DPI      rasterize PDF inputs at 72-300 DPI (default: 144)
-  --no-llm              only calculate deterministic pixel differences

@@ -12,8 +12,7 @@ positional arguments:
                         aborts)
     to-latex            recover LaTeX from a tex2word-produced .docx (round-
                         trip)
-    review              compare rendered PDF and Word/WPS pages and ask a
-                        multimodal model for structured diagnoses
+    review              compare rendered PDF and Word/WPS pages locally
     render              render a DOCX to PDF using an external renderer
 
 options:
