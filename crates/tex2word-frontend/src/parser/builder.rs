@@ -209,6 +209,8 @@ pub(crate) struct Builder {
     pub(crate) title_style: super::title_style::SourceTitleStyle,
     /// the document class (`article`, `letter`, `moderncv`, …)
     pub doc_class: String,
+    pub(super) acm_sigconf: Option<super::frontmatter::AcmSigconf>,
+    pub(super) acm_teasers: Vec<Block>,
     pub(crate) article_twocolumn_abstract: bool,
     pub(crate) article_columns: i64,
     pub(crate) thuthesis_abstract_semantics: bool,
@@ -302,6 +304,8 @@ impl Builder {
             title_mark_counter: 0,
             title_style: super::title_style::SourceTitleStyle::default(),
             doc_class: "article".into(),
+            acm_sigconf: None,
+            acm_teasers: Vec::new(),
             article_twocolumn_abstract: false,
             article_columns: 1,
             thuthesis_abstract_semantics: false,
@@ -972,6 +976,25 @@ impl Builder {
                 kind: kind.into(),
             }));
             return;
+        }
+        if name == "string" {
+            if let Some(text) = node
+                .nodeargd()
+                .and_then(|args| args.verbatim_text.as_deref())
+            {
+                if self.doc_class == "thuthesis" && text == "\\maketitle" {
+                    let reason = "cover token is an operand of a TeX primitive";
+                    self.report.warn("thuthesis-cover", reason);
+                    out.push(Inline::RawInline(RawInline {
+                        latex: node.latex_verbatim().into(),
+                        reason: reason.into(),
+                        display_fallback: Some(text.into()),
+                    }));
+                } else {
+                    out.push(Inline::text(text));
+                }
+                return;
+            }
         }
         if name == "char" {
             // XeLaTeX TU and the standard OT1/T1 typewriter fonts agree on
@@ -2086,6 +2109,50 @@ impl Builder {
                     continue;
                 }
                 if name == "maketitle" {
+                    if self.acm_sigconf.is_some() && !self.title_done {
+                        flush(inline_buf, scope_marks, paragraph_start, out);
+                        out.append(&mut self.acm_teasers);
+                        if let Some(blocks) = self
+                            .meta
+                            .abstract_
+                            .take()
+                            .filter(|blocks| !blocks.is_empty())
+                        {
+                            out.push(Block::AbstractSection(AbstractSection {
+                                source_environment: "abstract".into(),
+                                title: Some(vec![Inline::text("Abstract")]),
+                                blocks,
+                                page_break_before: false,
+                            }));
+                        }
+                        if let Some(keywords) = self
+                            .meta
+                            .keywords
+                            .take()
+                            .filter(|keywords| !keywords.is_empty())
+                        {
+                            let mut inlines = vec![Inline::Emphasis(Emphasis {
+                                kind: "bold".into(),
+                                inlines: vec![Inline::text("Keywords: ")],
+                            })];
+                            inlines.extend(keywords);
+                            out.push(Block::Paragraph(Paragraph {
+                                inlines,
+                                ..Default::default()
+                            }));
+                        }
+                        // A native footnote in the full-width title section
+                        // makes WPS start the continuous two-column section on
+                        // the next page. Keep numbered author notes with the
+                        // editable first-column front matter.
+                        let acm = self.acm_sigconf.as_mut().unwrap();
+                        out.extend(acm.notes.drain(..).map(|inlines| {
+                            Block::Paragraph(Paragraph {
+                                inlines,
+                                ..Default::default()
+                            })
+                        }));
+                    }
                     self.title_done = true;
                     if self.doc_class == "thuthesis" {
                         flush(inline_buf, scope_marks, paragraph_start, out);
@@ -2984,7 +3051,13 @@ impl Builder {
                     "margin figure placement degraded to a body figure; side-margin positioning and optional vertical offset are not preserved",
                 );
             }
-            self.figure(node, out, starred || base == "teaserfigure");
+            if base == "teaserfigure" && self.acm_sigconf.is_some() && !self.title_done {
+                let mut figures = Vec::new();
+                self.figure(node, &mut figures, true);
+                self.acm_teasers.extend(figures);
+            } else {
+                self.figure(node, out, starred || base == "teaserfigure");
+            }
             return;
         }
         if matches!(
@@ -3046,6 +3119,7 @@ impl Builder {
             let mut block = CodeBlock {
                 text: verbatim_inner(node),
                 lang: None,
+                plain_verbatim: (base == "verbatim" && self.acm_sigconf.is_some()).then_some(true),
                 ..Default::default()
             };
             if let Some((label, caption, numbered)) = self.pending_listing.take() {

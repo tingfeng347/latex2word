@@ -629,6 +629,22 @@ impl LatexWalker {
         ps: &ParsingState,
     ) -> WResult<(Option<ParsedArgs>, usize, usize)> {
         match parser {
+            ArgsParser::StringControl => {
+                let tok = self.get_token(pos, &[], false, ps)?;
+                if !self.s[tok.pos..].starts_with('\\') {
+                    return Ok((None, pos, 0));
+                }
+                let end = tok.pos + tok.len;
+                let operand = self.s[tok.pos..end - tok.post_space.len()].to_owned();
+                Ok((
+                    Some(ParsedArgs {
+                        verbatim_text: Some(operand),
+                        ..Default::default()
+                    }),
+                    pos,
+                    end - pos,
+                ))
+            }
             ArgsParser::StaticChar => {
                 let Some((code, end)) = static_char_code(&self.s, pos) else {
                     return Ok((None, pos, 0));

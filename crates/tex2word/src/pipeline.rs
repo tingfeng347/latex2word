@@ -532,6 +532,7 @@ fn convert_source_with_layout(
         .as_deref()
         .filter(|font| !font.is_empty())
         .or(source_mono_font);
+    styles_xml = templates::ensure_generated_styles(&styles_xml, &document_xml);
     styles_xml = templates::apply_code_fonts(&styles_xml, mono_font, opts.cjk_mono_font.as_deref());
     document_xml =
         templates::apply_code_fonts(&document_xml, mono_font, opts.cjk_mono_font.as_deref());

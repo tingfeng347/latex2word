@@ -231,6 +231,8 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("ding", "{"),
     ("shortstack", "[{"),
     ("authornote", "{"),
+    ("authornotemark", "["),
+    ("additionalaffiliation", "{"),
     ("texorpdfstring", "{{"),
     ("nameref", "{"),
     ("Nameref", "{"),
@@ -446,6 +448,10 @@ pub fn build_context(
         macroname: "char".into(),
         args_parser: ArgsParser::StaticChar,
     });
+    macros.push(MacroSpec {
+        macroname: "string".into(),
+        args_parser: ArgsParser::StringControl,
+    });
     let e = |name: &str, spec: &str| EnvironmentSpec::new(name.to_string(), spec.to_string());
     let mut envs: Vec<EnvironmentSpec> = Vec::new();
     for (name, _) in THEOREM_ENVS {
@@ -563,6 +569,9 @@ fn fill_meta_from_preamble(preamble: &str, ctx: &Arc<ContextDb>, builder: &mut B
     }
     if meta.subtitle.is_some() {
         skip.push("subtitle");
+    }
+    if builder.acm_sigconf.is_some() {
+        skip.extend(frontmatter::ACM_AUTHOR_COMMANDS.iter().copied());
     }
     fill_meta_from_preamble_calls(preamble, ctx, builder, &skip, None);
 }
@@ -1478,6 +1487,10 @@ pub fn parse_document_with_heading_owners(
     let styled: Vec<String> = builder.box_styles.keys().cloned().collect();
     builder.box_envs.extend(styled);
     builder.book_mode = is_book_class(&expanded);
+    if doc_class == "acmart" {
+        let options = DOCCLASS_RE.search(&expanded).map_or("", |m| m.group_str(0));
+        builder.acm_sigconf = frontmatter::AcmSigconf::from_class_call(options);
+    }
     builder.doc_class = doc_class;
     if let Some(proof) = covers {
         match proof {
@@ -1571,6 +1584,15 @@ pub fn parse_document_with_heading_owners(
         builder.thuthesis_abstract_warning = proof.err();
     }
     bibliography::configure(&preprocessed, base_dir, &mut builder);
+    if builder.acm_sigconf.is_some() {
+        fill_meta_from_preamble_calls(
+            &preamble,
+            &ctx,
+            &mut builder,
+            &[],
+            Some(frontmatter::ACM_AUTHOR_COMMANDS),
+        );
+    }
     if frontmatter::is_cas_class(&builder.doc_class) {
         frontmatter::seed_cas_named_marks(&mut builder.cas_frontmatter, &expanded);
     }
@@ -1603,10 +1625,12 @@ pub fn parse_document_with_heading_owners(
     let mut blocks = preamble_conditional_blocks(&preamble, &ctx, &mut builder);
     blocks.extend(preamble_teaser_blocks(&preamble, &ctx, &mut builder));
     let body_blocks = builder.blocks(&nodes);
+    blocks.append(&mut builder.acm_teasers);
     blocks.extend(builder.flush_root_spanning_floats(body_blocks));
 
     // (Python fills `doc.meta`, which is `builder.meta`: fill it in place)
     fill_meta_from_preamble(&preamble, &ctx, &mut builder);
+    builder.finish_acm_authors();
     // The article title uses \today by default; local title renderers (for
     // example conference styles) may deliberately omit the date entirely.
     if builder.meta.date.is_none()
@@ -1647,6 +1671,9 @@ pub fn parse_document_with_heading_owners(
     // fontspec/xeCJK \setmainfont / \setCJK*font
     if let Some(f) = font_cmd(&preamble, "setmainfont") {
         doc.meta.main_font = Some(f);
+    } else if builder.acm_sigconf.is_some() {
+        // Widely installed serif fallback for the class's Libertine body.
+        doc.meta.main_font = Some("Times New Roman".into());
     }
     if let Some(f) = font_cmd(&preamble, "setCJKmainfont") {
         doc.meta.cjk_main_font = Some(f);
@@ -1657,7 +1684,8 @@ pub fn parse_document_with_heading_owners(
     if let Some(f) = font_cmd(&preamble, "setCJKmonofont") {
         doc.meta.cjk_mono_font = Some(f);
     }
-    doc.meta.columns = detect_columns(&expanded);
+    doc.meta.columns =
+        detect_columns(&expanded).max(if builder.acm_sigconf.is_some() { 2 } else { 1 });
     resolve_bibliography(&mut doc, &mut builder, base_dir, csl_path)?;
     Ok((doc, builder.report))
 }
@@ -1670,7 +1698,7 @@ fn title_uses_default_date(source: &str, base_dir: &str) -> bool {
         // date. An explicit local title definition below remains authoritative.
         return !DOCCLASS_RE.search(source).is_some_and(|m| {
             let class = pystr::strip(m.group_str(1));
-            class == "IEEEtran" || frontmatter::is_cas_class(class)
+            matches!(class, "IEEEtran" | "acmart") || frontmatter::is_cas_class(class)
         });
     };
     title.body.contains("\\@date") || title.body.contains("\\today")

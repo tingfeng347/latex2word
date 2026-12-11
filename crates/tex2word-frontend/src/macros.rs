@@ -723,7 +723,8 @@ lazy_re!(
     LITERAL_REGION_RE,
     concat!(
         r"\\begin\s*\{(?P<env>verbatim\*?|Verbatim\*?|lstlisting|minted|BVerbatim|LVerbatim)\}",
-        r"|\\(?P<inline>verb\*?|Verb)(?![A-Za-z@])"
+        r"|\\(?P<inline>verb\*?|Verb)(?![A-Za-z@])",
+        r"|\\(?P<string>string)(?![A-Za-z@])"
     )
 );
 
@@ -754,6 +755,9 @@ pub(crate) fn protect_literal_regions(source: &str) -> (String, Vec<(String, Str
             source[m.end()..]
                 .find(&closing)
                 .map(|i| m.end() + i + closing.len())
+        } else if m.name("string").is_some_and(|name| !name.is_empty()) {
+            let operand = source[m.end()..].trim_start();
+            static_control(source, source.len() - operand.len()).map(|(_, end)| end)
         } else {
             source[m.end()..].chars().next().and_then(|delimiter| {
                 if delimiter.is_whitespace() || delimiter.is_alphabetic() {
