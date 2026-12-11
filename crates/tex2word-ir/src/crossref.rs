@@ -53,6 +53,11 @@ pub fn inline_text(inlines: &[Inline]) -> String {
         for n in inlines {
             match n {
                 Inline::Text(t) => out.push_str(&t.value),
+                Inline::RawInline(raw) => {
+                    if let Some(display) = &raw.display_fallback {
+                        out.push_str(display);
+                    }
+                }
                 other => {
                     if let Some(children) = other.inlines() {
                         out.push_str(&inline_text(children));
@@ -95,7 +100,7 @@ fn label_name(block: &Block) -> Option<String> {
 
 fn label_kind(block: &Block) -> &'static str {
     match block {
-        Block::MathBlock(_) => "equation",
+        Block::MathBlock(_) | Block::EquationGroup(_) => "equation",
         Block::Figure(_) => "figure",
         Block::Table(_) => "table",
         Block::Heading(_) => "section",
@@ -195,6 +200,7 @@ fn collect_node(node: NodeRef<'_>, labels: &mut Dict<LabelInfo>) {
         NodeRef::Block(
             b @ (Block::Heading(_)
             | Block::MathBlock(_)
+            | Block::EquationGroup(_)
             | Block::Table(_)
             | Block::Figure(_)
             | Block::Theorem(_)
@@ -250,7 +256,14 @@ fn rewrite_list(
                 }
                 r.bookmark = Some(info.bookmark.clone());
                 if r.ref_kind == "generic" {
-                    r.ref_kind = info.kind.clone();
+                    // `\\ref` prints the bare equation number, while `\\eqref`
+                    // adds parentheses in the backend. Keep that distinction
+                    // after resolving the label's target type.
+                    r.ref_kind = if info.kind == "equation" {
+                        "equation_bare".into()
+                    } else {
+                        info.kind.clone()
+                    };
                 }
             }
             Inline::Link(link) => {

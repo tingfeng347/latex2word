@@ -84,7 +84,16 @@ impl ComparisonReport {
 /// Compare two directories of rendered page images. Consistently numbered
 /// files are paired by page number, so `page-1.png` and `page-01.png` compare
 /// correctly and missing middle pages are reported. Arbitrary names fall back
-/// to their natural sorted position.
+/// to their natural sorted position with sequential page identifiers. Duplicate
+/// page numbers are rejected when numeric pairing applies, as are two empty
+/// inputs. A single empty input is reported as missing pages.
+///
+/// For pages with different dimensions, both error metrics are at least
+/// `1 - min(w1, w2) * min(h1, h2) / (max(w1, w2) * max(h1, h2))`:
+/// the fraction outside the shared rectangle in their bounding rectangle.
+/// This structural penalty is symmetric and prevents resizing from hiding a
+/// page-size change. The metrics therefore include more than pixel differences;
+/// regions and heatmaps continue to describe differences after resizing.
 pub fn compare_dirs(
     reference_dir: impl AsRef<Path>,
     candidate_dir: impl AsRef<Path>,
@@ -92,7 +101,12 @@ pub fn compare_dirs(
 ) -> Result<ComparisonReport, VisionError> {
     let reference = image_paths(reference_dir.as_ref())?;
     let candidate = image_paths(candidate_dir.as_ref())?;
-    let pairs = pair_page_paths(&reference, &candidate);
+    if reference.is_empty() && candidate.is_empty() {
+        return Err(VisionError::Invalid(
+            "no page images found in either comparison directory".into(),
+        ));
+    }
+    let pairs = pair_page_paths(&reference, &candidate)?;
     let page_count = pairs.len();
     let mut pages = Vec::new();
     let mut missing_reference_pages = Vec::new();
@@ -129,11 +143,7 @@ pub fn compare_dirs(
     }
 
     let missing_page_count = missing_reference_pages.len() + missing_candidate_pages.len();
-    let missing_penalty = if page_count == 0 {
-        0.0
-    } else {
-        missing_page_count as f64 / page_count as f64
-    };
+    let missing_penalty = missing_page_count as f64 / page_count as f64;
     Ok(ComparisonReport {
         schema_version: 1,
         page_count,
@@ -233,13 +243,15 @@ fn natural_page_key(path: &Path) -> (u64, String) {
 
 fn page_number(path: &Path) -> Option<u64> {
     let number = natural_page_key(path).0;
-    (number != u64::MAX).then_some(number)
+    (number > 0 && number != u64::MAX).then_some(number)
 }
+
+type PagePair<'a> = (usize, Option<&'a PathBuf>, Option<&'a PathBuf>);
 
 fn pair_page_paths<'a>(
     reference: &'a [PathBuf],
     candidate: &'a [PathBuf],
-) -> Vec<(usize, Option<&'a PathBuf>, Option<&'a PathBuf>)> {
+) -> Result<Vec<PagePair<'a>>, VisionError> {
     // Numeric page names are authoritative only when both inputs use them
     // consistently. Otherwise preserve the documented sorted-position
     // behavior for arbitrary image directory names.
@@ -247,6 +259,21 @@ fn pair_page_paths<'a>(
         && !candidate.is_empty()
         && reference.iter().all(|path| page_number(path).is_some())
         && candidate.iter().all(|path| page_number(path).is_some());
+    if use_page_numbers {
+        for (label, paths) in [("reference", reference), ("candidate", candidate)] {
+            let mut numbered_paths = std::collections::BTreeMap::new();
+            for path in paths {
+                let number = page_number(path).unwrap();
+                if let Some(previous) = numbered_paths.insert(number, path) {
+                    return Err(VisionError::Invalid(format!(
+                        "duplicate page number {number} in {label} images: {} and {}",
+                        previous.display(),
+                        path.display()
+                    )));
+                }
+            }
+        }
+    }
     let mut used_candidates = vec![false; candidate.len()];
     let mut pairs = Vec::with_capacity(reference.len().max(candidate.len()));
 
@@ -267,10 +294,13 @@ fn pair_page_paths<'a>(
                 .filter(|index| !used_candidates[*index])
         };
 
-        let page = reference_number
-            .and_then(|number| usize::try_from(number).ok())
-            .filter(|number| *number > 0)
-            .unwrap_or(reference_index + 1);
+        let page = if use_page_numbers {
+            reference_number
+                .and_then(|number| usize::try_from(number).ok())
+                .unwrap_or(reference_index + 1)
+        } else {
+            reference_index + 1
+        };
         if let Some(candidate_index) = candidate_index {
             used_candidates[candidate_index] = true;
             pairs.push((
@@ -287,15 +317,18 @@ fn pair_page_paths<'a>(
         if used_candidates[candidate_index] {
             continue;
         }
-        let page = page_number(candidate_path)
-            .and_then(|number| usize::try_from(number).ok())
-            .filter(|number| *number > 0)
-            .unwrap_or(reference.len() + candidate_index + 1);
+        let page = if use_page_numbers {
+            page_number(candidate_path)
+                .and_then(|number| usize::try_from(number).ok())
+                .unwrap_or(candidate_index + 1)
+        } else {
+            candidate_index + 1
+        };
         pairs.push((page, None, Some(candidate_path)));
     }
 
     pairs.sort_by_key(|(page, _, _)| *page);
-    pairs
+    Ok(pairs)
 }
 
 fn compare_page(
@@ -309,6 +342,9 @@ fn compare_page(
     let (width, height) = reference.dimensions();
     let (candidate_width, candidate_height) = candidate.dimensions();
     let dimensions_match = (candidate_width, candidate_height) == (width, height);
+    let shared_area = (width.min(candidate_width) as f64) * (height.min(candidate_height) as f64);
+    let bounding_area = (width.max(candidate_width) as f64) * (height.max(candidate_height) as f64);
+    let dimension_penalty = 1.0 - shared_area / bounding_area;
     let reference = reference.to_rgb8();
     let candidate = if dimensions_match {
         candidate.to_rgb8()
@@ -380,8 +416,9 @@ fn compare_page(
         candidate_width,
         candidate_height,
         dimensions_match,
-        mean_absolute_error: if pixels == 0.0 { 0.0 } else { mae / pixels },
-        changed_ratio: if pixels == 0.0 { 0.0 } else { changed / pixels },
+        mean_absolute_error: (if pixels == 0.0 { 0.0 } else { mae / pixels })
+            .max(dimension_penalty),
+        changed_ratio: (if pixels == 0.0 { 0.0 } else { changed / pixels }).max(dimension_penalty),
         regions,
     }
 }
@@ -391,6 +428,137 @@ mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestDirs {
+        root: PathBuf,
+        reference: PathBuf,
+        candidate: PathBuf,
+    }
+
+    impl TestDirs {
+        fn new() -> Self {
+            static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let sequence = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "tex2word-vision-regression-{}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir(&root).unwrap();
+            let reference = root.join("reference");
+            let candidate = root.join("candidate");
+            fs::create_dir(&reference).unwrap();
+            fs::create_dir(&candidate).unwrap();
+            Self {
+                root,
+                reference,
+                candidate,
+            }
+        }
+    }
+
+    impl Drop for TestDirs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn rejects_empty_comparison_instead_of_reporting_perfect_match() {
+        let dirs = TestDirs::new();
+        let error = compare_dirs(&dirs.reference, &dirs.candidate, 4).unwrap_err();
+        assert!(matches!(error, VisionError::Invalid(_)));
+        assert!(error.to_string().contains("no page images"));
+    }
+
+    #[test]
+    fn rejects_duplicate_numeric_page_numbers_in_either_input() {
+        for duplicate_reference in [true, false] {
+            let dirs = TestDirs::new();
+            let image = RgbImage::from_pixel(4, 4, Rgb([255, 255, 255]));
+            for dir in [&dirs.reference, &dirs.candidate] {
+                image.save(dir.join("page-1.png")).unwrap();
+            }
+            let duplicate_dir = if duplicate_reference {
+                &dirs.reference
+            } else {
+                &dirs.candidate
+            };
+            image.save(duplicate_dir.join("page-01.png")).unwrap();
+            let error = compare_dirs(&dirs.reference, &dirs.candidate, 4).unwrap_err();
+            assert!(matches!(error, VisionError::Invalid(_)));
+            let message = error.to_string();
+            assert!(message.contains("duplicate page number 1"), "{message}");
+            assert!(message.contains("page-1.png"), "{message}");
+            assert!(message.contains("page-01.png"), "{message}");
+        }
+    }
+
+    #[test]
+    fn penalizes_dimensions_even_when_resized_pixels_match() {
+        let dirs = TestDirs::new();
+        RgbImage::from_pixel(4, 4, Rgb([255, 255, 255]))
+            .save(dirs.reference.join("page-1.png"))
+            .unwrap();
+        RgbImage::from_pixel(8, 4, Rgb([255, 255, 255]))
+            .save(dirs.candidate.join("page-1.png"))
+            .unwrap();
+
+        for (reference, candidate) in [
+            (&dirs.reference, &dirs.candidate),
+            (&dirs.candidate, &dirs.reference),
+        ] {
+            let report = compare_dirs(reference, candidate, 4).unwrap();
+            assert_eq!(report.compared_pages, 1);
+            assert!(!report.pages[0].dimensions_match);
+            assert_eq!(report.pages[0].mean_absolute_error, 0.5);
+            assert_eq!(report.pages[0].changed_ratio, 0.5);
+            assert_eq!(report.mean_absolute_error, 0.5);
+            assert_eq!(report.changed_ratio, 0.5);
+        }
+    }
+
+    #[test]
+    fn assigns_unique_sequential_pages_when_names_require_position_pairing() {
+        let dirs = TestDirs::new();
+        let image = RgbImage::new(4, 4);
+        for name in ["chapter-1.png", "section-1.png", "cover.png"] {
+            image.save(dirs.reference.join(name)).unwrap();
+        }
+        for name in ["a.png", "b.png", "c.png"] {
+            image.save(dirs.candidate.join(name)).unwrap();
+        }
+        let report = compare_dirs(&dirs.reference, &dirs.candidate, 4).unwrap();
+        assert_eq!(
+            report
+                .pages
+                .iter()
+                .map(|page| page.page)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(report.changed_ratio, 0.0);
+    }
+
+    #[test]
+    fn preserves_missing_page_penalty_when_only_one_input_is_empty() {
+        let dirs = TestDirs::new();
+        RgbImage::new(4, 4)
+            .save(dirs.reference.join("page-1.png"))
+            .unwrap();
+        for (reference, candidate, missing_reference, missing_candidate) in [
+            (&dirs.reference, &dirs.candidate, 0, 1),
+            (&dirs.candidate, &dirs.reference, 1, 0),
+        ] {
+            let report = compare_dirs(reference, candidate, 4).unwrap();
+            assert_eq!(report.page_count, 1);
+            assert_eq!(report.compared_pages, 0);
+            assert_eq!(report.missing_reference_pages.len(), missing_reference);
+            assert_eq!(report.missing_candidate_pages.len(), missing_candidate);
+            assert_eq!(report.mean_absolute_error, 1.0);
+            assert_eq!(report.changed_ratio, 1.0);
+        }
+    }
 
     #[test]
     fn compares_identical_pages_as_zero() {

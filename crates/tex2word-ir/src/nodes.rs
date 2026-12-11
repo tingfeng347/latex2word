@@ -22,6 +22,8 @@ macro_rules! node {
             $(
                 $(#[$fmeta:meta])*
                 $field:ident : $ty:ty = $json:literal => $default:expr
+                $(; omit_none = $omit_none:literal)?
+                $(; omit_false = $omit_false:literal)?
             ),* $(,)?
         }
     ) => {
@@ -47,7 +49,15 @@ macro_rules! node {
             fn to_json(&self) -> Value {
                 let mut obj: Vec<(String, Value)> =
                     vec![("@type".to_string(), Value::Str(stringify!($name).to_string()))];
-                $( obj.push(($json.to_string(), self.$field.to_json())); )*
+                $(
+                    let value = self.$field.to_json();
+                    let omit_none = false $(|| $omit_none)?;
+                    let omit_false = false $(|| $omit_false)?;
+                    if !(omit_none && matches!(value, Value::Null))
+                        && !(omit_false && matches!(value, Value::Bool(false))) {
+                        obj.push(($json.to_string(), value));
+                    }
+                )*
                 Value::Object(obj)
             }
         }
@@ -191,6 +201,9 @@ node! {
     RawInline {
         latex: String = "latex" => String::new(),
         reason: String = "reason" => "unsupported".into(),
+        /// Unproven readable output; never a replacement for the source or
+        /// a claim that this construct was converted without degradation.
+        display_fallback: Option<String> = "display_fallback" => None; omit_none = true,
     }
 }
 
@@ -354,6 +367,16 @@ impl FromJson for Inline {
 // --------------------------------------------------------------------------- //
 
 node! {
+    /// Proven direct source owner and its native displayed heading spacing.
+    SourceHeadingLayout {
+        owner_id: String = "owner_id" => String::new(),
+        instance: i64 = "instance" => 1,
+        before_twips: Option<i64> = "before_twips" => None; omit_none = true,
+        after_twips: Option<i64> = "after_twips" => None; omit_none = true,
+    }
+}
+
+node! {
     /// A heading. `level` 0 = title, 1 = top section/chapter, 2 = subsection, …
     Heading {
         level: i64 = "level" => 0,
@@ -365,6 +388,34 @@ node! {
         appendix: bool = "appendix" => false,
         /// `\part` -> "Part I" upper-roman, independent of the section counter
         part: bool = "part" => false,
+        /// A directly parsed source command, currently only `chapter`.
+        /// Unset for synthetic headings and legacy manifests.
+        source_command: Option<String> = "source_command" => None; omit_none = true,
+        /// A proven source chapter page start; no odd/even-page claim.
+        page_break_before: bool = "page_break_before" => false; omit_false = true,
+        /// A bounded built-in book/report chapter-heading profile. When set,
+        /// the backend emits the source chapter label as native editable text.
+        chapter_profile: Option<String> = "chapter_profile" => None; omit_none = true,
+        /// Literal built-in chapter label (for example, `Chapter 1` or `Appendix A`).
+        chapter_label: Option<String> = "chapter_label" => None; omit_none = true,
+        /// Built-in class point-size option used to resolve `\huge`/`\Huge`.
+        chapter_class_size: Option<i64> = "chapter_class_size" => None; omit_none = true,
+        source_layout: Option<SourceHeadingLayout> = "source_layout" => None; omit_none = true,
+    }
+}
+
+node! {
+    /// A source page request or a synthesized float-page boundary.
+    PageBreak {
+        kind: String = "kind" => "newpage".into(),
+    }
+}
+
+node! {
+    /// A persistent body-level `\onecolumn` / argument-free `\twocolumn`.
+    /// Both commands finish the current page before changing subsequent text.
+    ColumnChange {
+        columns: i64 = "columns" => 1,
     }
 }
 
@@ -374,6 +425,219 @@ node! {
     Paragraph {
         inlines: Vec<Inline> = "inlines" => Vec::new(),
         align: Option<String> = "align" => None,
+        /// Explicit paragraph-start request: `\indent` / `\noindent`.
+        /// `None` leaves the source document's default indentation in force.
+        /// Omit the unset extension to preserve legacy IR and manifest bytes.
+        indent: Option<bool> = "indent" => None; omit_none = true,
+    }
+}
+
+node! {
+    /// An independently positioned abstract with source-owned title and
+    /// pagination. Unlike legacy title metadata, its body stays in reading order.
+    AbstractSection {
+        source_environment: String = "source_environment" => "abstract".into(),
+        title: Option<Vec<Inline>> = "title" => None,
+        blocks: Vec<Block> = "blocks" => Vec::new(),
+        page_break_before: bool = "page_break_before" => false,
+    }
+}
+
+node! {
+    /// A class-generated page whose prose was expanded from an audited source
+    /// definition. Content stays editable; the profile owns only layout and
+    /// navigation semantics, never a cached copy of the source command.
+    ClassPage {
+        source_command: String = "source_command" => String::new(),
+        profile: String = "profile" => String::new(),
+        title: Vec<Inline> = "title" => Vec::new(),
+        blocks: Vec<Block> = "blocks" => Vec::new(),
+        page_break_before: bool = "page_break_before" => false,
+        page_break_after: bool = "page_break_after" => false,
+    }
+}
+
+impl ClassPage {
+    /// Supported source/profile pairs. A familiar command name alone is not
+    /// enough evidence to apply a class-specific page definition.
+    pub fn has_supported_profile(&self) -> bool {
+        matches!(
+            (self.source_command.as_str(), self.profile.as_str()),
+            ("copyrightpage", "thuthesis-graduate-copyright-v1")
+                | ("statement", "thuthesis-graduate-statement-v1")
+                | ("committee", "thuthesis-graduate-committee-v1")
+                | ("comments", "thuthesis-graduate-comments-zh-v1")
+                | ("resolution", "thuthesis-graduate-resolution-zh-v1")
+                | (
+                    "acknowledgements",
+                    "thuthesis-graduate-acknowledgements-zh-v1"
+                )
+                | ("maketitle", "thuthesis-graduate-cover-zh-academic-v1")
+                | ("maketitle", "thuthesis-graduate-cover-en-academic-v1")
+        )
+    }
+
+    pub fn is_committee(&self) -> bool {
+        self.source_command == "committee" && self.profile == "thuthesis-graduate-committee-v1"
+    }
+
+    pub fn is_backmatter(&self) -> bool {
+        matches!(
+            (self.source_command.as_str(), self.profile.as_str()),
+            ("comments", "thuthesis-graduate-comments-zh-v1")
+                | ("resolution", "thuthesis-graduate-resolution-zh-v1")
+                | (
+                    "acknowledgements",
+                    "thuthesis-graduate-acknowledgements-zh-v1"
+                )
+        )
+    }
+
+    /// Fixed ownership slots keep deleted optional fields from changing the
+    /// meaning or presentation of the fields that follow them.
+    pub fn cover_roles(&self) -> Option<&'static [&'static str]> {
+        if self.source_command != "maketitle" {
+            return None;
+        }
+        match self.profile.as_str() {
+            "thuthesis-graduate-cover-zh-academic-v1" => Some(&[
+                "degree",
+                "department",
+                "discipline",
+                "author",
+                "supervisor",
+                "associate-supervisor",
+                "co-supervisor",
+                "date",
+            ]),
+            "thuthesis-graduate-cover-en-academic-v1" => Some(&[
+                "submitted",
+                "university",
+                "fulfillment",
+                "degree-intro",
+                "degree",
+                "in",
+                "discipline",
+                "by",
+                "author",
+                "supervisor",
+                "associate-supervisor",
+                "co-supervisor",
+                "date",
+            ]),
+            _ => None,
+        }
+    }
+
+    /// Native editable approximation of the audited cover typography:
+    /// half-point size, exact line twips, before/after twips, default weight.
+    /// Source geometry, stretchable vertical glue and font families require
+    /// separate layout support and remain explicitly diagnosed by the parser.
+    pub fn cover_layout(&self, role: &str) -> Option<(i64, i64, i64, i64, bool)> {
+        let roles = self.cover_roles()?;
+        if role != "title" && !roles.contains(&role) {
+            return None;
+        }
+        Some(
+            if self.profile == "thuthesis-graduate-cover-zh-academic-v1" {
+                match role {
+                    "title" => (52, 936, 1400, 480, false),
+                    "degree" => (32, 440, 0, 0, false),
+                    "department" => (32, 624, 1200, 0, false),
+                    "date" => (32, 416, 840, 0, false),
+                    _ => (32, 624, 0, 0, false),
+                }
+            } else {
+                match role {
+                    "title" => (40, 624, 1200, 1600, true),
+                    "university" | "degree" => (32, 552, 0, 0, true),
+                    "in" => (32, 552, 60, 0, false),
+                    "discipline" => (32, 552, 70, 0, true),
+                    "by" => (32, 552, 1000, 0, false),
+                    "author" => (32, 552, 136, 0, true),
+                    "supervisor" => (30, 630, 102, 0, false),
+                    "associate-supervisor" | "co-supervisor" => (30, 630, 0, 0, false),
+                    "date" => (32, 416, 440, 0, true),
+                    _ => (32, 552, 0, 0, false),
+                }
+            },
+        )
+    }
+
+    /// Committee bodies are authored content, not the fixed signature rows of
+    /// legal pages. Limit support to structures whose native edits we can read.
+    pub fn has_supported_blocks(&self) -> bool {
+        if let Some(roles) = self.cover_roles() {
+            return self.blocks.len() == roles.len()
+                && self.blocks.iter().all(|block| matches!(block, Block::Paragraph(paragraph) if paragraph.indent.is_none()));
+        }
+        self.blocks.iter().all(|block| match block {
+            Block::Paragraph(_) | Block::PageBreak(_) => true,
+            Block::Heading(heading) if self.is_committee() => {
+                heading.level == 2
+                    && !heading.numbered
+                    && !heading.part
+                    && !heading.appendix
+                    && heading.source_command.is_none()
+                    && !heading.page_break_before
+            }
+            Block::Table(table) if self.is_committee() => {
+                table.caption.is_none()
+                    && table.label.is_none()
+                    && !table.layout
+                    && !table.spanning
+                    && table.rows.iter().all(|row| {
+                        row.cells.iter().all(|cell| {
+                            cell.blocks
+                                .iter()
+                                .all(|block| matches!(block, Block::Paragraph(_)))
+                        })
+                    })
+            }
+            _ => false,
+        })
+    }
+
+    /// Source signature groups are the trailing explicitly sized paragraphs.
+    /// Their text is deliberately not used as a role discriminator.
+    pub fn signature_start(&self) -> usize {
+        if self.is_committee() || self.is_backmatter() || self.cover_roles().is_some() {
+            return self.blocks.len();
+        }
+        let size = if self.source_command == "copyrightpage" {
+            24
+        } else {
+            26
+        };
+        self.blocks
+            .iter()
+            .rposition(|block| {
+                !matches!(
+                    block, Block::Paragraph(paragraph) if !paragraph.inlines.is_empty()
+                        && paragraph.inlines.iter().all(|inline| matches!(
+                            inline, Inline::FontSize(font) if font.half_points == size
+                        ))
+                )
+            })
+            .map_or(0, |index| index + 1)
+    }
+}
+
+node! {
+    /// A scoped layout request. Initially only body-level `widetext` with one
+    /// column is supported; the blocks retain their ordinary document meaning.
+    LayoutRegion {
+        blocks: Vec<Block> = "blocks" => Vec::new(),
+        source_environment: String = "source_environment" => String::new(),
+        columns: i64 = "columns" => 1,
+    }
+}
+
+node! {
+    /// An amsmath subequations scope: one parent number and lettered children.
+    EquationGroup {
+        label: Option<String> = "label" => None,
+        blocks: Vec<Block> = "blocks" => Vec::new(),
     }
 }
 
@@ -420,6 +684,9 @@ node! {
         colspan: i64 = "colspan" => 1,
         rowspan: i64 = "rowspan" => 1,
         align: String = "align" => "left".into(),
+        /// Proven source/native cell position: top/center/bottom.
+        /// Absent on ordinary legacy cells; not inferred from horizontal align.
+        vertical_align: Option<String> = "vertical_align" => None; omit_none = true,
         /// `\cellcolor`/`\rowcolor` background as `RRGGBB`
         shade: Option<String> = "shade" => None,
         /// partial `\cmidrule`/`\cline` under this cell
@@ -452,6 +719,12 @@ node! {
         caption_numbered: bool = "caption_numbered" => true,
         /// `table*` -> span the full page width in a multi-column body
         spanning: bool = "spanning" => false,
+        /// A retained root-float placement request. The initial-page writer
+        /// currently schedules only a narrowly proven `table[t]` case.
+        float_placement: Option<String> = "float_placement" => None; omit_none = true,
+        /// Explicit horizontal placement of the native table inside its
+        /// containing column, independent of each cell's text alignment.
+        align: Option<String> = "align" => None; omit_none = true,
         /// a borderless, full-width layout grid (side-by-side minipages), not
         /// a data table: no rules, equal-width columns across the text column
         layout: bool = "layout" => false,
@@ -474,6 +747,9 @@ node! {
         caption: Option<Vec<Inline>> = "caption" => None,
         label: Option<String> = "label" => None,
         source: String = "source" => String::new(),
+        /// Generation-bound source location for native drawing reconciliation.
+        /// Ordinary IR and legacy manifests omit this implementation field.
+        roundtrip_owner: Option<String> = "roundtrip_owner" => None; omit_none = true,
         subfigures: Vec<SubFigure> = "subfigures" => Vec::new(),
         /// false for `\caption*` (unnumbered caption)
         caption_numbered: bool = "caption_numbered" => true,
@@ -552,6 +828,8 @@ node! {
     /// field; `kind` is `contents`, `figures` or `tables`.
     TableOfContents {
         kind: String = "kind" => "contents".into(),
+        /// None preserves legacy class behavior; Some owns a native page boundary.
+        page_break_before: Option<bool> = "page_break_before" => None; omit_none = true,
     }
 }
 
@@ -566,6 +844,9 @@ node! {
         id: String = "id" => String::new(),
         item_type: String = "type" => String::new(),
         csl_fields: Dict<Value> = "csl_fields" => Dict::new(),
+        /// Source-authored presentation of a formatted entry, when its text
+        /// agrees exactly with the authoritative CSL note.
+        formatted_inlines: Option<Vec<Inline>> = "formatted_inlines" => None; omit_none = true,
     }
 }
 
@@ -574,6 +855,8 @@ node! {
     Bibliography {
         entries: Vec<CSLItem> = "entries" => Vec::new(),
         style: String = "style" => "numeric".into(),
+        /// Character size active at the source bibliography command.
+        font_size_half_points: Option<i64> = "font_size_half_points" => None; omit_none = true,
     }
 }
 
@@ -590,6 +873,12 @@ node! {
 pub enum Block {
     Heading(Heading),
     Paragraph(Paragraph),
+    PageBreak(PageBreak),
+    ColumnChange(ColumnChange),
+    AbstractSection(AbstractSection),
+    ClassPage(ClassPage),
+    LayoutRegion(LayoutRegion),
+    EquationGroup(EquationGroup),
     MathBlock(MathBlock),
     ItemList(ItemList),
     Table(Table),
@@ -610,6 +899,12 @@ impl Block {
         match self {
             Block::Heading(_) => Heading::TYPE,
             Block::Paragraph(_) => Paragraph::TYPE,
+            Block::PageBreak(_) => PageBreak::TYPE,
+            Block::ColumnChange(_) => ColumnChange::TYPE,
+            Block::AbstractSection(_) => AbstractSection::TYPE,
+            Block::ClassPage(_) => ClassPage::TYPE,
+            Block::LayoutRegion(_) => LayoutRegion::TYPE,
+            Block::EquationGroup(_) => EquationGroup::TYPE,
             Block::MathBlock(_) => MathBlock::TYPE,
             Block::ItemList(_) => ItemList::TYPE,
             Block::Table(_) => Table::TYPE,
@@ -631,6 +926,7 @@ impl Block {
         match self {
             Block::Heading(b) => b.label.as_deref(),
             Block::MathBlock(b) => b.label.as_deref(),
+            Block::EquationGroup(b) => b.label.as_deref(),
             Block::Table(b) => b.label.as_deref(),
             Block::Figure(b) => b.label.as_deref(),
             Block::Theorem(b) => b.label.as_deref(),
@@ -646,6 +942,12 @@ impl ToJson for Block {
         match self {
             Block::Heading(n) => n.to_json(),
             Block::Paragraph(n) => n.to_json(),
+            Block::PageBreak(n) => n.to_json(),
+            Block::ColumnChange(n) => n.to_json(),
+            Block::AbstractSection(n) => n.to_json(),
+            Block::ClassPage(n) => n.to_json(),
+            Block::LayoutRegion(n) => n.to_json(),
+            Block::EquationGroup(n) => n.to_json(),
             Block::MathBlock(n) => n.to_json(),
             Block::ItemList(n) => n.to_json(),
             Block::Table(n) => n.to_json(),
@@ -671,6 +973,12 @@ impl FromJson for Block {
         Ok(match ty {
             "Heading" => Block::Heading(FromJson::from_json(v)?),
             "Paragraph" => Block::Paragraph(FromJson::from_json(v)?),
+            "PageBreak" => Block::PageBreak(FromJson::from_json(v)?),
+            "ColumnChange" => Block::ColumnChange(FromJson::from_json(v)?),
+            "AbstractSection" => Block::AbstractSection(FromJson::from_json(v)?),
+            "ClassPage" => Block::ClassPage(FromJson::from_json(v)?),
+            "LayoutRegion" => Block::LayoutRegion(FromJson::from_json(v)?),
+            "EquationGroup" => Block::EquationGroup(FromJson::from_json(v)?),
             "MathBlock" => Block::MathBlock(FromJson::from_json(v)?),
             "ItemList" => Block::ItemList(FromJson::from_json(v)?),
             "Table" => Block::Table(FromJson::from_json(v)?),

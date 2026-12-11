@@ -181,12 +181,7 @@ fn convert_source_matches_python() {
         failures.is_empty(),
         "{} of {n} cases differ:\n{}",
         failures.len(),
-        failures
-            .iter()
-            .take(40)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
+        failures.to_vec().join("\n")
     );
 }
 

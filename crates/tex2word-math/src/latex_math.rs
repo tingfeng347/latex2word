@@ -47,6 +47,58 @@ impl std::error::Error for MathError {}
 
 type R<T> = Result<T, MathError>;
 
+/// unicode-math's generic bold alphabet is option-dependent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoldSymbolStyle {
+    #[default]
+    TeX,
+    Iso,
+    Upright,
+}
+
+/// Sans-serif shape is independent from the generic bold alphabet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SansSymbolStyle {
+    #[default]
+    Upright,
+    Italic,
+}
+
+/// Proven project settings for option-dependent unicode-math alphabets.
+/// Default matches unicode-math's math-style=TeX; no class is inferred here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SymbolStyleContext {
+    pub bold: BoldSymbolStyle,
+    pub sans: SansSymbolStyle,
+}
+
+impl SymbolStyleContext {
+    pub const ISO: Self = Self {
+        bold: BoldSymbolStyle::Iso,
+        sans: SansSymbolStyle::Italic,
+    };
+}
+
+/// Explicit symbol style, distinct from normal text (`m:nor`) in math.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathStyle {
+    Plain,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl MathStyle {
+    pub(crate) fn omml_value(self) -> &'static str {
+        match self {
+            Self::Plain => "p",
+            Self::Bold => "b",
+            Self::Italic => "i",
+            Self::BoldItalic => "bi",
+        }
+    }
+}
+
 /// A leaf run of math text with styling hints.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lit {
@@ -55,6 +107,8 @@ pub struct Lit {
     pub bold: bool,
     /// OMML `m:scr`: script/double-struck/fraktur/...
     pub script: Option<String>,
+    /// A unicode-math symbol alphabet; never rendered as normal text.
+    pub math_style: Option<MathStyle>,
 }
 
 impl Lit {
@@ -560,6 +614,7 @@ struct Parser {
     toks: Vec<Tok>,
     i: usize,
     depth: usize,
+    symbol_styles: SymbolStyleContext,
 }
 
 const STOP_NONE: &[&str] = &[];
@@ -939,9 +994,63 @@ impl Parser {
         if matches!(name, "mathbf" | "boldsymbol" | "bm") {
             return Ok(styled(self.parse_group()?, false, true, None));
         }
+        if matches!(name, "increment" | "uppi") {
+            let glyph = if name == "increment" { "∆" } else { "π" };
+            return Ok(MNode::Lit(Lit {
+                text: glyph.into(),
+                math_style: Some(MathStyle::Plain),
+                ..Lit::default()
+            }));
+        }
+        // Generic alphabets use explicit project context, or unicode-math's
+        // TeX defaults. Explicit up/it variants are context-independent.
+        let symbol_style = match name {
+            "symup" => Some((MathStyle::Plain, None, false)),
+            "symit" => Some((MathStyle::Italic, None, false)),
+            "symbf" => Some((
+                if self.symbol_styles.bold == BoldSymbolStyle::Iso {
+                    MathStyle::BoldItalic
+                } else {
+                    MathStyle::Bold
+                },
+                None,
+                self.symbol_styles.bold == BoldSymbolStyle::TeX,
+            )),
+            "symbfit" => Some((MathStyle::BoldItalic, None, false)),
+            "symbfup" => Some((MathStyle::Bold, None, false)),
+            "symbfsf" => Some((
+                if self.symbol_styles.sans == SansSymbolStyle::Italic {
+                    MathStyle::BoldItalic
+                } else {
+                    MathStyle::Bold
+                },
+                Some("sans-serif"),
+                false,
+            )),
+            "symbfsfit" => Some((MathStyle::BoldItalic, Some("sans-serif"), false)),
+            "symbfsfup" => Some((MathStyle::Bold, Some("sans-serif"), false)),
+            _ => None,
+        };
+        if let Some((style, script, tex_bold)) = symbol_style {
+            let mut row = self.parse_group()?;
+            for item in &mut row.0 {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+            return Ok(MNode::Group(merge_lits(row)));
+        }
         if name == "mathbb" {
             return Ok(styled(
                 self.parse_group()?,
+                true,
+                false,
+                Some("double-struck"),
+            ));
+        }
+        if name == "openone" {
+            // REVTeX builds an open numeral 1 from overlapping glyphs. Use
+            // OMML's native double-struck numeral instead of TeX box layout.
+            return Ok(styled(
+                Row(vec![MNode::Lit(Lit::new("1"))]),
                 true,
                 false,
                 Some("double-struck"),
@@ -1002,7 +1111,14 @@ impl Parser {
         if let Some(v) = S::get(S::SPACING, name) {
             return Ok(MNode::Lit(Lit::upright(v)));
         }
-        if let Some(v) = S::get(S::SYMBOLS, name) {
+        // REVTeX declares these as aliases in revsymb4-2.sty. Resolve them
+        // through the existing relation symbols so they retain native OMML.
+        let symbol_name = match name {
+            "alt" => "lesssim",
+            "agt" => "gtrsim",
+            _ => name,
+        };
+        if let Some(v) = S::get(S::SYMBOLS, symbol_name) {
             return Ok(MNode::Lit(Lit::upright(v)));
         }
         // bare delimiter commands (\lvert, \lceil, …) render as their char
@@ -1294,6 +1410,7 @@ fn merge_lits(row: Row) -> Row {
             if prev.upright == cur.upright
                 && prev.bold == cur.bold
                 && prev.script == cur.script
+                && prev.math_style == cur.math_style
                 && !prev.text.is_empty()
             {
                 prev.text.push_str(&cur.text);
@@ -1340,6 +1457,95 @@ fn apply_style(node: &mut MNode, upright: bool, bold: bool, script: Option<&str>
     }
 }
 
+/// unicode-math alphabets affect letters/numerals/partial/nabla, not
+/// arbitrary operators. Traverse scripts and fractions without flattening
+/// their editable math structure.
+fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, tex_bold: bool) {
+    match node {
+        MNode::Lit(l)
+            if l.math_style.is_none()
+                && l.script.is_none()
+                // Preserve explicit inner alphabets and Latin text/operator
+                // runs (ordinary Latin math letters are not upright).
+                && (!l.upright || !l.text.chars().any(|c| c.is_ascii_alphabetic()))
+                && l.text.chars().all(|c| {
+                    c.is_ascii_alphanumeric()
+                        || matches!(c as u32, 0x0391..=0x03A9 | 0x03B1..=0x03D6 | 0x03F0..=0x03F5)
+                        || matches!(c, '∂' | '∇')
+                }) =>
+        {
+            let style = if tex_bold
+                && l.text.chars().all(|c| {
+                    matches!(c as u32, 0x03B1..=0x03D6 | 0x03F0..=0x03F3 | 0x03F5) || c == '∂'
+                }) {
+                MathStyle::BoldItalic
+            } else {
+                style
+            };
+            l.upright = false;
+            l.bold = matches!(style, MathStyle::Bold | MathStyle::BoldItalic);
+            l.script = script.map(str::to_string);
+            l.math_style = Some(if l.text.chars().all(|c| c.is_ascii_digit()) {
+                // Unicode has no italic numeral alphabet.
+                match style {
+                    MathStyle::Bold | MathStyle::BoldItalic => MathStyle::Bold,
+                    MathStyle::Plain | MathStyle::Italic => MathStyle::Plain,
+                }
+            } else {
+                style
+            });
+        }
+        MNode::Row(r)
+        | MNode::Group(r)
+        | MNode::Sqrt(r)
+        | MNode::Accent(r, _)
+        | MNode::Fenced(_, _, r)
+        | MNode::BorderBox(r)
+        | MNode::Phantom(r)
+        | MNode::GroupChr(r, _, _) => {
+            for item in &mut r.0 {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+        }
+        MNode::Frac(a, b) | MNode::Root(a, b) => {
+            for item in a.0.iter_mut().chain(b.0.iter_mut()) {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+        }
+        MNode::Sup(a, b) | MNode::Sub(a, b) | MNode::LimLow(a, b) | MNode::LimUpp(a, b) => {
+            apply_symbol_style(a, style, script, tex_bold);
+            apply_symbol_style(b, style, script, tex_bold);
+        }
+        MNode::SubSup(a, b, c) => {
+            apply_symbol_style(a, style, script, tex_bold);
+            apply_symbol_style(b, style, script, tex_bold);
+            apply_symbol_style(c, style, script, tex_bold);
+        }
+        MNode::SPre(a, b, c) => {
+            apply_symbol_style(a, style, script, tex_bold);
+            for item in b.iter_mut().chain(c.iter_mut()) {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+        }
+        MNode::Nary(n) => {
+            for item in n
+                .body
+                .iter_mut()
+                .chain(n.sub.iter_mut())
+                .chain(n.sup.iter_mut())
+            {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+        }
+        MNode::Matrix(rows, _) => {
+            for item in rows.iter_mut().flatten().flat_map(|r| &mut r.0) {
+                apply_symbol_style(item, style, script, tex_bold);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A single-item row collapses to its item; otherwise it stays a Group.
 fn flatten(mut row: Row) -> MNode {
     if row.0.len() == 1 {
@@ -1362,10 +1568,25 @@ fn row_text(row: &Row) -> String {
 
 /// Parse a LaTeX math string into a math AST row.
 pub fn parse(latex: &str) -> Result<Row, MathError> {
+    parse_with_symbol_styles(latex, SymbolStyleContext::default())
+}
+
+pub(crate) fn has_generic_symbol_alphabet(latex: &str) -> bool {
+    tokenize(latex).iter().any(
+        |token| matches!(token, Tok::Cmd(name) if matches!(name.as_str(), "symbf" | "symbfsf")),
+    )
+}
+
+/// Parse with caller-proven unicode-math bold/sans settings.
+pub fn parse_with_symbol_styles(
+    latex: &str,
+    symbol_styles: SymbolStyleContext,
+) -> Result<Row, MathError> {
     let mut p = Parser {
         toks: tokenize(latex),
         i: 0,
         depth: 0,
+        symbol_styles,
     };
     let mut row = p.parse_row(STOP_NONE)?;
     if p.peek() != Tok::Eof {

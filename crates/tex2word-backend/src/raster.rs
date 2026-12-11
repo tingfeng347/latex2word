@@ -122,6 +122,25 @@ fn run_quiet(mut cmd: Command) -> bool {
     cmd.status().map(|s| s.success()).unwrap_or(false)
 }
 
+/// EPS resources sometimes have a plain PostScript header despite declaring
+/// a BoundingBox. Ghostscript only applies EPSCrop when the EPSF marker is
+/// present. Add that format marker in our scratch copy, never in the source.
+fn eps_input(path: &str, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let data = std::fs::read(path).ok()?;
+    let first_line_end = data.iter().position(|b| *b == b'\n').unwrap_or(data.len());
+    let header = &data[..first_line_end];
+    if header.starts_with(b"%!PS") && !header.windows(4).any(|part| part == b"EPSF") {
+        let mut normalized = b"%!PS-Adobe-3.0 EPSF-3.0\n".to_vec();
+        if first_line_end < data.len() {
+            normalized.extend_from_slice(&data[first_line_end + 1..]);
+        }
+        let input = dir.join("figure.eps");
+        std::fs::write(&input, normalized).ok()?;
+        return Some(input);
+    }
+    Some(std::path::PathBuf::from(path))
+}
+
 /// Render the first page of a PDF to PNG: `(png bytes, w, h)`.
 pub fn rasterize_pdf(path: &str, dpi: u32) -> Option<(Vec<u8>, i64, i64)> {
     match pdf_backend()? {
@@ -170,16 +189,35 @@ pub fn rasterize(path: &str, fmt: &str, dpi: u32) -> Option<(Vec<u8>, i64, i64)>
             let exe = which("gs")?;
             let dir = scratch_dir()?;
             let out = dir.join("page.png");
+            let input = if fmt == "eps" {
+                match eps_input(path, &dir) {
+                    Some(path) => path,
+                    None => {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        return None;
+                    }
+                }
+            } else {
+                std::path::PathBuf::from(path)
+            };
             let mut cmd = Command::new(exe);
             cmd.arg("-dNOPAUSE")
                 .arg("-dBATCH")
                 .arg("-dSAFER")
+                .arg("-dFirstPage=1")
+                .arg("-dLastPage=1")
                 .arg("-sDEVICE=png16m")
-                .arg("-r")
-                .arg(dpi.to_string())
-                .arg("-sOutputFile")
-                .arg(&out)
-                .arg(path);
+                // Ghostscript requires both option values in the same argv
+                // entry; separate values are parsed as input filenames.
+                .arg(format!("-r{dpi}"))
+                .arg(format!("-sOutputFile={}", out.display()));
+            if fmt == "eps" {
+                cmd.arg("-dEPSCrop");
+            }
+            // EPS files need not emit showpage: the including application
+            // normally does that. Keep only the first page so an EPS which
+            // already emits it cannot replace the image with a blank page.
+            cmd.arg("-f").arg(input).arg("-c").arg("showpage");
             read_png(cmd, &dir, &out)
         }
         _ => None,
@@ -205,5 +243,56 @@ mod tests {
     fn pdf_tools_probe_is_consistent() {
         // on dev machines pdftoppm exists; either way the two views agree
         assert_eq!(has_pdf_support(), pdf_backend().is_some());
+    }
+
+    fn eps_fixture(source: &str) -> Option<(Vec<u8>, i64, i64)> {
+        let dir = scratch_dir().expect("test scratch directory");
+        let path = dir.join("figure with spaces.eps");
+        std::fs::write(&path, source).unwrap();
+        let result = rasterize(path.to_str().unwrap(), "eps", 72);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        std::fs::remove_dir_all(dir).unwrap();
+        result
+    }
+
+    #[test]
+    fn eps_without_showpage_is_rasterized_at_its_bounding_box() {
+        if !has_gs() {
+            eprintln!("Ghostscript unavailable: real EPS regression not run");
+            return;
+        }
+        let source = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 10 20 110 70\n\
+                      10 20 moveto 110 70 lineto stroke\n%%EOF\n";
+        let (png, width, height) =
+            eps_fixture(source).expect("EPS must produce PNG without showpage");
+        assert_eq!((width, height), (100, 50));
+        assert!(png.len() > 100);
+    }
+
+    #[test]
+    fn eps_existing_showpage_does_not_produce_a_blank_last_page() {
+        if !has_gs() {
+            eprintln!("Ghostscript unavailable: real EPS regression not run");
+            return;
+        }
+        let source = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n\
+                      10 10 moveto 90 90 lineto stroke\n";
+        let without = eps_fixture(source).expect("EPS without showpage");
+        let with = eps_fixture(&format!("{source}showpage\n")).expect("EPS with showpage");
+        assert_eq!(without, with);
+    }
+
+    #[test]
+    fn eps_without_epsf_marker_still_uses_its_declared_bounding_box() {
+        if !has_gs() {
+            eprintln!("Ghostscript unavailable: real EPS regression not run");
+            return;
+        }
+        // The installed REVTeX sample uses this plain PostScript header in
+        // its EPS resources. Ghostscript otherwise silently renders Letter.
+        let source = "%!PS-Adobe-3.0\n%%BoundingBox: 0 0 100 100\n\
+                      0 0 moveto 100 100 lineto stroke\n%%EOF\n";
+        let (_, width, height) = eps_fixture(source).expect("EPS with plain PS header");
+        assert_eq!((width, height), (100, 100));
     }
 }

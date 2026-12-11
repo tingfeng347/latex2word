@@ -51,7 +51,7 @@ fn xspace_does_not_separate_a_macro_from_hyphens_or_punctuation() {
     );
     assert_eq!(
         paragraph_text(&document),
-        "MCTS-based; MCTS/UCT, MCTS's. MCTS, end."
+        "MCTS-based; MCTS/UCT, MCTS’s. MCTS, end."
     );
 }
 

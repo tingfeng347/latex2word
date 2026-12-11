@@ -29,6 +29,9 @@ pub enum ArgsParser {
     },
     /// `VerbatimArgsParser`.
     Verbatim(VerbatimKind),
+    /// A non-expanding, provably static TeX integer for the char primitive.
+    /// Unsupported operands consume no source, unlike a standard argument.
+    StaticChar,
 }
 
 impl ArgsParser {
@@ -63,6 +66,7 @@ impl ArgsParser {
         match self {
             ArgsParser::Standard { argspec, .. } => argspec,
             ArgsParser::Verbatim(_) => "{",
+            ArgsParser::StaticChar => "",
         }
     }
 }

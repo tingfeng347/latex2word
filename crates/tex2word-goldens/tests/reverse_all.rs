@@ -7,8 +7,9 @@
 #[path = "support/booktabs.rs"]
 mod booktabs;
 
+use std::collections::{BTreeMap, BTreeSet};
 use tex2word::convert_source;
-use tex2word_goldens::{convert_options, load, materialize, root, sha256_hex};
+use tex2word_goldens::{convert_options, load, materialize, root, sha256_hex, Case};
 use tex2word_ir::json::{self, DumpOptions, Value};
 use tex2word_ir::ToJson;
 use tex2word_ooxml::zip::{write, Archive};
@@ -57,6 +58,25 @@ fn error(type_name: &str) -> Value {
     Value::Object(vec![("error".into(), Value::Str(type_name.into()))])
 }
 
+#[derive(Default)]
+struct Failures {
+    entries: Vec<String>,
+    cases: BTreeSet<String>,
+    stages: BTreeMap<String, usize>,
+}
+
+impl Failures {
+    fn record(&mut self, case: &Case, stage: &str, detail: impl std::fmt::Display) {
+        self.cases.insert(case.id.clone());
+        *self.stages.entry(stage.to_string()).or_default() += 1;
+        self.entries.push(format!(
+            "case={} stage={stage} tests={:?}: {detail}",
+            case.id,
+            case.tests()
+        ));
+    }
+}
+
 #[test]
 fn reverse_path_matches_python() {
     // goldens recorded with the Python core install (no TeX / rasteriser)
@@ -64,9 +84,12 @@ fn reverse_path_matches_python() {
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
     let update = std::env::var_os("T2W_GOLDEN_UPDATE").is_some();
     let text = std::fs::read_to_string(root().join("reverse.jsonl")).unwrap();
-    let mut failures = Vec::new();
+    let mut failures = Failures::default();
     let mut out_lines = Vec::new();
     let mut n = 0;
+    let mut converted = 0;
+    let mut compared = 0;
+    let mut stage_checks = 0;
     let mut reviewed = 0;
     let mut n_updated = 0;
     for line in text.lines() {
@@ -84,15 +107,41 @@ fn reverse_path_matches_python() {
         }
         let source = case.arg("source").and_then(Value::as_str).unwrap();
         let m = materialize(&case);
-        let docx = convert_source(source, &m.base_dir, &convert_options(&case, &m))
-            .unwrap()
-            .docx;
-        let archive = Archive::new(&docx).unwrap();
-        let parts: Vec<(String, Vec<u8>)> = archive
+        let docx = match convert_source(source, &m.base_dir, &convert_options(&case, &m)) {
+            Ok(result) => result.docx,
+            Err(error) => {
+                failures.record(&case, "convert", error);
+                out_lines.push(line.to_string());
+                continue;
+            }
+        };
+        converted += 1;
+        let archive = match Archive::new(&docx) {
+            Ok(archive) => archive,
+            Err(error) => {
+                failures.record(&case, "archive", error);
+                out_lines.push(line.to_string());
+                continue;
+            }
+        };
+        let parts = archive
             .names()
             .iter()
-            .map(|n| (n.to_string(), archive.read(n).unwrap()))
-            .collect();
+            .map(|name| {
+                archive
+                    .read(name)
+                    .map(|data| (name.to_string(), data))
+                    .map_err(|error| format!("{name}: {error}"))
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let parts = match parts {
+            Ok(parts) => parts,
+            Err(error) => {
+                failures.record(&case, "archive_part", error);
+                out_lines.push(line.to_string());
+                continue;
+            }
+        };
         let comparable_docx = if let Some(spec) = booktabs::for_case(&case.id) {
             reviewed += 1;
             let normalized = parts
@@ -103,14 +152,14 @@ fn reverse_path_matches_python() {
                 })
                 .collect::<Result<Vec<_>, _>>();
             match normalized {
-                Ok(parts) => write(&parts),
+                Ok(parts) => Some(write(&parts)),
                 Err(error) => {
-                    failures.push(format!("{}: booktabs deviation: {error}", case.id));
-                    continue;
+                    failures.record(&case, "booktabs", error);
+                    None
                 }
             }
         } else {
-            docx.clone()
+            Some(docx.clone())
         };
 
         let canon = DumpOptions {
@@ -136,20 +185,24 @@ fn reverse_path_matches_python() {
             Ok(None) => Value::Null,
             Err(e) => error(&e.0),
         };
-        let checks = [
-            ("docx", Value::Str(sha256_hex(&comparable_docx))),
+        let mut checks = vec![
             ("read", got_read),
             ("foreign", got_foreign),
             ("latex", latex(true)),
             ("latex_raw", latex(false)),
         ];
-        let xml = &parts
+        if let Some(docx) = comparable_docx {
+            checks.insert(0, ("docx", Value::Str(sha256_hex(&docx))));
+        }
+        let xml = parts
             .iter()
             .find(|(n, _)| n == "word/document.xml")
-            .unwrap()
-            .1;
+            .map(|(_, xml)| xml);
         let mut edited_checks = Vec::new();
-        for (kind, new_xml) in edits(xml) {
+        if xml.is_none() {
+            failures.record(&case, "edit_xml", "word/document.xml is missing");
+        }
+        for (kind, new_xml) in xml.map(|xml| edits(xml)).unwrap_or_default() {
             let members: Vec<(String, Vec<u8>)> = parts
                 .iter()
                 .map(|(n, b)| {
@@ -178,7 +231,11 @@ fn reverse_path_matches_python() {
             .collect();
         let mut row_updated = false;
         for (key, got) in checks {
-            let want = row.get(&key).unwrap();
+            stage_checks += 1;
+            let Some(want) = row.get(&key) else {
+                failures.record(&case, &key, "missing expected stage value");
+                continue;
+            };
             if &got != want {
                 if update {
                     if let Value::Object(pairs) = &mut row {
@@ -190,7 +247,19 @@ fn reverse_path_matches_python() {
                     }
                     row_updated = true;
                 } else {
-                    failures.push(format!("{} {:?}: {key}", case.id, case.tests().first()));
+                    let read_error = if matches!(key.as_str(), "read" | "foreign") {
+                        read.as_ref()
+                            .err()
+                            .map(|error| format!("; read error: {error}"))
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    failures.record(
+                        &case,
+                        &key,
+                        format!("want {want:?}, got {got:?}{read_error}"),
+                    );
                 }
             }
         }
@@ -198,27 +267,29 @@ fn reverse_path_matches_python() {
             n_updated += 1;
         }
         out_lines.push(json::dumps(&row, Default::default()));
+        compared += 1;
     }
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
     eprintln!(
-        "compared {n} reverse paths: {} direct DOCX digests, {reviewed} with reviewed booktabs normalization",
-        n - reviewed
+        "visited {n} reverse cases: {converted} converted, {compared} reached reverse comparisons, {stage_checks} stage checks; {} direct DOCX digest candidates, {reviewed} with reviewed booktabs normalization",
+        converted - reviewed
+    );
+    eprintln!(
+        "reverse failures: {} of {n} cases; {} failing stages/errors; by stage {:?}",
+        failures.cases.len(),
+        failures.entries.len(),
+        failures.stages
     );
     assert!(n > 400, "only {n} rows");
+    assert!(
+        failures.entries.is_empty(),
+        "{} cases have {} failing stages/errors:\n{}",
+        failures.cases.len(),
+        failures.entries.len(),
+        failures.entries.join("\n")
+    );
     if update && n_updated > 0 {
         std::fs::write(root().join("reverse.jsonl"), out_lines.join("\n") + "\n").unwrap();
         eprintln!("updated {n_updated} reverse.jsonl rows");
-        return;
     }
-    assert!(
-        failures.is_empty(),
-        "{} differ:\n{}",
-        failures.len(),
-        failures
-            .iter()
-            .take(40)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
 }

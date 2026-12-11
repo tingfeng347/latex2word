@@ -30,6 +30,17 @@ fn key_error(key: &str) -> LatexError {
     LatexError(json::py_str_repr(key))
 }
 
+fn multirow_position(cell: &TableCell) -> R<&'static str> {
+    match cell.vertical_align.as_deref() {
+        None | Some("center") => Ok(""),
+        Some("top") => Ok("[t]"),
+        Some("bottom") => Ok("[b]"),
+        Some(other) => Err(LatexError(format!(
+            "unsupported multirow vertical alignment {other:?}"
+        ))),
+    }
+}
+
 fn heading_cmd(level: i64, book: bool) -> &'static str {
     let cmd = if book {
         match level {
@@ -199,6 +210,14 @@ fn theorem_env(kind: &str) -> String {
 pub struct LatexWriter {
     book: bool,
     appendix_emitted: bool,
+    columns: i64,
+    source_chapter: bool,
+    source_toc: bool,
+}
+
+enum ClassSignatureToken {
+    Text(String),
+    Tab(bool),
 }
 
 impl LatexWriter {
@@ -208,10 +227,93 @@ impl LatexWriter {
 
     /// Serialize a document.
     pub fn write(&mut self, doc: &Document) -> R<String> {
-        self.book = doc.book;
-        let body = self.blocks(&doc.blocks)?;
+        if !matches!(doc.meta.columns, 1 | 2) {
+            return Err(LatexError(format!(
+                "LaTeX export supports only one or two body columns, not {}",
+                doc.meta.columns
+            )));
+        }
+        // The supported adapter is a body-level widetext region. Count using
+        // the shared walk as well as at the root so regions hidden in a table,
+        // list, note, abstract or another region cannot silently disappear.
+        let supported_top = doc
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(block, Block::LayoutRegion(region)
+                if region.source_environment == "widetext" && region.columns == 1)
+            })
+            .count();
+        let mut region_count = 0;
+        let supported_column_changes = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block, Block::ColumnChange(_)))
+            .count();
+        let mut column_changes = 0;
+        let mut source_chapter = false;
+        let mut source_toc = false;
+        let mut count = |node: walk::NodeRef<'_>| {
+            if matches!(node, walk::NodeRef::Block(Block::ColumnChange(_))) {
+                column_changes += 1;
+            }
+            if matches!(node, walk::NodeRef::Block(Block::LayoutRegion(_))) {
+                region_count += 1;
+            }
+            if matches!(node, walk::NodeRef::Block(Block::Heading(heading))
+                if heading.source_command.as_deref() == Some("chapter"))
+            {
+                source_chapter = true;
+            }
+            if matches!(node, walk::NodeRef::Block(Block::TableOfContents(toc))
+                if toc.page_break_before.is_some())
+            {
+                source_toc = true;
+            }
+        };
+        walk::for_each_node(&doc.blocks, &mut count);
+        walk::meta_for_each_node(&doc.meta, &mut count);
+        if column_changes != supported_column_changes {
+            return Err(LatexError(
+                "persistent column declarations can be exported only at document body level".into(),
+            ));
+        }
+        if region_count != supported_top {
+            return Err(LatexError(
+                "LaTeX export supports only body-level widetext regions with one column; nested or unknown layout regions cannot be exported".into(),
+            ));
+        }
+        self.book = doc.book || source_chapter;
+        self.source_chapter = source_chapter;
+        self.source_toc = source_toc;
+        self.columns = doc.meta.columns;
+        let top_table_index = {
+            let first_table = doc
+                .blocks
+                .iter()
+                .position(|block| matches!(block, Block::Table(_)));
+            doc.blocks.iter().enumerate().find_map(|(index, block)| {
+                matches!(block, Block::Table(table) if table.float_placement.as_deref() == Some("t"))
+                    .then_some(index)
+            }).filter(|index| {
+                *index == first_table.unwrap_or(usize::MAX)
+                    && truthy(&doc.meta.title).is_some()
+                    && truthy(&doc.meta.abstract_).is_some()
+            })
+        };
+        let mut body_parts = Vec::with_capacity(doc.blocks.len());
+        for (index, block) in doc.blocks.iter().enumerate() {
+            if Some(index) != top_table_index {
+                body_parts.push(self.block(block)?);
+            }
+        }
+        let body = body_parts.join("\n\n");
         let preamble = self.preamble(doc);
-        let meta = self.frontmatter(&doc.meta)?;
+        let top_table = top_table_index.and_then(|index| match &doc.blocks[index] {
+            Block::Table(table) => Some(table),
+            _ => None,
+        });
+        let meta = self.frontmatter(&doc.meta, top_table)?;
         let parts = [
             preamble.as_str(),
             "\\begin{document}",
@@ -236,13 +338,27 @@ impl LatexWriter {
         if let Some(a) = truthy(&doc.meta.abstract_) {
             scan(a, &mut feat);
         }
-        let cls = if doc.book { "report" } else { "article" };
+        let cls = if self.book { "report" } else { "article" };
+        let column_option = if doc.meta.columns == 2 {
+            "[twocolumn]"
+        } else {
+            ""
+        };
         let mut lines = vec![
-            format!("\\documentclass{{{cls}}}"),
+            format!("\\documentclass{column_option}{{{cls}}}"),
             "\\usepackage[utf8]{inputenc}".to_string(),
         ];
         if let Some(b) = babel_name(doc.meta.language.as_deref().unwrap_or("")) {
             lines.push(format!("\\usepackage[{b}]{{babel}}"));
+        }
+        if feat.backmatter_colors {
+            lines.push("\\usepackage{xcolor}".into());
+        }
+        if feat.backmatter_strike {
+            lines.push("\\usepackage[normalem]{ulem}".into());
+        }
+        if feat.backmatter_highlight {
+            lines.push("\\usepackage{soul}".into());
         }
         let m = &doc.meta;
         if nonempty(&m.cjk_main_font).is_some()
@@ -275,6 +391,11 @@ impl LatexWriter {
             &["\\usepackage{amsmath}", "\\usepackage{amssymb}"],
         );
         add(feat.graphics, &["\\usepackage{graphicx}"]);
+        add(feat.tikz, &["\\usepackage{tikz}"]);
+        add(
+            feat.layout_region && doc.meta.columns == 2,
+            &["\\usepackage{cuted}"],
+        );
         add(feat.subfig, &["\\usepackage{subcaption}"]);
         add(feat.booktabs, &["\\usepackage{booktabs}"]);
         add(feat.multirow, &["\\usepackage{multirow}"]);
@@ -286,6 +407,33 @@ impl LatexWriter {
         add(feat.cleveref, &["\\usepackage{cleveref}"]);
         add(feat.cites, &["\\usepackage{natbib}"]);
         add(feat.index, &["\\usepackage{makeidx}", "\\makeindex"]);
+        add(
+            feat.abstract_section,
+            &[
+                "\\newenvironment{tex2wordabstractsection}{%",
+                "  \\begingroup",
+                "  \\def\\abstract{\\par\\ignorespaces}%",
+                "  \\def\\endabstract{\\par}%",
+                "  \\expandafter\\def\\csname abstract*\\endcsname{\\par\\ignorespaces}%",
+                "  \\expandafter\\def\\csname endabstract*\\endcsname{\\par}%",
+                "}{\\endgroup}",
+            ],
+        );
+        add(
+            self.source_chapter || self.source_toc,
+            &[
+                "\\newcommand{\\tex2wordchapterstart}{%",
+                "  \\let\\tex2wordsavedclearpage\\clearpage",
+                "  \\let\\tex2wordsavedcleardoublepage\\cleardoublepage",
+                "  \\let\\clearpage\\relax",
+                "  \\let\\cleardoublepage\\relax",
+                "}",
+                "\\newcommand{\\tex2wordchapterfinish}{%",
+                "  \\let\\clearpage\\tex2wordsavedclearpage",
+                "  \\let\\cleardoublepage\\tex2wordsavedcleardoublepage",
+                "}",
+            ],
+        );
         for (env, display) in &feat.theorem_kinds {
             if env != "proof" {
                 lines.push(format!("\\newtheorem{{{env}}}{{{display}}}"));
@@ -294,7 +442,7 @@ impl LatexWriter {
         lines.join("\n")
     }
 
-    fn frontmatter(&mut self, meta: &DocumentMeta) -> R<String> {
+    fn frontmatter(&mut self, meta: &DocumentMeta, top_table: Option<&Table>) -> R<String> {
         let mut out: Vec<String> = Vec::new();
         if let Some(title) = truthy(&meta.title) {
             let head = match nonempty(&meta.running_head) {
@@ -316,6 +464,9 @@ impl LatexWriter {
         }
         if truthy(&meta.title).is_some() {
             out.push("\\maketitle".into());
+        }
+        if let Some(table) = top_table {
+            out.push(self.table(table)?);
         }
         if let Some(a) = truthy(&meta.abstract_) {
             out.push("\\begin{abstract}".into());
@@ -340,8 +491,177 @@ impl LatexWriter {
 
     fn block(&mut self, block: &Block) -> R<String> {
         Ok(match block {
+            Block::ColumnChange(change) => {
+                self.columns = change.columns;
+                match change.columns {
+                    1 => "\\onecolumn".into(),
+                    2 => "\\twocolumn".into(),
+                    columns => {
+                        return Err(LatexError(format!(
+                            "unsupported body column count {columns}"
+                        )))
+                    }
+                }
+            }
+            Block::PageBreak(page) => match page.kind.as_str() {
+                "newpage" | "clearpage" => format!("\\{}", page.kind),
+                "floatpage" => "\\clearpage".into(),
+                _ => {
+                    return Err(LatexError(format!(
+                        "unsupported page-break kind {:?}",
+                        page.kind
+                    )))
+                }
+            },
+            Block::ClassPage(page) => {
+                if !page.has_supported_profile() {
+                    return Err(LatexError(format!(
+                        "unsupported class-page source/profile {:?}/{:?}",
+                        page.source_command, page.profile
+                    )));
+                }
+                if !page.has_supported_blocks() {
+                    return Err(LatexError(
+                        "class-page contains a body structure unsupported by its audited profile"
+                            .into(),
+                    ));
+                }
+                if page.cover_roles().is_some() {
+                    return self.cover_page(page);
+                }
+                if page.is_backmatter() {
+                    return self.backmatter_page(page);
+                }
+                if page.is_committee() {
+                    return self.committee_page(page);
+                }
+                let copyright = page.source_command == "copyrightpage";
+                let mut lines = vec!["\\begingroup".to_string()];
+                if page.page_break_before {
+                    lines.push("\\clearpage".into());
+                }
+                lines.push("\\thispagestyle{empty}".into());
+                if !page.title.is_empty() {
+                    let title = self.inlines(&page.title)?;
+                    if copyright {
+                        lines.push(format!(
+                            "\\vspace*{{40bp}}\\par\n{{\\centering\\sffamily\\fontsize{{22bp}}{{26bp}}\\selectfont {title}\\par}}\n\\vspace{{36bp}}"
+                        ));
+                    } else {
+                        // Use the current native title, without invoking the
+                        // source class command or its cached declaration.
+                        let command = if self.book { "chapter" } else { "section" };
+                        lines.push(format!(
+                            "\\begingroup\n\\let\\clearpage\\relax\n\\let\\cleardoublepage\\relax\n\\{command}*{{{title}}}\n\\endgroup\n\\addcontentsline{{toc}}{{{command}}}{{{title}}}"
+                        ));
+                    }
+                }
+                let signature_start = page.signature_start();
+                for (index, block) in page.blocks.iter().enumerate() {
+                    if matches!(block, Block::PageBreak(_)) {
+                        lines.push(self.block(block)?);
+                        continue;
+                    }
+                    let signature = index >= signature_start;
+                    let (size, baseline, before) = if signature {
+                        if copyright {
+                            (
+                                "12",
+                                "23.4",
+                                if index == signature_start { "33" } else { "6" },
+                            )
+                        } else {
+                            ("13", "18", "79")
+                        }
+                    } else {
+                        (
+                            if copyright { "14" } else { "12" },
+                            if copyright { "26" } else { "21" },
+                            if index == 0 {
+                                if copyright {
+                                    "13"
+                                } else {
+                                    "12"
+                                }
+                            } else {
+                                "0"
+                            },
+                        )
+                    };
+                    let left = if signature {
+                        if copyright {
+                            "\\leftskip=43bp \\parindent=0pt \\noindent"
+                        } else {
+                            "\\leftskip=5.4cm \\parindent=0pt \\noindent"
+                        }
+                    } else {
+                        ""
+                    };
+                    let body = if signature {
+                        let Block::Paragraph(paragraph) = block else {
+                            unreachable!()
+                        };
+                        self.class_signature(paragraph, copyright, index != signature_start)?
+                    } else {
+                        self.block(block)?
+                    };
+                    lines.push(format!(
+                        "\\par\\vspace{{{before}bp}}\n\\begingroup\\fontsize{{{size}bp}}{{{baseline}bp}}\\selectfont {left}\n{body}\\par\n\\endgroup"
+                    ));
+                }
+                lines.push("\\endgroup".into());
+                if page.page_break_after {
+                    lines.push("\\clearpage".into());
+                }
+                lines.join("\n")
+            }
+            Block::AbstractSection(section) => {
+                if !matches!(
+                    section.source_environment.as_str(),
+                    "abstract" | "abstract*"
+                ) {
+                    return Err(LatexError(format!(
+                        "unsupported abstract-section source environment {:?}",
+                        section.source_environment
+                    )));
+                }
+                let page = if section.page_break_before {
+                    "\\clearpage\n"
+                } else {
+                    ""
+                };
+                let title = match &section.title {
+                    Some(title) => format!(
+                        "\\begin{{center}}\n\\textbf{{{}}}\n\\end{{center}}\n\n",
+                        self.inlines(title)?
+                    ),
+                    None => String::new(),
+                };
+                format!(
+                    "\\begin{{tex2wordabstractsection}}\n{page}\\begin{{{env}}}\n{title}{}\n\\end{{{env}}}\n\\end{{tex2wordabstractsection}}",
+                    self.blocks(&section.blocks)?,
+                    env = section.source_environment,
+                )
+            }
             Block::Heading(h) => {
-                let cmd = if h.part {
+                let source_chapter = match h.source_command.as_deref() {
+                    Some("chapter") if h.level == 1 && !h.part => true,
+                    Some(command) => {
+                        return Err(LatexError(format!(
+                            "unsupported source-heading command or structure {command:?}"
+                        )))
+                    }
+                    None if h.page_break_before => {
+                        return Err(LatexError(
+                            "heading pagination requires a supported source chapter identity"
+                                .into(),
+                        ))
+                    }
+                    None => false,
+                };
+                let cmd = if source_chapter {
+                    "chapter"
+                } else if h.part {
                     "part"
                 } else {
                     heading_cmd(h.level, self.book)
@@ -356,13 +676,56 @@ impl LatexWriter {
                     prefix = "\\appendix\n";
                     self.appendix_emitted = true;
                 }
-                format!(
-                    "{prefix}\\{cmd}{star}{{{}}}{label}",
+                let counter_override = if h.chapter_profile.is_some() && h.numbered {
+                    let visible = h.chapter_label.as_deref().unwrap_or(if h.appendix {
+                        "Appendix A"
+                    } else {
+                        "Chapter 1"
+                    });
+                    let number = if h.appendix {
+                        let suffix = visible.strip_prefix("Appendix ")
+                            .filter(|letter| letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase())
+                            .ok_or_else(|| LatexError(format!("native appendix label {visible:?} cannot be represented as an appendix counter")))?;
+                        i64::from(suffix.as_bytes()[0] - b'A' + 1)
+                    } else {
+                        visible.strip_prefix("Chapter ")
+                            .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+                            .and_then(|digits| digits.parse::<i64>().ok())
+                            .filter(|number| *number > 0 && *number < 1_000_000)
+                            .ok_or_else(|| LatexError(format!("native chapter label {visible:?} cannot be represented as a chapter counter")))?
+                    };
+                    if number != 1 {
+                        format!("\\setcounter{{chapter}}{{{}}}\n", number - 1)
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
+                let heading = format!(
+                    "{prefix}{counter_override}\\{cmd}{star}{{{}}}{label}",
                     self.inlines(&h.inlines)?
-                )
+                );
+                if source_chapter {
+                    let page = if h.page_break_before {
+                        "\\clearpage\n"
+                    } else {
+                        ""
+                    };
+                    // Save/restore instead of grouping: chapter's afterheading
+                    // paragraph state must remain active for the following body.
+                    format!("{page}\\tex2wordchapterstart\n{heading}\n\\tex2wordchapterfinish")
+                } else {
+                    heading
+                }
             }
             Block::Paragraph(p) => {
-                let body = self.inlines(&p.inlines)?;
+                let prefix = match p.indent {
+                    Some(true) => "\\indent ",
+                    Some(false) => "\\noindent ",
+                    None => "",
+                };
+                let body = format!("{prefix}{}", self.inlines(&p.inlines)?);
                 let env = match p.align.as_deref().unwrap_or("") {
                     "center" => "center",
                     "left" => "flushleft",
@@ -372,12 +735,71 @@ impl LatexWriter {
                 format!("\\begin{{{env}}}\n{body}\n\\end{{{env}}}")
             }
             Block::MathBlock(mb) => math_block(mb),
+            Block::EquationGroup(group) => {
+                let label = group
+                    .label
+                    .as_deref()
+                    .map(|label| format!("\\label{{{label}}}\n"))
+                    .unwrap_or_default();
+                format!(
+                    "\\begin{{subequations}}\n{label}{}\n\\end{{subequations}}",
+                    self.blocks(&group.blocks)?
+                )
+            }
+            Block::LayoutRegion(region) => {
+                if self.columns == 2 {
+                    let mut has_note = false;
+                    walk::for_each_node(&region.blocks, |node| {
+                        if matches!(
+                            node,
+                            walk::NodeRef::Inline(Inline::Footnote(_) | Inline::Endnote(_))
+                        ) {
+                            has_note = true;
+                        }
+                    });
+                    if has_note {
+                        return Err(LatexError(
+                            "LaTeX export cannot preserve notes inside a two-column widetext region: cuted strip may discard them".into(),
+                        ));
+                    }
+                }
+                let content = self.blocks(&region.blocks)?;
+                if self.columns == 2 {
+                    format!("\\begin{{strip}}\n{content}\n\\end{{strip}}")
+                } else {
+                    format!("{{\n{content}\n}}")
+                }
+            }
             Block::ItemList(l) => self.list(l)?,
             Block::Table(t) => self.table(t)?,
             Block::Figure(f) => {
                 if f.source.is_empty() {
                     self.figure(f)?
                 } else {
+                    fn skip_source_trivia(mut source: &str) -> &str {
+                        loop {
+                            source = source.trim_start();
+                            let Some(comment) = source.strip_prefix('%') else {
+                                return source;
+                            };
+                            source = comment
+                                .split_once('\n')
+                                .map_or("", |(_, remaining)| remaining);
+                        }
+                    }
+                    let source_environment = skip_source_trivia(&f.source)
+                        .strip_prefix("\\begin")
+                        .map(skip_source_trivia)
+                        .and_then(|source| source.strip_prefix('{'))
+                        .and_then(|source| source.split_once('}'))
+                        .map(|(environment, _)| environment.trim());
+                    if let Some(environment @ ("marginfigure" | "marginfigure*")) =
+                        source_environment
+                    {
+                        return Err(LatexError(format!(
+                            "LaTeX export cannot replay unsupported source environment {environment}: the generated article/report preamble does not define it"
+                        )));
+                    }
                     f.source.clone()
                 }
             }
@@ -409,12 +831,21 @@ impl LatexWriter {
             }
             Block::Algorithm(a) => self.algorithm(a)?,
             Block::Bibliography(b) => bibliography(b),
-            Block::TableOfContents(t) => match t.kind.as_str() {
-                "contents" => "\\tableofcontents".into(),
-                "figures" => "\\listoffigures".into(),
-                "tables" => "\\listoftables".into(),
-                other => return Err(key_error(other)),
-            },
+            Block::TableOfContents(t) => {
+                let command = match t.kind.as_str() {
+                    "contents" => "\\tableofcontents",
+                    "figures" => "\\listoffigures",
+                    "tables" => "\\listoftables",
+                    other => return Err(key_error(other)),
+                };
+                match t.page_break_before {
+                    None => command.into(),
+                    Some(page) => {
+                        let page = if page { "\\clearpage\n" } else { "" };
+                        format!("{page}\\tex2wordchapterstart\n{command}\n\\tex2wordchapterfinish")
+                    }
+                }
+            }
             Block::Index(_) => "\\printindex".into(),
             Block::RawPassthrough(r) => r.latex.clone(),
         })
@@ -444,6 +875,23 @@ impl LatexWriter {
     }
 
     fn table(&mut self, block: &Table) -> R<String> {
+        let alignment = match block.align.as_deref() {
+            None | Some("center") => "\\centering",
+            Some("left") => "\\raggedright",
+            Some("right") => "\\raggedleft",
+            Some(other) => {
+                return Err(LatexError(format!("unsupported table alignment {other:?}")))
+            }
+        };
+        let top_placement = match block.float_placement.as_deref() {
+            None => false,
+            Some("t") => true,
+            Some(other) => {
+                return Err(LatexError(format!(
+                    "unsupported table float placement {other:?}"
+                )))
+            }
+        };
         let mut colspec = String::new();
         for (i, a) in block.colspec.iter().enumerate() {
             match block
@@ -472,8 +920,19 @@ impl LatexWriter {
         }
         for row in &block.rows {
             let mut cells = Vec::new();
+            let mut column = 0_usize;
             for c in &row.cells {
-                cells.push(self.cell(c)?);
+                let inherited_align = block
+                    .colspec
+                    .get(column)
+                    .map(String::as_str)
+                    .unwrap_or("left");
+                let width = (c.colspan == 1)
+                    .then(|| block.colwidths.get(column).copied().flatten())
+                    .flatten()
+                    .filter(|width| *width > 0.0);
+                cells.push(self.cell(c, inherited_align, width)?);
+                column += c.colspan.max(1) as usize;
             }
             lines.push(cells.join(" & ") + " \\\\");
             let rule = partial_rule_latex(row);
@@ -489,8 +948,12 @@ impl LatexWriter {
         }
         lines.push("\\end{tabular}".into());
         let table = lines.join("\n");
-        if block.caption.is_none() && block.label.is_none() {
-            return Ok(table);
+        if block.caption.is_none() && block.label.is_none() && !top_placement {
+            return Ok(if block.align.is_some() {
+                format!("{{{alignment}\n{table}\n\\par}}")
+            } else {
+                table
+            });
         }
         let star = if block.caption_numbered { "" } else { "*" };
         let cap = format!(
@@ -501,28 +964,328 @@ impl LatexWriter {
             Some(l) => format!("\\label{{{l}}}"),
             None => String::new(),
         };
-        Ok(format!(
-            "\\begin{{table}}\n\\centering\n{table}\n{cap}{label}\n\\end{{table}}"
-        ))
+        if top_placement {
+            Ok(format!(
+                "\\begin{{table}}[t]\n{alignment}\n{cap}{label}\n{table}\n\\end{{table}}"
+            ))
+        } else {
+            Ok(format!(
+                "\\begin{{table}}\n{alignment}\n{table}\n{cap}{label}\n\\end{{table}}"
+            ))
+        }
     }
 
-    fn cell(&mut self, cell: &TableCell) -> R<String> {
-        let mut content = self.blocks(&cell.blocks)?;
+    fn cover_page(&mut self, page: &ClassPage) -> R<String> {
+        let mut lines = vec!["\\begingroup".to_string()];
+        if page.page_break_before {
+            lines.push("\\clearpage".into());
+        }
+        lines.push("\\thispagestyle{empty}\\parindent=0pt\\parskip=0pt".into());
+        for (index, role) in std::iter::once("title")
+            .chain(page.cover_roles().unwrap().iter().copied())
+            .enumerate()
+        {
+            let (inlines, align) = if index == 0 {
+                (page.title.as_slice(), Some("center"))
+            } else {
+                let Block::Paragraph(paragraph) = &page.blocks[index - 1] else {
+                    unreachable!()
+                };
+                (paragraph.inlines.as_slice(), paragraph.align.as_deref())
+            };
+            if index > 0 && inlines.is_empty() {
+                continue;
+            }
+            let (size, line, before, after, bold) = page.cover_layout(role).unwrap();
+            let alignment = match align {
+                Some("center") => "\\centering",
+                Some("left") => "\\raggedright",
+                Some("right") => "\\raggedleft",
+                Some("justify") | None => "",
+                Some(other) => {
+                    return Err(LatexError(format!(
+                        "unsupported cover paragraph alignment {other:?}"
+                    )))
+                }
+            };
+            let weight = if bold { "\\bfseries" } else { "\\mdseries" };
+            let text = self.inlines(inlines)?;
+            lines.push(format!(
+                "\\par\\vspace*{{{:.2}bp}}\n{{{alignment}{weight}\\fontsize{{{:.2}bp}}{{{:.2}bp}}\\selectfont \\noindent {text}\\par}}\n\\vspace{{{:.2}bp}}",
+                before as f64 / 20.0, size as f64 / 2.0, line as f64 / 20.0, after as f64 / 20.0
+            ));
+        }
+        lines.push("\\endgroup".into());
+        if page.page_break_after {
+            lines.push("\\clearpage".into());
+        }
+        Ok(lines.join("\n"))
+    }
+
+    fn backmatter_page(&mut self, page: &ClassPage) -> R<String> {
+        let mut lines = vec!["\\begingroup".to_string()];
+        if page.page_break_before {
+            lines.push("\\clearpage".into());
+        }
+        // Expand current native content without replaying the original class
+        // environment, which would restore deleted headings and page breaks.
+        if !page.title.is_empty() {
+            let title = self.backmatter_inlines(&page.title)?;
+            let command = if self.book { "chapter" } else { "section" };
+            lines.push(format!("\\par\\vspace*{{27bp}}\n{{\\centering\\sffamily\\mdseries\\fontsize{{16bp}}{{20.8bp}}\\selectfont {title}\\par}}\n\\addcontentsline{{toc}}{{{command}}}{{{title}}}\n\\vspace{{27bp}}"));
+        }
+        lines.push("\\fontsize{12bp}{20bp}\\selectfont\\setlength{\\parindent}{24bp}\\setlength{\\parskip}{0pt}".into());
+        for block in &page.blocks {
+            if let Block::Paragraph(paragraph) = block {
+                let alignment = match paragraph.align.as_deref() {
+                    Some("center") => "\\centering",
+                    Some("left") => "\\raggedright",
+                    Some("right") => "\\raggedleft",
+                    Some("justify") | None => "",
+                    Some(other) => {
+                        return Err(LatexError(format!(
+                            "unsupported backmatter paragraph alignment {other:?}"
+                        )))
+                    }
+                };
+                let indent = if paragraph.indent == Some(false) {
+                    "\\noindent"
+                } else {
+                    "\\indent"
+                };
+                lines.push(format!(
+                    "{{{alignment}\\setlength{{\\parindent}}{{24bp}}{indent} {}\\par}}",
+                    self.backmatter_inlines(&paragraph.inlines)?
+                ));
+            } else {
+                lines.push(self.block(block)?);
+            }
+        }
+        lines.push("\\endgroup".into());
+        if page.page_break_after {
+            lines.push("\\clearpage".into());
+        }
+        Ok(lines.join("\n"))
+    }
+
+    fn backmatter_inlines(&mut self, inlines: &[Inline]) -> R<String> {
+        let mut out = String::new();
+        for inline in inlines {
+            out.push_str(&match inline {
+                // Emit only the gap still present in editable native text.
+                // Replaying the class heading would restore deleted spacing.
+                Inline::Text(text) => {
+                    latex_escape(&text.value).replace('\u{2003}', r"\hspace{1em}")
+                }
+                Inline::FontSize(font) => format!(
+                    "{{\\fontsize{{{}bp}}{{\\baselineskip}}\\selectfont {}}}",
+                    font.half_points as f64 / 2.0,
+                    self.backmatter_inlines(&font.inlines)?
+                ),
+                Inline::Emphasis(emphasis) => format!(
+                    "\\{}{{{}}}",
+                    emph_cmd(&emphasis.kind),
+                    self.backmatter_inlines(&emphasis.inlines)?
+                ),
+                Inline::Colored(color) => {
+                    let mut inner = self.backmatter_inlines(&color.inlines)?;
+                    if let Some(foreground) = &color.fg {
+                        inner = format!("\\textcolor[HTML]{{{foreground}}}{{{inner}}}");
+                    }
+                    if let Some(background) = &color.bg {
+                        inner = format!("\\colorbox[HTML]{{{background}}}{{{inner}}}");
+                    }
+                    inner
+                }
+                _ => self.inline(inline)?,
+            });
+        }
+        Ok(out)
+    }
+
+    fn committee_page(&mut self, page: &ClassPage) -> R<String> {
+        let mut lines = vec!["\\begingroup".into()];
+        if page.page_break_before {
+            lines.push("\\clearpage".into());
+        }
+        lines.push("\\thispagestyle{empty}".into());
+        if !page.title.is_empty() {
+            lines.push(format!("\\par\\vspace*{{27bp}}\n{{\\centering\\sffamily\\mdseries\\fontsize{{16bp}}{{20bp}}\\selectfont {}\\par}}\n\\vspace{{49bp}}", self.inlines(&page.title)?));
+        }
+        for block in &page.blocks {
+            match block {
+                Block::Heading(heading) => {
+                    lines.push(format!("\\par\\vspace{{26bp}}\n{{\\centering\\sffamily\\mdseries\\fontsize{{14bp}}{{20bp}}\\selectfont {}{}\\par}}\n\\vspace{{9.5bp}}",
+                        self.inlines(&heading.inlines)?, heading.label.as_ref().map(|label| format!("\\label{{{label}}}")).unwrap_or_default()));
+                }
+                Block::Table(table) => lines.push(self.committee_table(table)?),
+                _ => lines.push(self.block(block)?),
+            }
+        }
+        lines.push("\\endgroup".into());
+        if page.page_break_after {
+            lines.push("\\clearpage".into());
+        }
+        Ok(lines.join("\n"))
+    }
+
+    fn committee_table(&mut self, table: &Table) -> R<String> {
+        let columns = table
+            .rows
+            .iter()
+            .map(|row| row.cells.iter().map(|cell| cell.colspan).sum::<i64>())
+            .max()
+            .unwrap_or(1)
+            .max(1) as usize;
+        let mut colspec = String::new();
+        if !table.booktabs {
+            colspec.push('|');
+        }
+        for index in 0..columns {
+            if let Some(width) = table
+                .colwidths
+                .get(index)
+                .copied()
+                .flatten()
+                .filter(|width| *width > 0.0)
+            {
+                colspec.push_str(&format!("p{{{:.3}bp}}", width / 12700.0));
+            } else {
+                colspec.push_str(align_letter(
+                    table
+                        .colspec
+                        .get(index)
+                        .map(String::as_str)
+                        .unwrap_or("left"),
+                )?);
+            }
+            if !table.booktabs {
+                colspec.push('|');
+            }
+        }
+        let mut lines = vec![format!(
+            "\\begin{{center}}\n\\begin{{tabular}}{{{colspec}}}"
+        )];
+        if !table.booktabs {
+            lines.push("\\hline".into());
+        }
+        for row in &table.rows {
+            if row.rule_above {
+                lines.push("\\hline".into());
+            }
+            let mut column = 0;
+            let mut cells = Vec::new();
+            for cell in &row.cells {
+                let mut content = self.blocks(&cell.blocks)?;
+                let widths = table
+                    .colwidths
+                    .get(column..column + cell.colspan.max(1) as usize);
+                if let Some(widths) = widths.filter(|widths| {
+                    widths
+                        .iter()
+                        .all(|width| width.is_some_and(|width| width > 0.0))
+                }) {
+                    let width = widths.iter().flatten().sum::<f64>() / 12700.0;
+                    let alignment = match cell.align.as_str() {
+                        "left" => "\\raggedright",
+                        "center" => "\\centering",
+                        "right" => "\\raggedleft",
+                        other => {
+                            return Err(LatexError(format!(
+                                "unsupported committee cell alignment {other:?}"
+                            )))
+                        }
+                    };
+                    content = format!("\\parbox[t]{{{width:.3}bp}}{{{alignment} {content}\\par}}");
+                }
+                if let Some(shade) = nonempty(&cell.shade) {
+                    content = format!("\\cellcolor[HTML]{{{shade}}}{content}");
+                }
+                if cell.rowspan > 1 {
+                    content = format!(
+                        "\\multirow{}{{{}}}{{*}}{{{content}}}",
+                        multirow_position(cell)?,
+                        cell.rowspan
+                    );
+                }
+                if cell.colspan > 1 {
+                    content = format!(
+                        "\\multicolumn{{{}}}{{{}}}{{{content}}}",
+                        cell.colspan,
+                        align_letter(&cell.align)?
+                    );
+                }
+                cells.push(content);
+                column += cell.colspan.max(1) as usize;
+            }
+            lines.push(cells.join(" & ") + " \\\\");
+            let partial = partial_rule_latex(row);
+            if !partial.is_empty() {
+                lines.push(partial);
+            }
+            if !table.booktabs || row.rule_below {
+                lines.push("\\hline".into());
+            }
+        }
+        lines.push("\\end{tabular}\n\\end{center}".into());
+        Ok(lines.join("\n"))
+    }
+
+    fn cell(&mut self, cell: &TableCell, inherited_align: &str, width: Option<f64>) -> R<String> {
+        // Native cell alignment is stored on its paragraph. A center/flush
+        // environment cannot be used in the restricted horizontal mode of an
+        // l/c/r column (or in multirow's natural-width box).
+        let (mut content, alignment) = match cell.blocks.as_slice() {
+            [Block::Paragraph(paragraph)] => {
+                let alignment = paragraph.align.as_deref().unwrap_or(&cell.align);
+                let content = self.inlines(&paragraph.inlines)?;
+                if let Some(width) = width {
+                    let declaration = match alignment {
+                        "left" => "\\raggedright",
+                        "center" => "\\centering",
+                        "right" => "\\raggedleft",
+                        _ => {
+                            return Err(LatexError(format!(
+                                "unsupported table cell alignment {alignment:?}"
+                            )))
+                        }
+                    };
+                    (
+                        format!(
+                            "\\parbox[t]{{{:.3}pt}}{{{declaration} {content}\\par}}",
+                            width * 72.27 / 914400.0
+                        ),
+                        alignment,
+                    )
+                } else {
+                    (content, alignment)
+                }
+            }
+            _ => (self.blocks(&cell.blocks)?, cell.align.as_str()),
+        };
         if let Some(shade) = nonempty(&cell.shade) {
             content = format!("\\cellcolor[HTML]{{{shade}}}{content}");
         }
-        if cell.colspan > 1 {
-            let a = align_letter(&cell.align)?;
-            content = format!("\\multicolumn{{{}}}{{{a}}}{{{content}}}", cell.colspan);
-        }
         if cell.rowspan > 1 {
-            content = format!("\\multirow{{{}}}{{*}}{{{content}}}", cell.rowspan);
+            content = format!(
+                "\\multirow{}{{{}}}{{*}}{{{content}}}",
+                multirow_position(cell)?,
+                cell.rowspan
+            );
+        }
+        if cell.colspan > 1 || (width.is_none() && alignment != inherited_align) {
+            let a = align_letter(alignment)?;
+            content = format!("\\multicolumn{{{}}}{{{a}}}{{{content}}}", cell.colspan);
         }
         Ok(content)
     }
 
     fn figure(&mut self, block: &Figure) -> R<String> {
-        let mut lines = vec!["\\begin{figure}".to_string(), "\\centering".to_string()];
+        let environment = if block.spanning { "figure*" } else { "figure" };
+        let mut lines = vec![
+            format!("\\begin{{{environment}}}"),
+            "\\centering".to_string(),
+        ];
         if let Some(img) = &block.image {
             lines.push(format!("\\includegraphics{{{}}}", img.path));
         }
@@ -553,7 +1316,7 @@ impl LatexWriter {
         if let Some(l) = nonempty(&block.label) {
             lines.push(format!("\\label{{{l}}}"));
         }
-        lines.push("\\end{figure}".into());
+        lines.push(format!("\\end{{{environment}}}"));
         Ok(lines.join("\n"))
     }
 
@@ -573,6 +1336,160 @@ impl LatexWriter {
         lines.push("\\end{algorithmic}".into());
         lines.push("\\end{algorithm}".into());
         Ok(lines.join("\n"))
+    }
+
+    /// A signature tab is a native horizontal boundary, not TeX whitespace.
+    /// Measure the current edited labels and fill to each audited stop, using
+    /// actual rules for the underlined tab spans. Never recreate cached labels.
+    fn class_signature(&mut self, paragraph: &Paragraph, copyright: bool, date: bool) -> R<String> {
+        let stops: &[(i64, bool)] = if !copyright {
+            &[(520, false), (2647, true), (3107, false), (4951, true)]
+        } else if date {
+            &[
+                (720, false),
+                (1300, false),
+                (2980, true),
+                (3980, false),
+                (4700, false),
+                (5280, false),
+                (6960, true),
+            ]
+        } else {
+            &[
+                (1300, false),
+                (2980, true),
+                (3980, false),
+                (5280, false),
+                (6960, true),
+            ]
+        };
+        let tokens = self.class_signature_tokens(&paragraph.inlines, false)?;
+        if tokens.is_empty() {
+            return Ok(String::new());
+        }
+        let tabs: Vec<_> = tokens
+            .iter()
+            .filter_map(|token| match token {
+                ClassSignatureToken::Tab(underline) => Some(*underline),
+                _ => None,
+            })
+            .collect();
+        if tabs.len() != stops.len()
+            || tabs
+                .iter()
+                .zip(stops)
+                .any(|(actual, (_, expected))| actual != expected)
+        {
+            return Err(LatexError(
+                "class-page signature has an unsupported native tab count or underline structure"
+                    .into(),
+            ));
+        }
+        let mut out = String::new();
+        let mut segment = String::new();
+        let mut previous = 0;
+        let mut index = 0;
+        for token in tokens {
+            match token {
+                ClassSignatureToken::Text(text) => segment.push_str(&text),
+                ClassSignatureToken::Tab(_) => {
+                    let (position, underline) = stops[index];
+                    let width = (position - previous) as f64 / 20.0;
+                    let fill = if underline {
+                        "\\rule[-0.3ex]{\\dimen0}{0.4pt}"
+                    } else {
+                        "\\hspace*{\\dimen0}"
+                    };
+                    out.push_str(&format!(
+                        "{{\\setbox0=\\hbox{{{segment}}}\\dimen0={width}bp\\advance\\dimen0 by -\\wd0\\box0\\ifdim\\dimen0>0pt {fill}\\fi}}"
+                    ));
+                    segment.clear();
+                    previous = position;
+                    index += 1;
+                }
+            }
+        }
+        out.push_str(&segment);
+        let environment = match paragraph.align.as_deref() {
+            Some("center") => Some("center"),
+            Some("left") => Some("flushleft"),
+            Some("right") => Some("flushright"),
+            _ => None,
+        };
+        Ok(match environment {
+            Some(environment) => format!("\\begin{{{environment}}}\n{out}\n\\end{{{environment}}}"),
+            None => out,
+        })
+    }
+
+    fn class_signature_tokens(
+        &mut self,
+        inlines: &[Inline],
+        underline: bool,
+    ) -> R<Vec<ClassSignatureToken>> {
+        let mut out = Vec::new();
+        for inline in inlines {
+            if let Inline::Text(text) = inline {
+                for (index, piece) in text.value.split('\t').enumerate() {
+                    if index > 0 {
+                        out.push(ClassSignatureToken::Tab(underline));
+                    }
+                    if !piece.is_empty() {
+                        out.push(ClassSignatureToken::Text(latex_escape(piece)));
+                    }
+                }
+                continue;
+            }
+            let (mut nested, prefix, suffix) = match inline {
+                Inline::Emphasis(emphasis) => (
+                    self.class_signature_tokens(
+                        &emphasis.inlines,
+                        underline || emphasis.kind == "underline",
+                    )?,
+                    format!("\\{}{{", emph_cmd(&emphasis.kind)),
+                    "}".to_string(),
+                ),
+                Inline::FontSize(font) => (
+                    self.class_signature_tokens(&font.inlines, underline)?,
+                    format!(
+                        "{{\\fontsize{{{}bp}}{{\\baselineskip}}\\selectfont ",
+                        font.half_points as f64 / 2.0
+                    ),
+                    "}".to_string(),
+                ),
+                Inline::Colored(color) => {
+                    let prefix = if let Some(background) = &color.bg {
+                        format!("\\colorbox[HTML]{{{background}}}{{")
+                    } else if let Some(foreground) = &color.fg {
+                        format!("\\textcolor[HTML]{{{foreground}}}{{")
+                    } else {
+                        String::new()
+                    };
+                    let suffix = if prefix.is_empty() {
+                        String::new()
+                    } else {
+                        "}".to_string()
+                    };
+                    (
+                        self.class_signature_tokens(&color.inlines, underline)?,
+                        prefix,
+                        suffix,
+                    )
+                }
+                _ => {
+                    return Err(LatexError(
+                        "class-page signature contains unsupported native inline content".into(),
+                    ))
+                }
+            };
+            for token in &mut nested {
+                if let ClassSignatureToken::Text(text) = token {
+                    *text = format!("{prefix}{text}{suffix}");
+                }
+            }
+            out.extend(nested);
+        }
+        Ok(out)
     }
 
     // -- inline -------------------------------------------------------------------
@@ -704,8 +1621,14 @@ fn cite_latex(node: &Cite) -> String {
 
 #[derive(Default)]
 struct Features {
+    backmatter_colors: bool,
+    backmatter_strike: bool,
+    backmatter_highlight: bool,
+    abstract_section: bool,
+    layout_region: bool,
     math: bool,
     graphics: bool,
+    tikz: bool,
     subfig: bool,
     booktabs: bool,
     multirow: bool,
@@ -722,9 +1645,45 @@ struct Features {
 fn scan(blocks: &[Block], feat: &mut Features) {
     for block in blocks {
         match block {
+            Block::ClassPage(page) => {
+                if page.is_backmatter() {
+                    walk::for_each_node(std::slice::from_ref(block), |node| match node {
+                        walk::NodeRef::Inline(Inline::Colored(_)) => feat.backmatter_colors = true,
+                        walk::NodeRef::Inline(Inline::Emphasis(value))
+                            if value.kind == "strike" =>
+                        {
+                            feat.backmatter_strike = true
+                        }
+                        walk::NodeRef::Inline(Inline::Emphasis(value))
+                            if value.kind == "highlight" =>
+                        {
+                            feat.backmatter_highlight = true
+                        }
+                        _ => {}
+                    });
+                }
+                scan_inlines(&page.title, feat);
+                scan(&page.blocks, feat);
+            }
+            Block::AbstractSection(section) => {
+                feat.abstract_section = true;
+                if let Some(title) = &section.title {
+                    scan_inlines(title, feat);
+                }
+                scan(&section.blocks, feat);
+            }
             Block::MathBlock(_) => feat.math = true,
+            Block::EquationGroup(group) => {
+                feat.math = true;
+                scan(&group.blocks, feat);
+            }
+            Block::LayoutRegion(region) => {
+                feat.layout_region = true;
+                scan(&region.blocks, feat);
+            }
             Block::Figure(f) => {
                 feat.graphics = true;
+                feat.tikz |= f.source.contains("\\begin{tikzpicture}");
                 if !f.subfigures.is_empty() {
                     feat.subfig = true;
                 }

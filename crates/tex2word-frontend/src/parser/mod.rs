@@ -6,9 +6,22 @@
 //! into `RawInline`/`RawPassthrough` nodes plus a coverage-report entry --
 //! never an abort.
 
+mod article_abstract;
+mod bibliography;
 mod builder;
+mod chapter_pagination;
+mod char_fonts;
 mod frontmatter;
+mod glossary;
 mod helpers;
+mod siunitx_ranges;
+mod thuthesis_abstract;
+mod thuthesis_acknowledgements;
+mod thuthesis_backmatter;
+mod thuthesis_committee;
+mod thuthesis_committee_tables;
+mod thuthesis_cover;
+mod thuthesis_pages;
 pub mod title_style;
 
 use std::io;
@@ -18,20 +31,34 @@ use tex2word_ir::pyos::{self, Errors};
 use tex2word_ir::pystr;
 use tex2word_ir::{Block, CSLItem, ConversionReport, Dict, Document, Inline};
 use tex2word_latexwalker::{
-    ContextDb, EnvironmentSpec, LatexWalker, MacroSpec, ParsingState, Stop,
+    ArgsParser, ContextDb, EnvironmentSpec, LatexWalker, MacroSpec, ParsingState, Stop,
+    VerbatimKind,
 };
 
 use builder::Builder;
 use helpers::*;
 pub use helpers::{split_document, today_text};
 
-use crate::macros::{collect_macros, expand, expand_macros_known, local_package_sources};
-use crate::preprocess::{normalize_spacing_and_icons, preprocess, replace_inline_tikz};
+use crate::macros::{
+    collect_macros, expand, expand_macros_known, local_package_sources, protect_literal_regions,
+    restore_literal_regions,
+};
+use crate::preprocess::{
+    normalize_spacing_and_icons, preprocess_with_conditionals, replace_inline_tikz,
+};
 
 /// The `tex2word` category's macro specs, in Python's order (generated from
 /// `_build_context`, after its duplicates collapse).
 const CONTEXT_MACROS: &[(&str, &str)] = &[
+    (crate::heading_layout::MARKER, "{"),
     ("texTwoWordDrawingSource", "{"),
+    ("texTwoWordCommitteeSource", "{"),
+    ("texTwoWordBackmatterSource", "{"),
+    (crate::conditionals::CONDITIONAL_SOURCE_MACRO, "{"),
+    ("linebreak", "["),
+    ("nolinebreak", "["),
+    ("MakeShortVerb", "*{"),
+    ("DeleteShortVerb", "{"),
     ("section", "*[{"),
     ("subsection", "*[{"),
     ("subsubsection", "*[{"),
@@ -41,6 +68,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("part", "*[{"),
     ("caption", "*[{"),
     ("captionof", "*{[{"),
+    ("Description", "[{"),
     ("AddToShipoutPicture", "*{"),
     ("newcounter", "{["),
     ("addtocounter", "{{"),
@@ -58,7 +86,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("url", "{"),
     ("hyperref", "[{"),
     ("multicolumn", "{{{"),
-    ("multirow", "{{{"),
+    ("multirow", "[{[{[{"),
     ("citep", "[[{"),
     ("citet", "[[{"),
     ("Citep", "[[{"),
@@ -121,6 +149,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("footnotetext", "[{"),
     ("nicefrac", "{{"),
     ("sfrac", "{{"),
+    ("sisetup", "{"),
     ("numrange", "[{{"),
     ("SIrange", "[{{{"),
     ("qtyrange", "[{{{"),
@@ -131,7 +160,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("tnote", "{"),
     ("subref", "*{"),
     ("twlistingcaption", "{{{"),
-    ("twinputlisting", "{{"),
+    ("twinputlisting", "[{{"),
     ("IEEEauthorrefmark", "{"),
     ("IEEEauthorblockN", "{"),
     ("IEEEauthorblockA", "{"),
@@ -143,6 +172,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("bibliographystyle", "{"),
     ("addbibresource", "[{"),
     ("printbibliography", "["),
+    ("putbib", "["),
     ("setitemize", "{"),
     ("setenumerate", "{"),
     ("hyphenation", "{"),
@@ -193,6 +223,7 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("qty", "[{{"),
     ("newacronym", "[{{{"),
     ("newglossaryentry", "{{"),
+    ("newterm", "[{"),
     ("nocite", "{"),
     ("lstinline", "[{"),
     ("mintinline", "[{{"),
@@ -325,6 +356,9 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("Acrfullpl", "[{"),
     ("glsentryshort", "[{"),
     ("glsentrylong", "[{"),
+    ("glsentrytext", "{"),
+    ("glsentryname", "{"),
+    ("glsentryplural", "{"),
     ("ac", "{"),
     ("Ac", "{"),
     ("acp", "{"),
@@ -355,10 +389,12 @@ const CONTEXT_MACROS: &[(&str, &str)] = &[
     ("hspace", "*{"),
     ("subfloat", "[{"),
     ("subfigure", "[{"),
+    ("subcaptionbox", "*[{[[{"),
 ];
 
 /// The environment specs after the theorem-like ones (generated likewise).
 const CONTEXT_ENVS: &[(&str, &str)] = &[
+    ("bibunit", "["),
     ("subfigure", "[{"),
     ("subtable", "[{"),
     ("minipage", "[[[{"),
@@ -375,6 +411,9 @@ const CONTEXT_ENVS: &[(&str, &str)] = &[
     ("longtable", "[{"),
     ("wrapfigure", "[{{"),
     ("wraptable", "[{{"),
+    ("marginfigure", "["),
+    ("teaserfigure", ""),
+    ("margintable", "["),
     ("mdframed", "["),
     ("tcolorbox", "["),
     ("tcbraster", "["),
@@ -395,10 +434,18 @@ pub fn build_context(
     extra_env_specs: &[(String, String)],
 ) -> ContextDb {
     let mut ctx = ContextDb::default_db();
-    let macros: Vec<MacroSpec> = CONTEXT_MACROS
+    let mut macros: Vec<MacroSpec> = CONTEXT_MACROS
         .iter()
         .map(|&(name, spec)| MacroSpec::new(name.to_string(), spec))
         .collect();
+    macros.push(MacroSpec {
+        macroname: "Verb".into(),
+        args_parser: ArgsParser::Verbatim(VerbatimKind::VerbMacro),
+    });
+    macros.push(MacroSpec {
+        macroname: "char".into(),
+        args_parser: ArgsParser::StaticChar,
+    });
     let e = |name: &str, spec: &str| EnvironmentSpec::new(name.to_string(), spec.to_string());
     let mut envs: Vec<EnvironmentSpec> = Vec::new();
     for (name, _) in THEOREM_ENVS {
@@ -450,6 +497,31 @@ fn preamble_teaser_blocks(
                 .into_iter()
                 .filter(|b| !is_blank_paragraph(b)),
         );
+    }
+    out
+}
+
+/// Conditional source islands in the preamble are not metadata calls, so
+/// retain them before the body without evaluating either branch. Macro
+/// arguments are handled by their own consumers (for example a title), and
+/// must not also be copied here.
+fn preamble_conditional_blocks(
+    preamble: &str,
+    ctx: &Arc<ContextDb>,
+    builder: &mut Builder,
+) -> Vec<Block> {
+    fn collect(nodes: &[tex2word_latexwalker::Node], builder: &mut Builder, out: &mut Vec<Block>) {
+        for node in nodes {
+            if node.macroname() == Some(crate::conditionals::CONDITIONAL_SOURCE_MACRO) {
+                out.extend(builder.blocks(std::slice::from_ref(node)));
+            } else if let tex2word_latexwalker::NodeKind::Group { nodelist, .. } = &node.kind {
+                collect(nodelist, builder, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(nodes) = walk(preamble, ctx) {
+        collect(&nodes, builder, &mut out);
     }
     out
 }
@@ -579,6 +651,13 @@ fn collect_bib_resources(preamble: &str, builder: &mut Builder) {
 /// Pick up the citation style from the biblatex/natbib package options when
 /// no `\bibliographystyle` set it.
 fn detect_bib_style(preamble: &str, builder: &mut Builder) {
+    if !builder.bibstyle_set {
+        let declarations = tex2word_ir::re::Regex::new(r"\\bibliographystyle\s*\{([^}]*)\}");
+        if let Some(declaration) = declarations.find_iter(preamble).last() {
+            builder.bib_style = declaration.group_str(1).trim().to_string();
+            builder.bibstyle_set = true;
+        }
+    }
     if builder.bibstyle_set {
         // natbib's `numbers` option makes citations numeric whatever the
         // (natbib-compatible) .bst, e.g. [numbers]{natbib} + plainnat
@@ -636,7 +715,7 @@ fn load_bbl(base_dir: &str) -> io::Result<Dict<CSLItem>> {
     match std::fs::read(&bbls[0]) {
         Ok(bytes) => {
             let text = pyos::universal_newlines(&pyos::decode_utf8(&bytes, Errors::Strict)?);
-            Ok(tex2word_bib::bbl::parse_bbl(&text))
+            Ok(tex2word_bib::bbl::parse_bbl_with_formatting(&text))
         }
         Err(_) => Ok(Dict::new()), // OSError -> no .bbl
     }
@@ -648,6 +727,9 @@ fn resolve_bibliography(
     base_dir: &str,
     csl_path: Option<&str>,
 ) -> io::Result<()> {
+    if !builder.bib_scopes.is_empty() {
+        return bibliography::resolve_scopes(doc, builder, base_dir, csl_path);
+    }
     let style = builder.bib_style.clone();
     let nocite = builder.nocite_keys.clone();
 
@@ -658,10 +740,19 @@ fn resolve_bibliography(
         load_bbl(base_dir)?
     };
     if !bbl_items.is_empty() {
+        bibliography::hydrate_formatted(&mut bbl_items, builder);
         for (k, v) in builder.thebib_items.iter() {
             bbl_items.insert(k.clone(), v.clone());
         }
-        let bstyle = tex2word_bib::bbl::bbl_style(&bbl_items);
+        let bstyle = bibliography::selected_style(
+            &bbl_items,
+            &style,
+            builder.bibstyle_set || matches!(style.as_str(), "numeric" | "author-year"),
+            true,
+        );
+        if bstyle == "numeric" {
+            bibliography::numeric_metadata(&mut bbl_items, None);
+        }
         tex2word_bib::render::resolve_citations(
             doc,
             &bbl_items,
@@ -754,6 +845,7 @@ const KNOWN_COMMANDS: &[&str] = &[
     "CrossBold",
     "DH",
     "DJ",
+    "Description",
     "Envelope",
     "FloatBarrier",
     "HandLeft",
@@ -1096,7 +1188,36 @@ const KNOWN_COMMANDS: &[&str] = &[
 ];
 
 fn known_commands() -> std::collections::HashSet<String> {
-    KNOWN_COMMANDS.iter().map(|s| s.to_string()).collect()
+    KNOWN_COMMANDS
+        .iter()
+        .copied()
+        .chain([
+            "sisetup",
+            crate::heading_layout::MARKER,
+            thuthesis_committee::SOURCE_MACRO,
+            thuthesis_backmatter::SOURCE_MACRO,
+            crate::conditionals::CONDITIONAL_SOURCE_MACRO,
+        ])
+        .map(str::to_string)
+        .collect()
+}
+
+fn veto_unproven_committee_audit(
+    committee: &mut thuthesis_committee::Prepared,
+    audit_source: &str,
+    base_dir: &str,
+    is_thuthesis: bool,
+) {
+    if committee.native_context
+        && !thuthesis_committee::prepare(audit_source, base_dir, is_thuthesis).native_context
+    {
+        committee.native_context = false;
+        for call in committee.calls.values_mut() {
+            if call.title.is_ok() {
+                call.title = Err("an unproven conditional may override committee semantics; retaining the complete original environment".into());
+            }
+        }
+    }
 }
 
 /// Bind each drawing figure to its TeX source before macro expansion. Local
@@ -1104,7 +1225,12 @@ fn known_commands() -> std::collections::HashSet<String> {
 /// expansion can otherwise erase them. An explicit marker keeps the binding
 /// intact even when intervening figures are removed or generated by macros.
 fn preserve_drawing_sources(source: &str) -> (String, std::collections::HashMap<String, String>) {
-    let begin = tex2word_ir::re::Regex::new(r"\\begin\{(figure\*?|wrapfigure\*?)\}");
+    // Source-code examples can contain complete drawing figures. They must
+    // never acquire a drawing-source marker or change their literal bytes.
+    let (source, literals) = protect_literal_regions(source);
+    let source = source.as_str();
+    let begin =
+        tex2word_ir::re::Regex::new(r"\\begin\{(figure\*?|wrapfigure\*?|marginfigure\*?)\}");
     let mut sources = std::collections::HashMap::new();
     let mut out = String::new();
     let mut pos = 0;
@@ -1125,7 +1251,10 @@ fn preserve_drawing_sources(source: &str) -> (String, std::collections::HashMap<
         pos = stop;
     }
     out.push_str(&source[pos..]);
-    (out, sources)
+    for source in sources.values_mut() {
+        *source = restore_literal_regions(std::mem::take(source), &literals);
+    }
+    (restore_literal_regions(out, &literals), sources)
 }
 
 /// Parse LaTeX `source` into an IR [`Document`] plus its conversion report.
@@ -1137,19 +1266,133 @@ pub fn parse_document(
     base_dir: &str,
     csl_path: Option<&str>,
 ) -> io::Result<(Document, ConversionReport)> {
-    let report = ConversionReport::new();
-    let preprocessed = preprocess(source, base_dir)?;
+    parse_document_with_heading_owners(source, base_dir, csl_path, &[])
+}
+
+/// Convert a source annotated by the validated layout input. Only these opaque
+/// IDs may acquire an IR owner; ordinary sources cannot forge marker ownership.
+pub fn parse_document_with_heading_owners(
+    source: &str,
+    base_dir: &str,
+    csl_path: Option<&str>,
+    heading_owners: &[String],
+) -> io::Result<(Document, ConversionReport)> {
+    let mut report = ConversionReport::new();
+    let prepared = preprocess_with_conditionals(source, base_dir)?;
+    let mut conditional_sources = prepared.conditional_sources;
+    let unproven_external_definitions = prepared.unproven_external_definitions;
+    let preprocessed = prepared.source;
     let (preprocessed, drawing_sources) = preserve_drawing_sources(&preprocessed);
     let (preprocessed, input_listings) = crate::input_listings::extract(&preprocessed, base_dir);
-    let expanded = replace_inline_tikz(&expand_macros_known(
-        &preprocessed,
-        base_dir,
-        &known_commands(),
-    ));
+    // Restored source is for negative proof checks only. Neither arm of an
+    // unknown conditional may enter macro expansion or native-content parsing.
+    let audit_preprocessed =
+        crate::conditionals::restore_conditional_sources(&preprocessed, &conditional_sources);
+    let mut abstract_semantics = DOCCLASS_RE
+        .search(&preprocessed)
+        .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
+        .map(|_| thuthesis_abstract::inspect(&audit_preprocessed, base_dir));
+    let mut class_pages = DOCCLASS_RE
+        .search(&preprocessed)
+        .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
+        .map(|_| thuthesis_pages::inspect(&audit_preprocessed, base_dir));
+    let mut covers = DOCCLASS_RE
+        .search(&preprocessed)
+        .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
+        .map(|_| thuthesis_cover::inspect(&audit_preprocessed, base_dir));
+    let mut chapter_semantics = chapter_pagination::inspect(&audit_preprocessed, base_dir);
+    let mut chapter_heading_style =
+        chapter_pagination::inspect_heading_style(&audit_preprocessed, base_dir);
+    let mut contents_semantics = abstract_semantics
+        .as_ref()
+        .map(|_| thuthesis_abstract::inspect_contents(&audit_preprocessed, base_dir));
+    let mut list_semantics = DOCCLASS_RE
+        .search(&preprocessed)
+        .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
+        .map(|_| thuthesis_abstract::inspect_lists(&audit_preprocessed, base_dir));
+    let mut known = known_commands();
+    if DOCCLASS_RE
+        .search(&preprocessed)
+        .is_some_and(|m| frontmatter::is_cas_class(pystr::strip(m.group_str(1))))
+    {
+        known.extend(
+            frontmatter::CAS_COMMANDS
+                .iter()
+                .map(|(name, _)| name.to_string()),
+        );
+    }
+    let is_thuthesis = DOCCLASS_RE
+        .search(&preprocessed)
+        .is_some_and(|m| pystr::strip(m.group_str(1)) == "thuthesis");
+    if is_thuthesis {
+        known.insert("thusetup".into());
+    }
+    let mut backmatter = thuthesis_backmatter::prepare(&preprocessed, base_dir, is_thuthesis);
+    if audit_preprocessed != preprocessed {
+        thuthesis_backmatter::recheck(&mut backmatter, &audit_preprocessed, base_dir);
+    }
+    let mut committee = thuthesis_committee::prepare(&backmatter.source, base_dir, is_thuthesis);
+    if audit_preprocessed != preprocessed {
+        veto_unproven_committee_audit(&mut committee, &audit_preprocessed, base_dir, is_thuthesis);
+    }
+    let expanded = expand_macros_known(&committee.source, base_dir, &known);
+    let expanded = crate::conditionals::isolate_definition_queries(
+        &expanded,
+        &mut conditional_sources,
+        unproven_external_definitions,
+    );
+    let expanded = replace_inline_tikz(&expanded);
+    let (expanded, thuthesis_math_style_unknown) =
+        crate::conditionals::resolve_thuthesis_math_style(&audit_preprocessed, &expanded, base_dir);
+    if thuthesis_math_style_unknown {
+        report.warn(
+            "thuthesis-math-style",
+            "cannot prove thuthesis math-style at differential-operator use time; preserving raw conditionals",
+        );
+    }
     // \newcounter values: \arabic{c}, \thec, ...
     let expanded = crate::counters::resolve_counters(&expanded);
     // after expansion, so macro-generated \vskip/\faX are cleaned up too
     let expanded = normalize_spacing_and_icons(&expanded);
+    let expanded = crate::conditionals::isolate_definition_queries(
+        &expanded,
+        &mut conditional_sources,
+        unproven_external_definitions,
+    );
+    let audit_expanded =
+        crate::conditionals::restore_conditional_sources(&expanded, &conditional_sources);
+    thuthesis_backmatter::recheck(&mut backmatter, &audit_expanded, base_dir);
+    if audit_expanded != expanded {
+        // Expansion may have generated another source island. These checks
+        // can only veto an earlier proof, never establish one from both arms.
+        abstract_semantics = abstract_semantics.map(|proof| {
+            proof.and_then(|()| thuthesis_abstract::inspect(&audit_expanded, base_dir))
+        });
+        class_pages = class_pages.map(|proof| {
+            proof.and_then(|pages| {
+                thuthesis_pages::inspect(&audit_expanded, base_dir).map(|_| pages)
+            })
+        });
+        covers = covers.map(|proof| {
+            proof.and_then(|cover| {
+                thuthesis_cover::inspect(&audit_expanded, base_dir).map(|_| cover)
+            })
+        });
+        chapter_semantics = chapter_semantics.and_then(|parity| {
+            chapter_pagination::inspect(&audit_expanded, base_dir).map(|_| parity)
+        });
+        chapter_heading_style = chapter_heading_style.and_then(|style| {
+            chapter_pagination::inspect_heading_style(&audit_expanded, base_dir).map(|_| style)
+        });
+        contents_semantics = contents_semantics.map(|proof| {
+            proof.and_then(|()| thuthesis_abstract::inspect_contents(&audit_expanded, base_dir))
+        });
+        list_semantics = list_semantics.map(|proof| {
+            proof.and_then(|()| thuthesis_abstract::inspect_lists(&audit_expanded, base_dir))
+        });
+    }
+    let expanded =
+        crate::conditionals::materialize_conditional_sources(&expanded, &mut conditional_sources);
     let (body, preamble) = split_document(&expanded);
     // \newtheorem declarations may live in a \usepackage'd local .sty
     let theorem_src = format!("{expanded}\n{}", local_package_sources(source, base_dir));
@@ -1160,17 +1403,67 @@ pub fn parse_document(
         .iter()
         .map(|(n, e)| (n.clone(), tcb_argspec(e)))
         .collect();
-    let ctx = Arc::new(build_context(&theorem_names, &tcb_specs));
+    let doc_class = DOCCLASS_RE.search(&expanded).map_or_else(
+        || "article".to_string(),
+        |m| pystr::strip(m.group_str(1)).to_string(),
+    );
+    let mut ctx = build_context(&theorem_names, &tcb_specs);
+    if backmatter.native_context || !backmatter.calls.is_empty() {
+        ctx.add_context_category(
+            "audited-thuthesis-backmatter",
+            [],
+            [EnvironmentSpec::new(thuthesis_backmatter::NATIVE_ENV, "[")],
+            [],
+            true,
+        );
+    }
+    if committee.native_context || !committee.calls.is_empty() {
+        ctx.add_context_category(
+            "audited-thuthesis-committee",
+            [],
+            [EnvironmentSpec::new("committee", "[")],
+            [],
+            true,
+        );
+    }
+    frontmatter::configure_context(&mut ctx, &doc_class);
+    let ctx = Arc::new(ctx);
     let walker = LatexWalker::new(body, ctx.clone());
     let (nodes, _, _) = walker
         .get_latex_nodes(0, &Stop::default(), &ParsingState::default())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
 
     let mut builder = Builder::new(report);
+    builder.heading_owners = heading_owners.iter().cloned().collect();
+    builder.article_twocolumn_abstract = article_abstract::proves_stock_two_column_article(
+        &preprocessed,
+        &audit_preprocessed,
+        &expanded,
+        base_dir,
+    );
+    builder.article_columns = if builder.article_twocolumn_abstract {
+        2
+    } else {
+        1
+    };
+    builder.char_default_fonts =
+        char_fonts::default_typewriter(&preprocessed, &expanded, base_dir, &doc_class);
+    builder.units_quantity_syntax = uses_units_package(&preprocessed, base_dir);
+    builder.siunitx_ranges = siunitx_ranges::RangeState::from_source(
+        &audit_preprocessed,
+        &audit_expanded,
+        &preamble,
+        base_dir,
+        &doc_class,
+        ctx.clone(),
+    );
     let title_style = title_style::from_source(source, base_dir);
     builder.title_style = title_style.clone();
     builder.drawing_sources = drawing_sources;
+    builder.conditional_sources = conditional_sources;
     builder.input_listings = input_listings;
+    builder.thuthesis_committee_calls = committee.calls;
+    builder.thuthesis_backmatter_calls = backmatter.calls;
     builder.ctx = Some(ctx.clone());
     for (k, v) in custom_theorems.iter() {
         builder.theorem_envs.insert(k.clone(), v.clone());
@@ -1185,10 +1478,102 @@ pub fn parse_document(
     let styled: Vec<String> = builder.box_styles.keys().cloned().collect();
     builder.box_envs.extend(styled);
     builder.book_mode = is_book_class(&expanded);
-    builder.doc_class = DOCCLASS_RE.search(&expanded).map_or_else(
-        || "article".to_string(),
-        |m| pystr::strip(m.group_str(1)).to_string(),
-    );
+    builder.doc_class = doc_class;
+    if let Some(proof) = covers {
+        match proof {
+            Ok(cover) => builder.thuthesis_cover = Some(cover),
+            Err(reason) => builder.thuthesis_cover_warning = Some(reason),
+        }
+    }
+    if let Some(proof) = class_pages {
+        match proof {
+            Ok(pages) => builder.thuthesis_pages = Some(pages),
+            Err(reason) => {
+                if thuthesis_pages::source_has_pages(&preprocessed) {
+                    builder.report.warn(
+                        "thuthesis-class-page",
+                        format!("{reason}; class-generated pages remain unproven"),
+                    );
+                }
+                builder.thuthesis_pages_warning = Some(reason);
+            }
+        }
+    }
+    builder.chapter_page_break_before = chapter_semantics.is_ok();
+    builder.chapter_heading_style = chapter_heading_style.as_ref().ok().copied();
+    if chapter_pagination::source_has_chapter(&preprocessed) {
+        if let Err(reason) = chapter_heading_style {
+            builder.report.warn("chapter-heading-style", format!("{reason}; keeping the source title as a native heading without synthesizing its chapter label or layout"));
+        }
+    }
+    let chapter_warning = match chapter_semantics {
+        Ok(true) => Some("native chapter page starts are preserved; right-page placement and parity-dependent blank pages are not implemented".to_string()),
+        Ok(false) => None,
+        Err(reason) => Some(format!("{reason}; preserving chapter content without guessing pagination")),
+    };
+    if chapter_pagination::source_has_chapter(&preprocessed) {
+        if let Some(warning) = chapter_warning {
+            builder.report.warn("chapter-pagination", warning);
+        }
+    } else {
+        builder.chapter_pagination_warning = chapter_warning;
+    }
+    if let Some(proof) = contents_semantics {
+        let proof = proof.and_then(|()| {
+            if thuthesis_abstract::expanded_contents_override(&expanded) {
+                Err(
+                    "macro-generated survey/translation may locally change contents to a section"
+                        .to_string(),
+                )
+            } else {
+                Ok(())
+            }
+        });
+        builder.contents_page_break_before = proof.as_ref().ok().map(|()| true);
+        let warning = proof
+            .err()
+            .map(|reason| format!("{reason}; preserving contents without guessing pagination"));
+        if thuthesis_abstract::source_has_contents(&preprocessed) {
+            if let Some(warning) = warning {
+                builder.report.warn("toc-pagination", warning);
+            }
+        } else {
+            builder.contents_pagination_warning = warning;
+        }
+    }
+    if let Some(proof) = list_semantics {
+        builder.list_page_break_before = proof.as_ref().ok().map(|()| true);
+        let warning = proof.err().map(|reason| {
+            format!("{reason}; preserving figure/table lists without guessing pagination")
+        });
+        if thuthesis_abstract::source_has_lists(&preprocessed)
+            || thuthesis_abstract::source_has_lists(&expanded)
+        {
+            if let Some(warning) = warning {
+                builder.report.warn("toc-pagination", warning);
+            }
+        } else {
+            builder.list_pagination_warning = warning;
+        }
+    }
+    if let Some(proof) = abstract_semantics {
+        let proof = proof.and_then(|()| {
+            if thuthesis_abstract::expanded_translation(&expanded) {
+                Err(
+                    "macro-generated translation may locally change abstract to a section"
+                        .to_string(),
+                )
+            } else {
+                Ok(())
+            }
+        });
+        builder.thuthesis_abstract_semantics = proof.is_ok();
+        builder.thuthesis_abstract_warning = proof.err();
+    }
+    bibliography::configure(&preprocessed, base_dir, &mut builder);
+    if frontmatter::is_cas_class(&builder.doc_class) {
+        frontmatter::seed_cas_named_marks(&mut builder.cas_frontmatter, &expanded);
+    }
     if matches!(builder.doc_class.as_str(), "letter" | "moderncv") {
         // sender address / signature / CV contact lines live in the preamble
         fill_meta_from_preamble_calls(
@@ -1213,10 +1598,12 @@ pub fn parse_document(
     collect_subjclass_names(source, &mut builder.subjclass_names); // before \@namedef is expanded
     collect_color_defs(&expanded, &mut builder.colors); // \definecolor/\colorlet
     collect_acronyms(&expanded, &mut builder.acronyms); // \newacronym
-    collect_glossary_entries(&expanded, &mut builder.glossary); // \newglossaryentry
-                                                                // A class-level teaser figure declared in the preamble leads the body
-    let mut blocks = preamble_teaser_blocks(&preamble, &ctx, &mut builder);
-    blocks.extend(builder.blocks(&nodes));
+    builder.glossary = glossary::Glossary::from_source(&expanded);
+    // A class-level teaser figure declared in the preamble leads the body
+    let mut blocks = preamble_conditional_blocks(&preamble, &ctx, &mut builder);
+    blocks.extend(preamble_teaser_blocks(&preamble, &ctx, &mut builder));
+    let body_blocks = builder.blocks(&nodes);
+    blocks.extend(builder.flush_root_spanning_floats(body_blocks));
 
     // (Python fills `doc.meta`, which is `builder.meta`: fill it in place)
     fill_meta_from_preamble(&preamble, &ctx, &mut builder);
@@ -1247,6 +1634,7 @@ pub fn parse_document(
                     kind: "bold".into(),
                 })],
                 align: Some("center".into()),
+                indent: None,
             }),
         );
     }
@@ -1278,7 +1666,12 @@ fn title_uses_default_date(source: &str, base_dir: &str) -> bool {
     let definitions = format!("{}\n{source}", local_package_sources(source, base_dir));
     let (macros, _) = collect_macros(&definitions);
     let Some(title) = macros.get("@maketitle").or_else(|| macros.get("maketitle")) else {
-        return true;
+        // IEEEtran's built-in title does not inherit article's default
+        // date. An explicit local title definition below remains authoritative.
+        return !DOCCLASS_RE.search(source).is_some_and(|m| {
+            let class = pystr::strip(m.group_str(1));
+            class == "IEEEtran" || frontmatter::is_cas_class(class)
+        });
     };
     title.body.contains("\\@date") || title.body.contains("\\today")
 }

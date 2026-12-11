@@ -66,7 +66,7 @@ pub fn convert_file_fidelity(
 ) -> Result<(String, ConversionResult, FidelityReport), Error> {
     use tex2word_ir::pyos;
 
-    let source = pyos::read_text(input_path, pyos::Errors::Strict)?;
+    let source = pyos::read_tex_source(input_path, pyos::Errors::Strict)?;
     let base_dir = pyos::dirname(&pyos::abspath(input_path));
     let jobname = std::path::Path::new(input_path)
         .file_stem()
@@ -90,7 +90,7 @@ pub fn convert_file_positioned(
 ) -> Result<(String, ConversionResult, PositionedReport), Error> {
     use tex2word_ir::pyos;
 
-    let source = pyos::read_text(input_path, pyos::Errors::Strict)?;
+    let source = pyos::read_tex_source(input_path, pyos::Errors::Strict)?;
     let base_dir = pyos::dirname(&pyos::abspath(input_path));
     let jobname = std::path::Path::new(input_path)
         .file_stem()

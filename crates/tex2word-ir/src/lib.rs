@@ -2,10 +2,12 @@
 //!
 //! The IR is the contract between the front-end (LaTeX parsing) and the
 //! back-ends (OOXML generation): a typed, format-neutral document tree. It is a
-//! one-to-one port of the Python reference's `ir.py` — same node types, same
-//! fields, same defaults and the same JSON form — so a document serialised by
-//! either implementation (for instance into a `.docx` round-trip manifest)
-//! deserialises in the other.
+//! port of the Python reference's `ir.py`, with the original node types,
+//! fields, defaults and JSON forms retained. `LayoutRegion` is an explicit
+//! Rust extension for scoped layout; `ColumnChange` is its persistent body
+//! counterpart. Consumers predating those nodes may reject such manifests
+//! rather than silently flattening their layout requests. Existing nodes and
+//! manifests without these extensions retain their original JSON forms.
 //!
 //! The crate also hosts the pieces every other crate needs:
 //!

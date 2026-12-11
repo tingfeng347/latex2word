@@ -32,6 +32,7 @@ fn tikz_paper_fixture() {
 
     // nothing degraded to raw LaTeX: \path, \typeout, \onecolumn, ...
     assert!(!ir.contains("RawInline"), "{ir}");
+    assert!(!ir.contains("RawPassthrough"), "{ir}");
     // \protect\input in captions inlines the file's text, not \protectText
     assert!(
         ir.contains("Pipeline overview. Each stage is one crate"),
@@ -50,17 +51,124 @@ fn tikz_paper_fixture() {
     assert!(xml.contains("generated/results_raw.json"));
     // natbib [numbers] beats plainnat's author-year default
     assert!(xml.contains("[1]"), "numeric citations expected");
+    let root = fromstring(xml.as_bytes()).unwrap();
+    // The queued spanning-float boundary and trailing one-column section each
+    // need a native nextPage; the explicit clearpage still targets References.
+    assert_eq!(root.iter(Some(&qn("w:pageBreakBefore"))).len(), 1, "{xml}");
+    let is_next_page = |section: &tex2word_ooxml::Element| {
+        section
+            .find(&qn("w:type"))
+            .and_then(|kind| kind.get(&qn("w:val")))
+            == Some("nextPage")
+    };
+    let next_page_sections: Vec<_> = root
+        .iter(Some(&qn("w:sectPr")))
+        .into_iter()
+        .filter(|section| is_next_page(section))
+        .collect();
+    assert_eq!(next_page_sections.len(), 2, "{xml}");
+    let paragraph_next_page_sections = root
+        .iter(Some(&qn("w:pPr")))
+        .iter()
+        .filter_map(|properties| properties.find(&qn("w:sectPr")))
+        .filter(|section| {
+            section
+                .find(&qn("w:type"))
+                .and_then(|kind| kind.get(&qn("w:val")))
+                == Some("nextPage")
+        })
+        .count();
+    assert_eq!(paragraph_next_page_sections, 1, "{xml}");
+    let body_next_page_sections = root
+        .find(&qn("w:body"))
+        .unwrap()
+        .findall(&qn("w:sectPr"))
+        .into_iter()
+        .filter(|section| is_next_page(section))
+        .count();
+    assert_eq!(body_next_page_sections, 1, "{xml}");
+    let recovered = tex2word_frontend::docx_reader::read_docx(&r.docx, None).unwrap();
+    assert_eq!(recovered.blocks.iter().filter(|block| matches!(block, tex2word_ir::Block::PageBreak(page) if page.kind == "clearpage")).count(), 2);
+    assert!(recovered.blocks.iter().any(
+        |block| matches!(block, tex2word_ir::Block::ColumnChange(change) if change.columns == 1)
+    ));
+    assert_eq!(
+        root.iter(Some(&qn("w:br")))
+            .into_iter()
+            .filter(|node| node.get(&qn("w:type")) == Some("page"))
+            .count(),
+        0
+    );
 
     let rendered = tikz_tools();
     let w = warnings(&r);
+    let (placements, w): (Vec<_>, Vec<_>) = w
+        .into_iter()
+        .partition(|message| message.starts_with("float-placement: "));
+    let placement_warning = |environment: &str| {
+        let handling = if environment == "table" {
+            "a root-flow table[t] request is retained and scheduled only as the first table in a titled two-column document with an abstract and non-section-relative table numbering; other float queue placement is not evaluated"
+        } else if environment.ends_with('*') {
+            "document-body spanning floats are deferred in source order only when a later root-flow clearpage exists; otherwise they retain source order; exact [t]/[b] placement and nested float scheduling are not evaluated"
+        } else {
+            "placement degraded to source-order body content; TeX float position selection and queue scheduling are not evaluated"
+        };
+        format!("float-placement: {environment}[t]: {handling}")
+    };
+    assert_eq!(
+        placements,
+        [
+            placement_warning("figure*"),
+            placement_warning("table"),
+            placement_warning("figure*")
+        ]
+    );
+    // Both source clearpage commands retain native pagination and disclose the
+    // bounded root-flow spanning-float queue policy.
+    let (clearpage, other_warnings): (Vec<_>, Vec<_>) = w
+        .iter()
+        .map(String::as_str)
+        .partition(|message| message.starts_with("clearpage: "));
+    let clearpage_warning = "clearpage: native page break retained; root-flow spanning figures and tables are queued for explicit clearpage, while other TeX float scheduling is not evaluated";
+    assert_eq!(clearpage, [clearpage_warning, clearpage_warning], "{w:#?}");
     if rendered {
         // every reference resolves (incl. the second \label of a heading)
-        // and both figures render: 1 + 2 stacked pictures, none wider than
+        // and both figures render: the two stacked pictures retain their
+        // shared paragraph/vspace layout in one drawing; none wider than
         // the text width selected by the fixture's explicit geometry.
-        assert!(w.is_empty(), "{w:#?}");
-        assert_eq!(media.len(), 3, "{media:?}");
-        assert_eq!(widths.len(), 3);
-        let root = fromstring(xml.as_bytes()).unwrap();
+        assert!(other_warnings.is_empty(), "{w:#?}");
+        assert!(
+            media.is_empty(),
+            "supported TikZ figures should remain native editable DrawingML: {media:?}"
+        );
+        assert!(
+            xml.contains("<wps:wsp>") && xml.contains("<w:txbxContent>"),
+            "TikZ figures should contain editable DrawingML shapes and text"
+        );
+        let unique_ids = |name: &str| {
+            let mut ids = root
+                .iter(Some(&qn(name)))
+                .iter()
+                .filter_map(|element| element.get(&qn("id")).map(str::to_owned))
+                .collect::<Vec<_>>();
+            let count = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), count, "duplicate {name} IDs in document.xml");
+        };
+        unique_ids("wp:docPr");
+        let mut shape_ids = root
+            .iter(Some(
+                "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}cNvPr",
+            ))
+            .iter()
+            .filter_map(|element| element.get(&qn("id")).map(str::to_owned))
+            .collect::<Vec<_>>();
+        let shape_id_count = shape_ids.len();
+        shape_ids.sort();
+        shape_ids.dedup();
+        assert_eq!(shape_ids.len(), shape_id_count, "duplicate WPS shape IDs");
+        assert_eq!(widths.len(), 2);
         let section = root.iter(Some(&qn("w:sectPr")))[0];
         let size = section.find(&qn("w:pgSz")).unwrap();
         let margins = section.find(&qn("w:pgMar")).unwrap();
@@ -76,14 +184,16 @@ fn tikz_paper_fixture() {
             "{widths:?}"
         );
     } else {
-        // graceful degradation: only the TikZ notes, never a dropped ref
+        // Apart from the explicit float/clearpage notes, only TikZ may degrade.
         assert!(media.is_empty(), "{media:?}");
         assert!(
-            w.iter().all(|m| m.starts_with("figure: ")),
+            other_warnings.iter().all(|m| m.starts_with("figure: ")),
             "unexpected warnings: {w:#?}"
         );
         assert!(
-            w.iter().any(|m| m.contains("TikZ figure not rendered")),
+            other_warnings
+                .iter()
+                .any(|m| m.contains("TikZ figure not rendered")),
             "{w:#?}"
         );
     }
@@ -102,6 +212,13 @@ fn arxiv_2610_32813() {
     assert!(!ir.contains("RawInline"), "raw LaTeX left in the IR");
     let (media, _, _) = package_parts(&r.docx);
     let w = warnings(&r);
+    let w: Vec<_> = w.into_iter().filter(|message| {
+        if message.starts_with("float-placement: ") {
+            assert!(message.ends_with("placement degraded to source-order body content; TeX float position selection and queue scheduling are not evaluated")
+                || message.ends_with("document-body spanning floats are deferred in source order only when a later root-flow clearpage exists; otherwise they retain source order; exact [t]/[b] placement and nested float scheduling are not evaluated"));
+            false
+        } else { true }
+    }).collect();
     if tikz_tools() {
         assert!(w.is_empty(), "{w:#?}");
         // 1 PNG + 1 PDF figure + 4 TikZ pictures (two stacked in Figure 4)

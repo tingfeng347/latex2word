@@ -219,6 +219,7 @@ fn to_csl(entry_type: &str, key: &str, raw_fields: &Dict<String>) -> CSLItem {
         id: key.to_string(),
         item_type: csl_type(entry_type).to_string(),
         csl_fields: out,
+        ..CSLItem::default()
     }
 }
 

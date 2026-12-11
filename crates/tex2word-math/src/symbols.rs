@@ -479,7 +479,6 @@ pub static NARY: &[(&str, &str)] = &[
     ("bigodot", "⨀"),
     ("biguplus", "⨄"),
     ("bigsqcup", "⨆"),
-    ("lim", "lim"),
     // ---- EXTENSIONS begin (manual additions beyond the reference) ---- //
     ("smallint", "∫"),
     // ---- EXTENSIONS end ---- //

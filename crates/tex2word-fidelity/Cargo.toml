@@ -15,3 +15,4 @@ tex2word-ooxml.workspace = true
 tex2word-ir.workspace = true
 pdfium-render.workspace = true
 libloading.workspace = true
+image.workspace = true

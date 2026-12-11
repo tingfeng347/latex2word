@@ -78,3 +78,40 @@ fn resolves_images_from_graphicspath() {
     }));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn resolves_nested_graphicspath_with_relative_base_dir() {
+    let cwd = std::env::current_dir().unwrap();
+    let relative = format!("target/t2w-graphicspath-nested-{}", std::process::id());
+    let dir = cwd.join(&relative);
+    let figures = dir.join("figures");
+    let sections = dir.join("sections");
+    std::fs::create_dir_all(&figures).unwrap();
+    std::fs::create_dir_all(&sections).unwrap();
+    let png = [
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+        0, 1, 0, 0, 0, 1,
+    ];
+    std::fs::write(figures.join("nested.png"), png).unwrap();
+    std::fs::write(
+        sections.join("body.tex"),
+        r"\graphicspath{{figures/}}\begin{figure}\includegraphics{nested.png}\caption{Nested}\end{figure}",
+    )
+    .unwrap();
+    let source = r"\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\input{sections/body}
+\end{document}
+";
+    let converted = convert_source(source, &relative, &ConvertOptions::default()).unwrap();
+    let media = Archive::new(&converted.docx).unwrap();
+    assert!(media
+        .names()
+        .iter()
+        .any(|name| name.starts_with("word/media/")));
+    assert!(!converted.report.entries.iter().any(|entry| {
+        entry.construct == "includegraphics" && entry.message.contains("image file not found")
+    }));
+    let _ = std::fs::remove_dir_all(dir);
+}

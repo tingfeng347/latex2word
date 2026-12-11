@@ -13,7 +13,16 @@ use tex2word_latexwalker::{Node, NodeKind};
 /// Thin space between a value and its unit / between units.
 pub const THIN: &str = "\u{2009}";
 
-/// SI prefixes (`\kilo`, `\milli`, …) -> symbols.
+/// Builtin unit macros used by the range configuration audit.
+pub(crate) fn known_unit_macro(name: &str) -> bool {
+    prefix(name).is_some()
+        || unit(name).is_some()
+        || power(name).is_some()
+        || prepower(name).is_some()
+        || name == "per"
+}
+
+/// SI prefixes to symbols.
 fn prefix(name: &str) -> Option<&'static str> {
     Some(match name {
         "yocto" => "y",
@@ -135,6 +144,243 @@ static NUM_EXP: LazyLock<Regex> =
 
 /// Render a sequence of unit macros/chars (a `\si` argument) to symbols.
 pub fn units_to_text(nodes: &[Node]) -> String {
+    let raw: String = nodes.iter().map(Node::latex_verbatim).collect();
+    if raw.contains('.') || raw.contains('^') {
+        if let Some(text) = literal_units_to_text(nodes) {
+            return text;
+        }
+        // There is no reporting channel in this text-only helper. Preserve an
+        // unsupported power in full rather than silently discarding its group
+        // or macros. Free text without powers retains the legacy behavior.
+        if raw.contains('^') {
+            return pystr::strip(&raw).to_string();
+        }
+    }
+    legacy_units_to_text(nodes)
+}
+
+/// Preserve the existing `units` package's free-text argument behavior. Its
+/// `\unit` argument is not siunitx literal syntax, even when it looks like SI.
+pub fn free_text_units_to_text(nodes: &[Node]) -> String {
+    legacy_units_to_text(nodes)
+}
+
+/// Only normalize literal syntax after proving every atom is a known unit.
+/// Decimal/version/abbreviation dots must never be interpreted as multiplication
+/// by a global replacement. This proof does not establish package semantics;
+/// callers must keep `units` free text on its separate entry point.
+pub(crate) fn known_literal_unit(value: &str) -> bool {
+    const SYMBOLS: &[&str] = &[
+        "m", "g", "s", "kg", "K", "A", "mol", "cd", "N", "Pa", "J", "W", "C", "V", "F", "Ω", "S",
+        "Wb", "T", "H", "Hz", "lm", "lx", "Bq", "Gy", "Sv", "kat", "L", "eV", "°C", "%", "°", "′",
+        "″", "bar", "Å", "d", "h", "min", "t", "Da", "rad", "sr",
+    ];
+    const PREFIXES: &[&str] = &[
+        "y", "z", "a", "f", "p", "n", "µ", "u", "m", "c", "d", "da", "h", "k", "M", "G", "T", "P",
+        "E", "Z", "Y",
+    ];
+    SYMBOLS.contains(&value)
+        || PREFIXES.iter().any(|prefix| {
+            value
+                .strip_prefix(prefix)
+                .is_some_and(|rest| SYMBOLS.contains(&rest))
+        })
+}
+
+enum LiteralUnit<'a> {
+    Unit(&'a str),
+    Macro(&'a str),
+    Separator(char),
+    Power(String),
+}
+
+fn integer_power(value: &str) -> Option<String> {
+    let value = value.trim();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    (!digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| value.chars().map(sup).collect())
+}
+
+fn literal_unit_tokens<'a>(nodes: &'a [Node], tokens: &mut Vec<LiteralUnit<'a>>) -> Option<()> {
+    let mut index = 0;
+    while let Some(node) = nodes.get(index) {
+        match &node.kind {
+            NodeKind::Chars { chars } => {
+                // siunitx can ignore internal whitespace (e.g. `m s` can be
+                // the single literal unit `ms`). Do not turn those pieces
+                // into a different product without implementing that grammar.
+                if chars.trim().chars().any(char::is_whitespace) {
+                    return None;
+                }
+                let mut cursor = 0;
+                while cursor < chars.len() {
+                    let c = chars[cursor..].chars().next()?;
+                    cursor += c.len_utf8();
+                    if c.is_whitespace() {
+                        continue;
+                    }
+                    if c == '.' || c == '/' {
+                        tokens.push(LiteralUnit::Separator(c));
+                        continue;
+                    }
+                    if c == '^' {
+                        let rest = &chars[cursor..];
+                        if rest.trim().is_empty() {
+                            let NodeKind::Group { nodelist, .. } = &nodes.get(index + 1)?.kind
+                            else {
+                                return None;
+                            };
+                            let mut value = String::new();
+                            for part in nodelist {
+                                value.push_str(part.chars()?);
+                            }
+                            tokens.push(LiteralUnit::Power(integer_power(&value)?));
+                            index += 1;
+                            cursor = chars.len();
+                        } else {
+                            let end = rest
+                                .find(|c: char| c.is_whitespace() || c == '.' || c == '/')
+                                .unwrap_or(rest.len());
+                            // An unbraced TeX superscript is one token, not a
+                            // signed integer run. Only accept a single digit
+                            // with a proven boundary; preserve every other
+                            // spelling instead of guessing its grouping.
+                            if end != 1 || !rest.as_bytes()[0].is_ascii_digit() {
+                                return None;
+                            }
+                            tokens.push(LiteralUnit::Power(integer_power(&rest[..end])?));
+                            cursor += end;
+                        }
+                        continue;
+                    }
+                    let start = cursor - c.len_utf8();
+                    while cursor < chars.len() {
+                        let next = chars[cursor..].chars().next()?;
+                        if next.is_whitespace() || matches!(next, '.' | '/' | '^') {
+                            break;
+                        }
+                        cursor += next.len_utf8();
+                    }
+                    let value = &chars[start..cursor];
+                    if !known_literal_unit(value) {
+                        return None;
+                    }
+                    tokens.push(LiteralUnit::Unit(value));
+                }
+            }
+            NodeKind::Macro { macroname, .. }
+                if prefix(macroname).is_some()
+                    || unit(macroname).is_some()
+                    || power(macroname).is_some()
+                    || prepower(macroname).is_some()
+                    || macroname == "per" =>
+            {
+                tokens.push(LiteralUnit::Macro(macroname));
+            }
+            NodeKind::Group { nodelist, .. } => {
+                // A non-exponent group can protect literal content from unit
+                // parsing. Only the single-atom case is proven here; never
+                // recursively reinterpret its dots, powers or nested groups.
+                let [part] = nodelist.as_slice() else {
+                    return None;
+                };
+                match &part.kind {
+                    NodeKind::Chars { chars } if known_literal_unit(chars.trim()) => {
+                        tokens.push(LiteralUnit::Unit(chars.trim()));
+                    }
+                    NodeKind::Macro { macroname, .. } if unit(macroname).is_some() => {
+                        tokens.push(LiteralUnit::Unit(unit(macroname)?));
+                    }
+                    _ => return None,
+                }
+            }
+            NodeKind::Comment { .. } => {}
+            _ => return None,
+        }
+        index += 1;
+    }
+    Some(())
+}
+
+pub(crate) fn literal_units_to_text(nodes: &[Node]) -> Option<String> {
+    let mut tokens = Vec::new();
+    literal_unit_tokens(nodes, &mut tokens)?;
+    let mut out = String::new();
+    let mut attach = true;
+    let mut literal_atom = false;
+    let mut pending_power = "";
+    for token in tokens {
+        match token {
+            LiteralUnit::Unit(value) => {
+                if !attach {
+                    // Adjacent literal/group atoms may form one unit (ms),
+                    // not a product. Require an explicit separator here.
+                    return None;
+                }
+                out.push_str(value);
+                out.push_str(pending_power);
+                pending_power = "";
+                attach = false;
+                literal_atom = true;
+            }
+            LiteralUnit::Separator(c) => {
+                if attach || out.is_empty() {
+                    return None;
+                }
+                out.push_str(if c == '.' { THIN } else { "/" });
+                attach = true;
+                literal_atom = false;
+            }
+            LiteralUnit::Power(value) => {
+                if attach || out.is_empty() {
+                    return None;
+                }
+                out.push_str(&value);
+            }
+            LiteralUnit::Macro(name) => {
+                if let Some(p) = prepower(name) {
+                    if literal_atom && !attach {
+                        return None;
+                    }
+                    pending_power = p;
+                } else if let Some(p) = prefix(name) {
+                    if literal_atom && !attach {
+                        return None;
+                    }
+                    if !attach {
+                        out.push_str(THIN);
+                    }
+                    out.push_str(p);
+                    attach = true;
+                } else if let Some(u) = unit(name) {
+                    if literal_atom && !attach {
+                        return None;
+                    }
+                    if !attach {
+                        out.push_str(THIN);
+                    }
+                    out.push_str(u);
+                    out.push_str(pending_power);
+                    pending_power = "";
+                    attach = false;
+                    literal_atom = false;
+                } else if let Some(p) = power(name) {
+                    if attach || out.is_empty() {
+                        return None;
+                    }
+                    out.push_str(p);
+                } else if name == "per" {
+                    out.push('/');
+                    attach = true;
+                    literal_atom = false;
+                }
+            }
+        }
+    }
+    (!attach && pending_power.is_empty()).then_some(out)
+}
+
+fn legacy_units_to_text(nodes: &[Node]) -> String {
     let mut out = String::new();
     // next unit attaches without a separator (start, or after a prefix/per)
     let mut attach = true;
@@ -173,7 +419,7 @@ pub fn units_to_text(nodes: &[Node]) -> String {
                 attach = false;
             }
             NodeKind::Group { nodelist, .. } => {
-                out.push_str(&units_to_text(nodelist));
+                out.push_str(&legacy_units_to_text(nodelist));
                 attach = false;
             }
             _ => {}

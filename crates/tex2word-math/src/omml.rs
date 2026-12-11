@@ -10,7 +10,7 @@ use tex2word_ir::re::Regex;
 use tex2word_ooxml::xml::{el, preserve_space, qn, sub, Element};
 use tex2word_ooxml::xml_safe;
 
-use crate::latex_math::{self as L, MNode, MathError, Row};
+use crate::latex_math::{self as L, MNode, MathError, MathStyle, Row, SymbolStyleContext};
 
 // strip equation-numbering / label noise before parsing a math line
 static LABEL_RE: LazyLock<Regex> =
@@ -91,7 +91,13 @@ fn plain_math_char(c: char) -> bool {
         )
 }
 
-fn run(text: &str, upright: bool, bold: bool, script: Option<&str>) -> Element {
+fn run(
+    text: &str,
+    upright: bool,
+    bold: bool,
+    script: Option<&str>,
+    math_style: Option<MathStyle>,
+) -> Element {
     // digits, brackets, punctuation and binary + − are upright in math
     // anyway; as normal text (`m:nor`) they lose Word's operator spacing and
     // LibreOffice shows the brackets as `\(`. Relations keep `m:nor`:
@@ -99,15 +105,17 @@ fn run(text: &str, upright: bool, bold: bool, script: Option<&str>) -> Element {
     // aligned `&= ...` cell).
     let upright = upright && !text.chars().all(plain_math_char);
     let mut r = el("m:r", &[]);
-    if upright || bold || script.is_some() {
+    if upright || bold || script.is_some() || math_style.is_some() {
         let rpr = sub(&mut r, "m:rPr", &[]);
-        if upright {
+        if upright && math_style.is_none() {
             sub(rpr, "m:nor", &[]);
         }
         if let Some(s) = script {
             sub(rpr, "m:scr", &[("m:val", s)]);
         }
-        if bold {
+        if let Some(style) = math_style {
+            sub(rpr, "m:sty", &[("m:val", style.omml_value())]);
+        } else if bold {
             sub(rpr, "m:sty", &[("m:val", "b")]);
         } else if script.is_some() {
             sub(rpr, "m:sty", &[("m:val", "p")]);
@@ -137,7 +145,13 @@ fn emit(node: &MNode) -> Vec<Element> {
             if l.text.is_empty() {
                 return Vec::new();
             }
-            vec![run(&l.text, l.upright, l.bold, l.script.as_deref())]
+            vec![run(
+                &l.text,
+                l.upright,
+                l.bold,
+                l.script.as_deref(),
+                l.math_style,
+            )]
         }
         MNode::Row(r) | MNode::Group(r) => emit_row(r),
         other => vec![emit_single(other)],
@@ -365,8 +379,16 @@ fn omath(row: &Row) -> Element {
 
 /// Render inline math to a single `m:oMath` element.
 pub fn render_inline(latex: &str) -> Result<Element, MathError> {
+    render_inline_with_symbol_styles(latex, SymbolStyleContext::default())
+}
+
+/// Render with caller-proven unicode-math generic bold/sans settings.
+pub fn render_inline_with_symbol_styles(
+    latex: &str,
+    symbol_styles: SymbolStyleContext,
+) -> Result<Element, MathError> {
     let cleaned = LABEL_RE.sub("", latex);
-    let row = L::parse(pystr::strip(&cleaned))?;
+    let row = L::parse_with_symbol_styles(pystr::strip(&cleaned), symbol_styles)?;
     Ok(omath(&row))
 }
 
@@ -499,7 +521,10 @@ fn add_alignment_mcs(m: &mut Element, ncols: usize) {
 }
 
 /// `&`-aligned lines -> one `m:oMath` holding a column-justified matrix.
-fn aligned_matrix(lines: &[String]) -> Result<Element, MathError> {
+fn aligned_matrix(
+    lines: &[String],
+    symbol_styles: SymbolStyleContext,
+) -> Result<Element, MathError> {
     let rows: Vec<Vec<String>> = lines
         .iter()
         .map(|line| {
@@ -519,7 +544,10 @@ fn aligned_matrix(lines: &[String]) -> Result<Element, MathError> {
             if cell.is_empty() {
                 mr.append(fill("m:e", None));
             } else {
-                mr.append(fill_row("m:e", &L::parse(cell)?));
+                mr.append(fill_row(
+                    "m:e",
+                    &L::parse_with_symbol_styles(cell, symbol_styles)?,
+                ));
             }
         }
         m.append(mr);
@@ -533,6 +561,15 @@ fn aligned_matrix(lines: &[String]) -> Result<Element, MathError> {
 /// `\\` line, or -- with `collapse_align` and `&` markers -- a single
 /// column-aligned matrix.
 pub fn render_block_lines(latex: &str, collapse_align: bool) -> Result<Vec<Element>, MathError> {
+    render_block_lines_with_symbol_styles(latex, collapse_align, SymbolStyleContext::default())
+}
+
+/// Render display math with caller-proven generic bold/sans settings.
+pub fn render_block_lines_with_symbol_styles(
+    latex: &str,
+    collapse_align: bool,
+    symbol_styles: SymbolStyleContext,
+) -> Result<Vec<Element>, MathError> {
     let cleaned = LABEL_RE.sub("", latex);
     let cleaned = pystr::strip(&cleaned);
     let lines: Vec<String> = split_top_level(cleaned, "\\\\")
@@ -544,13 +581,16 @@ pub fn render_block_lines(latex: &str, collapse_align: bool) -> Result<Vec<Eleme
         return Err(MathError::unsupported("empty", "no math content"));
     }
     if collapse_align && lines.iter().any(|l| has_top_amp(l)) {
-        return Ok(vec![aligned_matrix(&lines)?]);
+        return Ok(vec![aligned_matrix(&lines, symbol_styles)?]);
     }
     lines
         .iter()
         .map(|line| {
             let stripped = strip_align_markers(line);
-            Ok(omath(&L::parse(pystr::strip(&stripped))?))
+            Ok(omath(&L::parse_with_symbol_styles(
+                pystr::strip(&stripped),
+                symbol_styles,
+            )?))
         })
         .collect()
 }

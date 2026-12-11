@@ -18,18 +18,25 @@ macro_rules! lazy_re {
     };
 }
 
-// \bibitem[label]{key}  (label optional, for author-year styles)
+// \bibitem[label]{key} (label optional, for author-year styles). ACM's
+// .bst emits a comment/newline between the label and key; TeX discards it.
 lazy_re!(
     BIBITEM_RE,
-    r"\\bibitem\s*(?:\[(?P<label>(?:[^\[\]]|\[[^\]]*\])*)\])?\s*\{(?P<key>[^}]*)\}"
+    r"\\bibitem(?:\s|%[^\r\n]*(?:\r?\n|$))*(?:\[(?P<label>(?:[^\[\]]|\[[^\]]*\])*)\])?(?:\s|%[^\r\n]*(?:\r?\n|$))*\{(?P<key>[^}]*)\}"
 );
 // noise commands inside .bbl entries that should become a space
 lazy_re!(NEWBLOCK_RE, r"\\(?:newblock|urlprefix|doibase)\b");
 lazy_re!(
     VISIBLE_WRAPPER_RE,
-    r"\\(href|bibinfo|natexlab)(?![A-Za-z@])"
+    r"\\(href|bibfield|bibinfo|natexlab|LaTeX|TeX)(?![A-Za-z@])"
 );
-lazy_re!(NATBIB_YEAR_RE, r"^(?:[0-9]{4}[a-z]?|n\.d\.)$");
+// GB/T .bst files also emit a publication range or a Chinese-calendar note
+// inside natbib's year component. Keep those dates as metadata so a numeric
+// bibliography can discard the author-year label without losing either field.
+lazy_re!(
+    NATBIB_YEAR_RE,
+    r"^(?:[0-9]{4}[a-z]?(?:/[0-9]{4}[a-z]?|（[^（）]+）)?|n\.d\.)$"
+);
 lazy_re!(CS_RE, r"\\[A-Za-z]+");
 lazy_re!(WS_RE, r"\s+");
 lazy_re!(THEBIB_RE, r"\\begin\{thebibliography\}.*?\}", Flags::S);
@@ -78,6 +85,15 @@ fn visible_markup(text: &str) -> String {
             continue;
         }
         let command = m.group_str(1);
+        if command == "LaTeX" || command == "TeX" {
+            // The stock logos use uppercase glyphs (ltlogos.dtx), with E
+            // lowered and A raised by the typesetter. Preserve the actual
+            // letters here; title-casing the command name changes searchable
+            // content. Positioning/kerning is not represented by CSL text.
+            out.push_str(if command == "LaTeX" { "LATEX" } else { "TEX" });
+            cursor = m.end();
+            continue;
+        }
         let start = if command == "href" {
             group(text, m.end(), b'[', b']').map_or(m.end(), |(_, end)| end)
         } else {
@@ -94,7 +110,9 @@ fn visible_markup(text: &str) -> String {
             // Preserve TeX token boundaries when a wrapper follows a control
             // word directly, e.g. \newblock\natexlab{a}Knuth.
             out.push('{');
-            out.push_str(visible);
+            // ACM nests \bibinfo inside \bibfield; removing only the outer
+            // wrapper would leave its metadata names in the printed entry.
+            out.push_str(&visible_markup(visible));
             out.push('}');
             cursor = end;
         } else {
@@ -106,8 +124,14 @@ fn visible_markup(text: &str) -> String {
     out
 }
 
+/// Remove bibliography layout commands and metadata wrappers while retaining
+/// source-authored inline formatting for the frontend's regular parser.
+pub fn formatted_markup(text: &str) -> String {
+    NEWBLOCK_RE.sub(" ", &visible_markup(text))
+}
+
 fn clean(text: &str) -> String {
-    let text = NEWBLOCK_RE.sub(" ", &visible_markup(text));
+    let text = formatted_markup(text);
     let out = match latex2text::latex_to_text(&text) {
         Ok(t) => t,
         Err(_) => CS_RE.sub("", &text).replace(['{', '}'], ""),
@@ -129,6 +153,18 @@ fn thebib_body(text: &str) -> &str {
 
 /// Parse a `.bbl` (or inline `thebibliography`) into `{key: CSLItem}`.
 pub fn parse_bbl(text: &str) -> Dict<CSLItem> {
+    parse_bbl_impl(text, false)
+}
+
+/// Parse bibliography items together with the temporary source markup needed
+/// by the frontend's inline-formatting parser. Consumers must remove
+/// `_formatted_latex` before exposing the items as citation data. The ordinary
+/// [`parse_bbl`] API keeps its note-bearing CSL representation unchanged.
+pub fn parse_bbl_with_formatting(text: &str) -> Dict<CSLItem> {
+    parse_bbl_impl(text, true)
+}
+
+fn parse_bbl_impl(text: &str, keep_formatting: bool) -> Dict<CSLItem> {
     let body = thebib_body(text);
     let mut items = Dict::new();
     let matches = BIBITEM_RE.find_iter(body);
@@ -142,6 +178,11 @@ pub fn parse_bbl(text: &str) -> Dict<CSLItem> {
         let raw = body.get(m.end()..chunk_end).unwrap_or("");
         let mut fields = Dict::new();
         fields.insert("note", Value::Str(clean(raw)));
+        if keep_formatting {
+            // Consumed by frontend bibliography resolution before citation
+            // data leaves the parser. The plain note remains authoritative.
+            fields.insert("_formatted_latex", Value::Str(formatted_markup(raw)));
+        }
         fields.insert("_order", Value::Int(order as i64));
         if let Some(label) = m.name("label").filter(|l| !l.is_empty()) {
             let label = clean(label).trim_end_matches('.').to_string();
@@ -166,6 +207,7 @@ pub fn parse_bbl(text: &str) -> Dict<CSLItem> {
                 id: key.to_string(),
                 item_type: "document".into(),
                 csl_fields: fields,
+                ..CSLItem::default()
             },
         );
     }

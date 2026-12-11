@@ -21,9 +21,11 @@
 //! so templates that list several `\author`/`\affil` lines before
 //! `\begin{document}` (authblk) keep all of them.
 
+use std::collections::HashMap;
 use tex2word_ir::pystr;
 use tex2word_ir::re::{self, Flags};
 use tex2word_ir::{Block, Emphasis, Heading, Inline, LineBreak, Link, Paragraph};
+use tex2word_latexwalker::{ContextDb, MacroSpec};
 use tex2word_latexwalker::{Node, NodeKind};
 
 use super::builder::Builder;
@@ -113,7 +115,173 @@ const FRONT_MATTER: &[&str] = &[
     "settopmatter",
     "received",
     "keywordsname",
+    "shortauthors",
+    "tnotemark",
+    "tnotetext",
+    "cormark",
+    "fnmark",
+    "nonumnote",
+    "credit",
+    "printcredits",
 ];
+
+/// CAS's trailing author options and detached marks are class semantics, not
+/// the argument convention of an ordinary article's author command.
+pub(crate) const CAS_COMMANDS: &[(&str, &str)] = &[
+    ("author", "[{["),
+    ("shortauthors", "{"),
+    ("tnotemark", "["),
+    ("tnotetext", "[{"),
+    ("cormark", "["),
+    ("fnmark", "["),
+    ("nonumnote", "{"),
+    ("credit", "{"),
+    ("printcredits", ""),
+];
+
+pub(crate) fn configure_context(ctx: &mut ContextDb, class: &str) {
+    if class == "thuthesis" {
+        ctx.add_context_category(
+            "tex2word-thuthesis",
+            [
+                MacroSpec::new("thusetup", "{"),
+                MacroSpec::new("copyrightpage", "["),
+                MacroSpec::new("statement", "["),
+            ],
+            [],
+            [],
+            true,
+        );
+    }
+    if !is_cas_class(class) {
+        return;
+    }
+    ctx.add_context_category(
+        "tex2word-cas",
+        CAS_COMMANDS
+            .iter()
+            .map(|&(name, spec)| MacroSpec::new(name, spec)),
+        [],
+        [],
+        true,
+    );
+}
+
+/// Only literal keyword lists in the matching abstract have a proven target.
+/// Reject the whole call when any key or value needs TeX execution.
+fn thuthesis_keyword_setting(node: &Node, key: &str) -> Option<Vec<String>> {
+    let groups = brace_groups(node);
+    let [payload] = groups.as_slice() else {
+        return None;
+    };
+    let settings = kv_list(&latex_of(payload));
+    let mut keywords = None;
+    for (name, value) in settings {
+        if name != key {
+            return None;
+        }
+        let value = value?;
+        if value
+            .chars()
+            .any(|c| matches!(c, '\\' | '$' | '#' | '%' | '&' | '^' | '_' | '~'))
+        {
+            return None;
+        }
+        let mut terms = Vec::new();
+        for (term, value) in kv_list(&strip_braces(&value)) {
+            if value.is_some() {
+                return None;
+            }
+            let term = strip_braces(&term);
+            if !term.is_empty() {
+                terms.push(term);
+            }
+        }
+        keywords = Some(terms);
+    }
+    keywords
+}
+
+pub(crate) fn is_cas_class(class: &str) -> bool {
+    matches!(class, "cas-sc" | "cas-dc")
+}
+
+#[derive(Default)]
+pub(crate) struct CasFrontMatter {
+    current_author: Option<usize>,
+    author_name: Vec<Inline>,
+    credits: Vec<Block>,
+    cor_marks: HashMap<String, String>,
+    fn_marks: HashMap<String, String>,
+}
+
+/// Seed named CAS marks from declaration order before authors are rendered.
+/// CAS samples commonly put \\corref/\\fnref inside an author before the
+/// corresponding \\cortext/\\fntext declarations.
+pub(crate) fn seed_cas_named_marks(cas: &mut CasFrontMatter, source: &str) {
+    // Ignore ordinary TeX line comments while looking for declarations.
+    // This avoids a commented-out `\cortext[...]` consuming the next mark.
+    let source = source
+        .lines()
+        .map(|line| {
+            let bytes = line.as_bytes();
+            let mut cut = None;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b != b'%' {
+                    continue;
+                }
+                let mut slashes = 0usize;
+                let mut j = i;
+                while j > 0 && bytes[j - 1] == b'\\' {
+                    slashes += 1;
+                    j -= 1;
+                }
+                if slashes % 2 == 0 {
+                    cut = Some(i);
+                    break;
+                }
+            }
+            &line[..cut.unwrap_or(line.len())]
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fn seed(map: &mut HashMap<String, String>, source: &str, command: &str, prefix: &str) {
+        let needle = format!("\\{command}");
+        let mut rest = source;
+        while let Some(pos) = rest.find(&needle) {
+            let after = &rest[pos + needle.len()..];
+            let after = after.trim_start();
+            let Some(after) = after.strip_prefix('[') else {
+                rest = after;
+                continue;
+            };
+            let Some(end) = after.find(']') else {
+                break;
+            };
+            let labels = &after[..end];
+            for label in labels.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if label.chars().all(|c| c.is_ascii_digit()) || map.contains_key(label) {
+                    continue;
+                }
+                let mark = if prefix == "cor" {
+                    match map.len() {
+                        0 => "∗",
+                        1 => "∗∗",
+                        2 => "∗∗∗",
+                        _ => "∗",
+                    }
+                    .to_string()
+                } else {
+                    (map.len() + 1).to_string()
+                };
+                map.insert(label.to_string(), mark);
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    seed(&mut cas.cor_marks, &source, "cortext", "cor");
+    seed(&mut cas.fn_marks, &source, "fntext", "fn");
+}
 
 /// Whether `\name` is a front-matter command (`name in FRONT_MATTER`).
 pub(crate) fn is_front_matter(name: &str) -> bool {
@@ -252,6 +420,17 @@ pub(crate) fn preamble_calls(preamble: &str) -> Vec<(String, String)> {
             break;
         }
         if groups == want {
+            // CAS permits a second optional group after the author's name.
+            // Keep it with the recovered call; class-specific context decides
+            // whether it is an argument.
+            if name == "author" {
+                let j = i + preamble[i..].len() - preamble[i..].trim_start().len();
+                if b.get(j) == Some(&b'[') {
+                    if let Some(close) = balanced_end(preamble, j, '[', ']') {
+                        i = close + 1;
+                    }
+                }
+            }
             out.push((name, preamble[m.start()..i].to_string()));
         }
     }
@@ -297,6 +476,7 @@ fn para(inlines: Vec<Inline>) -> Block {
     Block::Paragraph(Paragraph {
         inlines,
         align: None,
+        indent: None,
     })
 }
 
@@ -381,6 +561,27 @@ fn opt_arg(node: &Node) -> Option<String> {
         .map(|a| pystr::strip(&chars_of(a.nodelist().unwrap_or(&[]))).to_string())
 }
 
+fn indexed_opt_arg(node: &Node, index: usize) -> Option<String> {
+    argnlist(node)
+        .get(index)
+        .and_then(Option::as_ref)
+        .filter(|a| is_bracket_group(a))
+        .map(|a| pystr::strip(&chars_of(a.nodelist().unwrap_or(&[]))).to_string())
+}
+
+fn append_mark(inlines: &mut Vec<Inline>, mark: &str) {
+    if mark.is_empty() || inlines.is_empty() {
+        return;
+    }
+    let separator = if matches!(inlines.last(), Some(Inline::Emphasis(e)) if e.kind == "superscript")
+    {
+        ","
+    } else {
+        ""
+    };
+    inlines.push(sup(&format!("{separator}{mark}")));
+}
+
 fn starred(node: &Node) -> bool {
     argnlist(node)
         .iter()
@@ -403,6 +604,248 @@ fn segments(nodes: &[Node]) -> Vec<Vec<Node>> {
 }
 
 impl Builder {
+    /// thuthesis.cls emits each language's keyword list at its abstract end.
+    /// Work only on direct calls: nested groups have their own TeX scope.
+    pub(crate) fn thuthesis_abstract_blocks(
+        &mut self,
+        nodes: &[Node],
+        starred: bool,
+    ) -> Vec<Block> {
+        let key = if starred { "keywords*" } else { "keywords" };
+        if !nodes
+            .iter()
+            .any(|node| node.macroname() == Some("thusetup"))
+        {
+            return self.blocks(nodes);
+        }
+        // Only native pure text/font commands have known scope here. Unknown
+        // direct macros may be aliases for group or control-flow operations.
+        if let Some(name) = nodes.iter().filter_map(Node::macroname).find(|name| {
+            *name != "thusetup"
+                && emphasis_kind(name).is_none()
+                && emphasis_decl(name).is_none()
+                && !is_font_reset(name)
+                && font_size_hp(name).is_none()
+                && !matches!(*name, "par" | "noindent" | "indent" | "TeX" | "LaTeX")
+        }) {
+            self.report.warn("thusetup", format!(
+                "cannot prove keyword scope across direct macro \\{name}; preserving all setup calls in the abstract"
+            ));
+            return self.blocks(nodes);
+        }
+        let mut keywords = None;
+        let mut body = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            if node.macroname() == Some("thusetup") {
+                let Some(terms) = thuthesis_keyword_setting(node, key) else {
+                    self.report.warn("thusetup", format!(
+                        "cannot prove a literal {key} setting in this abstract; preserving all setup calls in the abstract"
+                    ));
+                    return self.blocks(nodes);
+                };
+                keywords = Some(terms);
+            } else {
+                body.push(node.clone());
+            }
+        }
+        let mut blocks = self.blocks(&body);
+        if let Some(terms) = keywords {
+            let mut inlines = if starred {
+                vec![
+                    emph(vec![Inline::text("Keywords:")], "bold"),
+                    Inline::text(" "),
+                ]
+            } else {
+                vec![Inline::text("关键词：")]
+            };
+            for (index, term) in terms.iter().enumerate() {
+                if index > 0 {
+                    inlines.push(Inline::text(if starred { "; " } else { "；" }));
+                }
+                inlines.extend(self.fragment_inlines(term));
+            }
+            blocks.push(para(inlines));
+        }
+        blocks
+    }
+
+    fn cas_mark(&mut self, kind: &str, labels: &str) -> String {
+        labels
+            .split(',')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(|label| {
+                if kind == "fnmark" {
+                    return label.to_string();
+                }
+                match label.parse::<usize>() {
+                    Ok(count @ 1..=3) => if kind == "tnotemark" { "⋆" } else { "∗" }.repeat(count),
+                    _ => {
+                        self.report.warn(kind, format!("CAS mark {label:?} is not a supported numeric mark (1–3); the label is preserved as text"));
+                        label.to_string()
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn cas_named_marks(&mut self, kind: &str, labels: &str) -> String {
+        let map = if kind == "cormark" {
+            &mut self.cas_frontmatter.cor_marks
+        } else {
+            &mut self.cas_frontmatter.fn_marks
+        };
+        labels
+            .split(',')
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(|label| {
+                if let Some(mark) = map.get(label) {
+                    return mark.clone();
+                }
+                let mark = if kind == "cormark" {
+                    match map.len() {
+                        0 => "∗",
+                        1 => "∗∗",
+                        2 => "∗∗∗",
+                        _ => "∗",
+                    }
+                    .to_string()
+                } else {
+                    (map.len() + 1).to_string()
+                };
+                map.insert(label.to_string(), mark.clone());
+                mark
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn cas_author_options(&mut self, node: &Node, author: &mut Vec<Inline>) {
+        let Some(options) = indexed_opt_arg(node, 2) else {
+            return;
+        };
+        for option in top_level_split(&options, ',') {
+            let Some((key, _)) = option.split_once('=') else {
+                if !option.trim().is_empty() {
+                    self.report.warn(
+                        "author",
+                        format!("unrecognized CAS author option {option:?}"),
+                    );
+                }
+                continue;
+            };
+            let value = kv_value(&option);
+            if value.is_empty() {
+                continue;
+            }
+            match key.trim() {
+                "prefix" => {
+                    let mut prefix = self.fragment_inlines(&value);
+                    prefix.push(Inline::text(" "));
+                    prefix.append(author);
+                    *author = prefix;
+                }
+                "suffix" | "degree" => {
+                    author.push(Inline::text(", "));
+                    author.extend(self.fragment_inlines(&value));
+                }
+                "orcid" => self.meta.affiliations.push(orcid_link(&value, format!("https://orcid.org/{value}"))),
+                "role" => {
+                    author.push(Inline::text(" ("));
+                    author.extend(self.fragment_inlines(&value));
+                    author.push(Inline::text(")"));
+                }
+                "type" if value == "author" => {}
+                "type" if value == "editor" => {
+                    let mut note = vec![Inline::text("Editor: ")];
+                    note.extend(author.iter().cloned());
+                    self.front_note(note);
+                }
+                "auid" | "bioid" => {} // internal class identifiers
+                "style" if value == "normal" => {}
+                "anon" | "deceased" | "collab" if value == "false" => {}
+                _ => self.report.warn("author", format!("CAS author option {}={value:?} is not represented; author text is retained", key.trim())),
+            }
+        }
+    }
+
+    fn cas_matter(&mut self, node: &Node, last: &[Node]) -> Option<Vec<Block>> {
+        if !is_cas_class(&self.doc_class) {
+            return None;
+        }
+        let name = node.macroname().unwrap_or("");
+        match name {
+            "title" => {
+                // [mode=title] configures CAS's title, unlike article's short title.
+                self.meta.title = Some(self.fm_inl(last));
+            }
+            "shortauthors" => {
+                let authors = self.fm_inl(last);
+                if !authors.is_empty() {
+                    self.report.warn(name, "CAS running-author header is not represented separately; full author metadata is retained");
+                }
+            }
+            "tnotemark" | "cormark" | "fnmark" => {
+                let raw = opt_arg(node).unwrap_or_default();
+                let mark = self.cas_mark(name, &raw);
+                if name == "tnotemark" {
+                    if let Some(title) = &mut self.meta.title {
+                        append_mark(title, &mark);
+                    }
+                } else if let Some(author) = self
+                    .cas_frontmatter
+                    .current_author
+                    .and_then(|i| self.meta.authors.get_mut(i))
+                {
+                    append_mark(author, &mark);
+                }
+            }
+            "tnotetext" | "nonumnote" => {
+                let inlines = self.fm_inl(last);
+                if !inlines.is_empty() {
+                    let mut note = Vec::new();
+                    if name == "tnotetext" {
+                        let mark = self.cas_mark("tnotemark", &opt_arg(node).unwrap_or_default());
+                        if !mark.is_empty() {
+                            note.extend([sup(&mark), Inline::text(" ")]);
+                        }
+                    }
+                    note.extend(inlines);
+                    self.front_note(note);
+                }
+            }
+            "credit" => {
+                let credit = self.fm_inl(last);
+                if !credit.is_empty() {
+                    let mut inlines = Vec::new();
+                    if !self.cas_frontmatter.author_name.is_empty() {
+                        inlines.push(emph(self.cas_frontmatter.author_name.clone(), "bold"));
+                        inlines.push(Inline::text(": "));
+                    }
+                    inlines.extend(credit);
+                    self.cas_frontmatter.credits.push(para(inlines));
+                }
+            }
+            "printcredits" => {
+                let credits = std::mem::take(&mut self.cas_frontmatter.credits);
+                if credits.is_empty() {
+                    return Some(Vec::new());
+                }
+                let mut blocks = vec![unnumbered_heading(
+                    1,
+                    vec![Inline::text("CRediT authorship contribution statement")],
+                    false,
+                )];
+                blocks.extend(credits);
+                return Some(blocks);
+            }
+            _ => return None,
+        }
+        Some(Vec::new())
+    }
+
     fn fm_inl(&mut self, nodes: &[Node]) -> Vec<Inline> {
         let inl = self.inlines(nodes);
         clean_inlines(inl, true)
@@ -494,11 +937,24 @@ impl Builder {
         }
         let groups: Vec<Vec<Node>> = brace_groups(node).iter().map(|g| g.to_vec()).collect();
         let last: &[Node] = groups.last().map_or(&[], |g| g.as_slice());
+        if let Some(blocks) = self.cas_matter(node, last) {
+            return Some(blocks);
+        }
         let moderncv = self.doc_class == "moderncv";
         let letter = self.doc_class == "letter";
 
         if name == "author" {
-            let (opt, star) = (opt_arg(node), starred(node));
+            let cas = is_cas_class(&self.doc_class);
+            let (opt, star) = if cas {
+                (indexed_opt_arg(node, 0), false)
+            } else {
+                (opt_arg(node), starred(node))
+            };
+            if cas {
+                // An empty author declaration must not reuse the previous author.
+                self.cas_frontmatter.current_author = None;
+                self.cas_frontmatter.author_name.clear();
+            }
             if !self.title_style.author_breaks.is_empty() {
                 let mut row = Vec::new();
                 let mut cell = Vec::new();
@@ -542,6 +998,11 @@ impl Builder {
                 let mut inl = self.author_inlines(seg);
                 if inl.is_empty() {
                     continue;
+                }
+                if cas {
+                    self.cas_author_options(node, &mut inl);
+                    self.cas_frontmatter.author_name = inl.clone();
+                    self.cas_frontmatter.current_author = Some(self.meta.authors.len());
                 }
                 let marks = format!(
                     "{}{}",
@@ -660,19 +1121,46 @@ impl Builder {
             return Some(Vec::new());
         }
         if matches!(name, "cortext" | "fntext") {
+            let content = self.fm_inl(last);
+            if content.is_empty() {
+                return Some(Vec::new());
+            }
             let mark = if name == "cortext" {
-                "\u{2217}".to_string()
+                if is_cas_class(&self.doc_class) {
+                    let raw = opt_arg(node).unwrap_or_default();
+                    if raw.chars().all(|c| c.is_ascii_digit() || c == ',') {
+                        self.cas_mark("cormark", &raw)
+                    } else {
+                        self.cas_named_marks("cormark", &raw)
+                    }
+                } else {
+                    "\u{2217}".to_string()
+                }
+            } else if is_cas_class(&self.doc_class) {
+                let raw = opt_arg(node).unwrap_or_default();
+                if raw.chars().all(|c| c.is_ascii_digit() || c == ',') {
+                    raw
+                } else {
+                    self.cas_named_marks("fnmark", &raw)
+                }
             } else {
                 self.fn_mark(&opt_arg(node).unwrap_or_default())
             };
-            let mut v = vec![sup(&mark), Inline::text(" ")];
-            v.extend(self.fm_inl(last));
+            let mut v = Vec::new();
+            if !mark.is_empty() {
+                v.extend([sup(&mark), Inline::text(" ")]);
+            }
+            v.extend(content);
             self.front_note(v);
             return Some(Vec::new());
         }
         if name == "abstract" {
             // sn-jnl \abstract{...}
-            self.meta.abstract_ = Some(self.blocks(last));
+            let blocks = self.range_scoped_blocks(last);
+            self.meta
+                .abstract_
+                .get_or_insert_with(Vec::new)
+                .extend(blocks);
             return Some(Vec::new());
         }
         if name == "icmltitle" {
@@ -741,7 +1229,7 @@ impl Builder {
         }
         if name == "frame" {
             // beamer \frame{...}
-            return Some(self.blocks(last));
+            return Some(self.range_scoped_blocks(last));
         }
         if name == "opening" {
             return Some(vec![para(self.fm_inl(last))]);
@@ -875,16 +1363,27 @@ impl Builder {
         let name = node.macroname().unwrap_or("");
         match name {
             "corref" => {
-                out.push(sup("\u{2217}"));
+                let label = pystr::strip(&chars_of(&group_nodes(node))).to_string();
+                let mark = if is_cas_class(&self.doc_class) {
+                    self.cas_named_marks("cormark", &label)
+                } else {
+                    "\u{2217}".to_string()
+                };
+                out.push(sup(&mark));
                 true
             }
             "fnref" => {
                 let label = pystr::strip(&chars_of(&group_nodes(node))).to_string();
-                let marks: Vec<String> = label
-                    .split(',')
-                    .map(|x| self.fn_mark(pystr::strip(x)))
-                    .collect();
-                out.push(sup(&marks.join(",")));
+                let mark = if is_cas_class(&self.doc_class) {
+                    self.cas_named_marks("fnmark", &label)
+                } else {
+                    label
+                        .split(',')
+                        .map(|x| self.fn_mark(pystr::strip(x)))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                out.push(sup(&mark));
                 true
             }
             "IEEEmembership" => {
@@ -938,6 +1437,22 @@ impl Builder {
     pub(crate) fn front_env(&mut self, node: &Node, out: &mut Vec<Block>) -> bool {
         let base = node.environmentname().unwrap_or("").trim_end_matches('*');
         let nodelist = node.nodelist().unwrap_or(&[]);
+        if base == "highlights" && is_cas_class(&self.doc_class) {
+            let Block::ItemList(mut highlights) = self.list(node, false, false) else {
+                unreachable!("the native list builder returns ItemList");
+            };
+            highlights.items.retain(|item| !item.blocks.is_empty());
+            if !highlights.items.is_empty() {
+                out.push(unnumbered_heading(
+                    1,
+                    vec![Inline::text("Highlights")],
+                    false,
+                ));
+                out.push(Block::ItemList(highlights));
+                self.report.warn(base, "CAS highlights are retained as an editable list in document flow; a separate preliminary page is not reproduced");
+            }
+            return true;
+        }
         if base == "letter" {
             let first: Option<Vec<Node>> = argnlist(node)
                 .iter()
@@ -948,6 +1463,7 @@ impl Builder {
                 out.push(Block::Paragraph(Paragraph {
                     inlines: from,
                     align: Some("right".into()),
+                    indent: None,
                 }));
             }
             if let Some(g) = first {

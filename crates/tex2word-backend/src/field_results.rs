@@ -24,14 +24,14 @@
 //! indices from the walked root) instead. The pass only rewrites `w:t` text,
 //! so the paths stay valid.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use tex2word_ir::pystr;
 use tex2word_ir::re::Regex;
 use tex2word_ir::Dict;
 use tex2word_ooxml::parse::fromstring;
-use tex2word_ooxml::xml::{Element, XmlError};
+use tex2word_ooxml::xml::{el, preserve_space, qn, sub, text_el, Element, XmlError};
 
 /// `_qn(tag)`: a `w:` tag in Clark notation.
 macro_rules! w {
@@ -404,7 +404,18 @@ pub fn fill_field_results<'a>(
                 } else if !f.has("\\c") {
                     *seq.entry(name.clone()).or_insert(0) += 1;
                 }
-                let value = seq.get(&name).copied().unwrap_or(0).to_string();
+                let format = f
+                    .index("\\*")
+                    .and_then(|i| f.args.get(i + 1))
+                    .map(String::as_str);
+                let format = match format {
+                    Some("alphabetic") => "lowerLetter",
+                    Some("ALPHABETIC") => "upperLetter",
+                    Some("roman") => "lowerRoman",
+                    Some("ROMAN") => "upperRoman",
+                    _ => "decimal",
+                };
+                let value = format_number(seq.get(&name).copied().unwrap_or(0), format);
                 set(body, &f, &value);
             } else if f.kind == "STYLEREF" && !f.args.is_empty() {
                 let level = if is_digit_str(&f.args[0]) {
@@ -494,6 +505,186 @@ fn set(root: &mut Element, f: &Field, value: &str) {
             node_mut(root, path).text = Some(value.to_string());
         }
     }
+}
+
+/// Populate native TOC fields with the document's actual headings/captions.
+/// The field remains live; PAGEREF caches are deliberately empty because only
+/// the target application's layout can know their page numbers.
+pub fn fill_toc_cache(body: &mut Element, numbering_xml: &[u8]) -> Result<(), XmlError> {
+    let locations: Vec<(Path, String)> = iter_paths(body, &[w!("p")])
+        .into_iter()
+        .filter_map(|path| {
+            paragraph_fields(body, &path)
+                .into_iter()
+                .find(|f| f.kind == "TOC")?;
+            let code = node(body, &path)
+                .iter(Some(w!("instrText")))
+                .iter()
+                .filter_map(|e| e.text.as_deref())
+                .collect::<String>();
+            // We generate these three TOC kinds. Preserve an unknown field
+            // unchanged rather than interpreting arbitrary switches wrongly.
+            let supported = (code.starts_with("TOC \\t \"") && code.ends_with("\" \\h \\z"))
+                || code.contains("\\c \"Figure\"")
+                || code.contains("\\c \"Table\"");
+            supported.then_some((path, code))
+        })
+        .collect();
+    if locations.is_empty() {
+        return Ok(());
+    }
+
+    struct Entry {
+        level: i64,
+        bookmark: String,
+        title: String,
+    }
+    let mut headings = Vec::new();
+    let mut figures = Vec::new();
+    let mut tables = Vec::new();
+    let mut numbering = Numbering::new(numbering_xml)?;
+    let mut names: HashSet<String> = body
+        .iter(Some(w!("bookmarkStart")))
+        .iter()
+        .filter_map(|e| e.get(w!("name")).map(str::to_owned))
+        .collect();
+    let mut next_name = 1usize;
+    for path in iter_paths(body, &[w!("p")]) {
+        let p = node(body, &path);
+        let number = num_of(p).and_then(|(id, level)| numbering.advance(&id, level));
+        let level = HEADING_RE
+            .search(style_of(p))
+            .map(|m| py_int(m.group_str(1)));
+        let fields = paragraph_fields(body, &path);
+        let counter = fields
+            .iter()
+            .find(|f| f.kind == "SEQ")
+            .and_then(|f| f.args.first())
+            .map(String::as_str);
+        let destination = if level.is_some_and(|n| (1..=3).contains(&n)) {
+            &mut headings
+        } else if style_of(p) == "Caption" && counter == Some("Figure") {
+            &mut figures
+        } else if style_of(p) == "Caption" && counter == Some("Table") {
+            &mut tables
+        } else {
+            continue;
+        };
+        let text = p
+            .iter(None)
+            .iter()
+            .filter(|e| {
+                e.is(w!("t"))
+                    || e.is("{http://schemas.openxmlformats.org/officeDocument/2006/math}t")
+            })
+            .filter_map(|e| e.text.as_deref())
+            .collect::<String>();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let title = if let Some((full, _)) = number {
+            format!("{} {}", full.trim_end_matches('.'), text.trim())
+        } else {
+            text.trim().to_owned()
+        };
+        // Native TOC updates may retire their previous link targets. Never
+        // lend a source label to the TOC: REF fields must retain an independent
+        // bookmark even after an application replaces the entire TOC.
+        let bookmark = loop {
+            let candidate = format!("_TocTex2Word{next_name}");
+            next_name += 1;
+            if names.insert(candidate.clone()) {
+                break candidate;
+            }
+        };
+        let p = node_mut(body, &path);
+        let start = crate::fields::bookmark_start(&bookmark);
+        let end = crate::fields::bookmark_end_for(&start);
+        let position = usize::from(p.children.first().is_some_and(|e| e.is(w!("pPr"))));
+        p.insert(position, start);
+        p.append(end);
+        destination.push(Entry {
+            level: level.unwrap_or(1),
+            bookmark,
+            title,
+        });
+    }
+
+    // The outer field spans the cached paragraphs. Nested PAGEREF fields are
+    // normal Word TOC results, not literal page labels or a static replacement.
+    for (path, code) in locations.into_iter().rev() {
+        let tabs = node(body, &path)
+            .find_path(&[w!("pPr"), w!("tabs")])
+            .cloned();
+        let entries = if code.contains("\\c \"Figure\"") {
+            &figures
+        } else if code.contains("\\c \"Table\"") {
+            &tables
+        } else {
+            &headings
+        };
+        let mut paragraphs = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            let mut p = el("w:p", &[]);
+            let properties = sub(&mut p, "w:pPr", &[]);
+            sub(
+                properties,
+                "w:pStyle",
+                &[("w:val", &format!("TOC{}", entry.level))],
+            );
+            if let Some(tabs) = &tabs {
+                properties.append(tabs.clone());
+            }
+            sub(
+                properties,
+                "w:ind",
+                &[("w:left", &((entry.level - 1) * 360).to_string())],
+            );
+            if index == 0 {
+                let mut begin = crate::fields::fldchar("begin");
+                begin
+                    .find_mut(&qn("w:fldChar"))
+                    .unwrap()
+                    .set(&qn("w:dirty"), "true");
+                p.append(begin);
+                p.append(crate::fields::instr_run(&code));
+                p.append(crate::fields::fldchar("separate"));
+            }
+            let link = sub(
+                &mut p,
+                "w:hyperlink",
+                &[("w:anchor", &entry.bookmark), ("w:history", "1")],
+            );
+            let r = sub(link, "w:r", &[]);
+            let mut t = text_el("w:t", &entry.title, &[]);
+            preserve_space(&mut t);
+            r.append(t);
+            let r = sub(link, "w:r", &[]);
+            sub(r, "w:tab", &[]);
+            for run in crate::fields::pageref_field(&entry.bookmark, "") {
+                link.append(run);
+            }
+            if index + 1 == entries.len() {
+                p.append(crate::fields::fldchar("end"));
+            }
+            paragraphs.push(p);
+        }
+        if paragraphs.is_empty() {
+            let mut p = el("w:p", &[]);
+            if let Some(tabs) = &tabs {
+                sub(&mut p, "w:pPr", &[]).append(tabs.clone());
+            }
+            for run in crate::fields::field(&code, "") {
+                p.append(run);
+            }
+            paragraphs.push(p);
+        }
+        let (&index, parent) = path.split_last().expect("TOC paragraph has a parent");
+        node_mut(body, parent)
+            .children
+            .splice(index..=index, paragraphs);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

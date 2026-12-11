@@ -9,4 +9,4 @@ pub mod omml;
 pub mod omml_reader;
 pub mod symbols;
 
-pub use latex_math::MathError;
+pub use latex_math::{BoldSymbolStyle, MathError, SansSymbolStyle, SymbolStyleContext};

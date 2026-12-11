@@ -66,31 +66,47 @@ impl fmt::Debug for LlmConfig {
 
 impl LlmConfig {
     /// Read configuration without printing or otherwise exposing the key.
+    ///
+    /// The shared gateway URL (`TEX2WORD_LLM_API_URL` or `XINGCHI_BASE_URL`)
+    /// takes precedence over a provider-specific URL. If no URL is set, the
+    /// default is `https://api.xingchiapi.com`, matching the review command.
+    /// When only a provider-specific URL is configured, that provider's key
+    /// is preferred over the shared gateway key.
     pub fn from_env() -> Result<Self, LlmError> {
-        let provider = std::env::var("TEX2WORD_LLM_PROVIDER")
-            .ok()
+        Self::from_env_with(|name| std::env::var(name).ok())
+    }
+
+    fn from_env_with(env_value: impl Fn(&str) -> Option<String>) -> Result<Self, LlmError> {
+        let env_value = |name: &str| env_value(name).filter(|value| !value.trim().is_empty());
+        let first_env = |names: &[&str]| names.iter().find_map(|name| env_value(name));
+        let provider = env_value("TEX2WORD_LLM_PROVIDER")
             .map(|v| Provider::parse(&v))
             .unwrap_or(Provider::Compatible);
-        let api_key = first_env(&[
-            "TEX2WORD_LLM_API_KEY",
-            "XINGCHI_API_KEY",
-            if provider == Provider::DeepSeek {
-                "DEEPSEEK_API_KEY"
-            } else {
-                "OPENAI_API_KEY"
-            },
-        ])
-        .ok_or(LlmError::MissingEnv("TEX2WORD_LLM_API_KEY"))?;
-        let api_url = first_env(&[
-            "TEX2WORD_LLM_API_URL",
-            "XINGCHI_BASE_URL",
-            if provider == Provider::DeepSeek {
-                "DEEPSEEK_BASE_URL"
-            } else {
-                "OPENAI_BASE_URL"
-            },
-        ])
-        .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+        let shared_url = first_env(&["TEX2WORD_LLM_API_URL", "XINGCHI_BASE_URL"]);
+        let provider_url_name = match provider {
+            Provider::OpenAi => "OPENAI_BASE_URL",
+            Provider::DeepSeek => "DEEPSEEK_BASE_URL",
+            Provider::Compatible => "XINGCHI_BASE_URL",
+        };
+        let provider_url = env_value(provider_url_name);
+        let provider_endpoint = shared_url.is_none() && provider_url.is_some();
+        let provider_key_name = match provider {
+            Provider::OpenAi => "OPENAI_API_KEY",
+            Provider::DeepSeek => "DEEPSEEK_API_KEY",
+            Provider::Compatible => "XINGCHI_API_KEY",
+        };
+        let api_key = env_value("TEX2WORD_LLM_API_KEY")
+            .or_else(|| {
+                if provider_endpoint {
+                    env_value(provider_key_name).or_else(|| env_value("XINGCHI_API_KEY"))
+                } else {
+                    env_value("XINGCHI_API_KEY").or_else(|| env_value(provider_key_name))
+                }
+            })
+            .ok_or(LlmError::MissingEnv("TEX2WORD_LLM_API_KEY"))?;
+        let api_url = shared_url
+            .or(provider_url)
+            .unwrap_or_else(|| "https://api.xingchiapi.com".to_string());
         let model = first_env(&[
             "TEX2WORD_LLM_MODEL",
             "XINGCHI_MODEL",
@@ -101,16 +117,11 @@ impl LlmConfig {
             },
         ])
         .ok_or(LlmError::MissingEnv("TEX2WORD_LLM_MODEL"))?;
-        let timeout = std::env::var("TEX2WORD_LLM_TIMEOUT_SECS")
-            .ok()
+        let timeout = env_value("TEX2WORD_LLM_TIMEOUT_SECS")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(120);
-        let temperature = std::env::var("TEX2WORD_LLM_TEMPERATURE")
-            .ok()
-            .and_then(|v| v.parse::<f32>().ok());
-        let max_tokens = std::env::var("TEX2WORD_LLM_MAX_TOKENS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok());
+        let temperature = env_value("TEX2WORD_LLM_TEMPERATURE").and_then(|v| v.parse::<f32>().ok());
+        let max_tokens = env_value("TEX2WORD_LLM_MAX_TOKENS").and_then(|v| v.parse::<u32>().ok());
         Ok(Self {
             provider,
             api_url,
@@ -142,14 +153,6 @@ impl LlmConfig {
     fn endpoint(&self) -> String {
         endpoint_url(&self.api_url)
     }
-}
-
-fn first_env(names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| {
-        std::env::var(name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    })
 }
 
 fn endpoint_url(url: &str) -> String {
@@ -439,11 +442,15 @@ fn parse_json_content(content: &str) -> Result<Value, LlmError> {
 
 fn truncate_error(text: &str, api_key: &str) -> String {
     const LIMIT: usize = 1000;
-    let mut value = text.chars().take(LIMIT).collect::<String>();
-    if !api_key.is_empty() {
-        value = value.replace(api_key, "<REDACTED>");
-    }
-    if text.chars().count() > LIMIT {
+    // Redact the complete response before truncating. Truncating first can
+    // leave the prefix of a key visible when the key crosses the limit.
+    let redacted = if api_key.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(api_key, "<REDACTED>")
+    };
+    let mut value = redacted.chars().take(LIMIT).collect::<String>();
+    if redacted.chars().count() > LIMIT {
         value.push('…');
     }
     value
@@ -454,6 +461,69 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    fn config_from_values(values: &[(&str, &str)]) -> Result<LlmConfig, LlmError> {
+        LlmConfig::from_env_with(|name| {
+            values
+                .iter()
+                .find_map(|(key, value)| (*key == name).then(|| (*value).to_string()))
+        })
+    }
+
+    #[test]
+    fn environment_config_defaults_to_the_review_commands_gateway() {
+        for provider in ["openai", "deepseek", "compatible"] {
+            let config = config_from_values(&[
+                ("TEX2WORD_LLM_PROVIDER", provider),
+                ("TEX2WORD_LLM_API_KEY", "fake-test-secret"),
+                ("TEX2WORD_LLM_MODEL", "test-model"),
+            ])
+            .unwrap();
+            assert_eq!(config.api_url, "https://api.xingchiapi.com");
+        }
+    }
+
+    #[test]
+    fn provider_endpoint_prefers_its_own_key_over_the_gateway_key() {
+        for (provider, url_var, key_var) in [
+            ("openai", "OPENAI_BASE_URL", "OPENAI_API_KEY"),
+            ("deepseek", "DEEPSEEK_BASE_URL", "DEEPSEEK_API_KEY"),
+        ] {
+            let config = config_from_values(&[
+                ("TEX2WORD_LLM_PROVIDER", provider),
+                ("TEX2WORD_LLM_MODEL", "test-model"),
+                ("XINGCHI_API_KEY", "fake-gateway-secret"),
+                (url_var, "https://provider.example/v1"),
+                (key_var, "fake-provider-secret"),
+            ])
+            .unwrap();
+            assert_eq!(config.api_url, "https://provider.example/v1");
+            assert_eq!(config.api_key, "fake-provider-secret");
+        }
+    }
+
+    #[test]
+    fn shared_endpoint_and_explicit_key_keep_their_precedence() {
+        let values = [
+            ("TEX2WORD_LLM_PROVIDER", "deepseek"),
+            ("TEX2WORD_LLM_MODEL", "test-model"),
+            ("XINGCHI_API_KEY", "fake-gateway-secret"),
+            ("DEEPSEEK_BASE_URL", "https://provider.example/v1"),
+            ("DEEPSEEK_API_KEY", "fake-provider-secret"),
+        ];
+        for url_var in ["TEX2WORD_LLM_API_URL", "XINGCHI_BASE_URL"] {
+            let mut shared_values = values.to_vec();
+            shared_values.push((url_var, "https://gateway.example/v1"));
+            let config = config_from_values(&shared_values).unwrap();
+            assert_eq!(config.api_url, "https://gateway.example/v1");
+            assert_eq!(config.api_key, "fake-gateway-secret");
+            shared_values.push(("TEX2WORD_LLM_API_KEY", "fake-explicit-secret"));
+            assert_eq!(
+                config_from_values(&shared_values).unwrap().api_key,
+                "fake-explicit-secret"
+            );
+        }
+    }
 
     #[test]
     fn endpoint_normalization() {
@@ -481,6 +551,27 @@ mod tests {
             truncate_error("gateway echoed secret abc123", "abc123"),
             "gateway echoed secret <REDACTED>"
         );
+    }
+
+    #[test]
+    fn api_key_crossing_error_body_limit_is_redacted_before_truncation() {
+        let prefix = "x".repeat(995);
+        let error = truncate_error(&format!("{prefix}fake-test-secret"), "fake-test-secret");
+        assert!(!error.contains("fake-"));
+        assert_eq!(error, format!("{prefix}<REDA…"));
+    }
+
+    #[test]
+    fn error_body_limit_applies_after_redacting_short_keys() {
+        let error = truncate_error(&"a".repeat(1000), "a");
+        assert_eq!(error.chars().count(), 1001);
+        assert!(error.ends_with('…'));
+    }
+
+    #[test]
+    fn error_body_limit_preserves_unicode_boundaries() {
+        let text = "错".repeat(1001);
+        assert_eq!(truncate_error(&text, ""), format!("{}…", "错".repeat(1000)));
     }
 
     #[test]

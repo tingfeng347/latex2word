@@ -719,8 +719,84 @@ pub fn read_optional(text: &str, i: usize) -> (Option<&str>, usize) {
     (None, i)
 }
 
+lazy_re!(
+    LITERAL_REGION_RE,
+    concat!(
+        r"\\begin\s*\{(?P<env>verbatim\*?|Verbatim\*?|lstlisting|minted|BVerbatim|LVerbatim)\}",
+        r"|\\(?P<inline>verb\*?|Verb)(?![A-Za-z@])"
+    )
+);
+
+/// Literal code is not a stream of TeX commands. Hide it from definition
+/// collection and recursive expansion, then restore its exact source bytes.
+pub(crate) fn protect_literal_regions(source: &str) -> (String, Vec<(String, String)>) {
+    let mut prefix = "\u{e000}tex2word-literal:".to_string();
+    while source.contains(&prefix) {
+        prefix.push('x');
+    }
+    let mut saved = Vec::new();
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+    let mut scan = 0;
+    while let Some(m) = LITERAL_REGION_RE.search_from(source, scan) {
+        // A backslash escaped by another backslash does not start a command.
+        let slashes = source[..m.start()]
+            .bytes()
+            .rev()
+            .take_while(|b| *b == b'\\')
+            .count();
+        if slashes % 2 != 0 {
+            scan = m.end();
+            continue;
+        }
+        let end = if let Some(env) = m.name("env").filter(|s| !s.is_empty()) {
+            let closing = format!("\\end{{{env}}}");
+            source[m.end()..]
+                .find(&closing)
+                .map(|i| m.end() + i + closing.len())
+        } else {
+            source[m.end()..].chars().next().and_then(|delimiter| {
+                if delimiter.is_whitespace() || delimiter.is_alphabetic() {
+                    return None;
+                }
+                let start = m.end() + delimiter.len_utf8();
+                let rest = &source[start..];
+                let close = rest.find(delimiter)?;
+                if rest[..close].contains('\n') {
+                    return None;
+                }
+                Some(start + close + delimiter.len_utf8())
+            })
+        };
+        let Some(end) = end else {
+            scan = m.end();
+            continue;
+        };
+        out.push_str(&source[pos..m.start()]);
+        let marker = format!("{prefix}{}\u{e001}", saved.len());
+        out.push_str(&marker);
+        saved.push((marker, source[m.start()..end].to_string()));
+        pos = end;
+        scan = end;
+    }
+    out.push_str(&source[pos..]);
+    (out, saved)
+}
+
+pub(crate) fn restore_literal_regions(mut source: String, saved: &[(String, String)]) -> String {
+    for (marker, literal) in saved {
+        source = source.replace(marker, literal);
+    }
+    source
+}
+
 /// Expand known macros in `source` (bounded recursion).
 pub fn expand(source: &str, macros: &Macros) -> String {
+    let (source, saved) = protect_literal_regions(source);
+    restore_literal_regions(expand_unprotected(&source, macros), &saved)
+}
+
+fn expand_unprotected(source: &str, macros: &Macros) -> String {
     if macros.is_empty() {
         return source.to_string();
     }
@@ -885,10 +961,37 @@ impl ExpansionBudget {
             let replaced_len = body
                 .len()
                 .checked_sub(count.checked_mul(parameter.len())?)?
-                .checked_add(count.checked_mul(arg.len())?)?;
+                .checked_add(count.checked_mul(arg.len().checked_add(2)?)?)?;
             self.check_size(replaced_len)?;
             self.spend(replaced_len)?;
-            body = body.replace(&parameter, arg);
+            let mut replaced = String::with_capacity(replaced_len);
+            let mut previous = 0;
+            for (start, _) in body.match_indices(&parameter) {
+                replaced.push_str(&body[previous..start]);
+                // Macro parameters splice token lists, not source strings:
+                // \textbackslash#1 with #1=begin must not become a new
+                // \textbackslashbegin control word.
+                if arg
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphabetic() || c == '@')
+                    && CONTROL_WORD_END_RE.is_match(&replaced)
+                {
+                    replaced.push(' ');
+                }
+                replaced.push_str(arg);
+                previous = start + parameter.len();
+                if body[previous..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphabetic() || c == '@')
+                    && CONTROL_WORD_END_RE.is_match(arg)
+                {
+                    replaced.push(' ');
+                }
+            }
+            replaced.push_str(&body[previous..]);
+            body = replaced;
         }
         Some(body)
     }
@@ -1022,6 +1125,274 @@ fn match_pattern(text: &str, j: usize, pattern: &[String]) -> Option<(Vec<String
 // definitions -- including the `\@for ... \do{...}` generator idiom common in
 // ML papers (`\cA..\cZ` calligraphic, `\bA..\bZ` blackboard, etc.).
 
+/// A closed group, unlike `read_balanced`'s best-effort truncated fallback.
+fn class_group(source: &str, start: usize) -> Option<(&str, usize)> {
+    if source.as_bytes().get(start) != Some(&b'{') {
+        return None;
+    }
+    let (body, end) = read_balanced(source, start);
+    (end == start + body.len() + 2).then_some((body, end))
+}
+
+/// An optional argument is also an unevaluated scope for this scanner.
+/// Brackets inside brace groups or control tokens cannot close it early.
+fn class_optional(source: &str, start: usize) -> Option<(&str, usize)> {
+    if source.as_bytes().get(start) != Some(&b'[') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = start + 1;
+    while i < source.len() {
+        match char_at(source, i)? {
+            '{' => {
+                i = class_group(source, i)?.1;
+                continue;
+            }
+            '\\' => {
+                i = static_control(source, i)?.1;
+                continue;
+            }
+            '[' => {
+                depth = depth.checked_add(1)?;
+                if depth > 64 {
+                    return None;
+                }
+            }
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&source[start + 1..i], i + 1));
+                }
+            }
+            '}' => return None,
+            _ => {}
+        }
+        i += char_at(source, i)?.len_utf8();
+    }
+    None
+}
+
+fn class_token_end(source: &str, start: usize) -> Option<usize> {
+    let start = skip_blanks(source, start);
+    match char_at(source, start)? {
+        '\\' => static_control(source, start).map(|(_, end)| end),
+        '{' | '}' => None,
+        c => Some(start + c.len_utf8()),
+    }
+}
+
+/// Select the actual preamble declaration, never an example in an argument
+/// or macro body. Conditional/dynamic class selection stays unsupported.
+fn selected_local_class(source: &str) -> Option<String> {
+    let source = strip_comments(source);
+    let mut i = 0;
+    while i < source.len() {
+        if source.as_bytes()[i] == b'{' {
+            i = class_group(&source, i)?.1;
+            continue;
+        }
+        if source.as_bytes()[i] == b'[' {
+            i = class_optional(&source, i)?.1;
+            continue;
+        }
+        let Some((name, end)) = static_control(&source, i) else {
+            i += char_at(&source, i)?.len_utf8();
+            continue;
+        };
+        if let Some(definition) = DEF_RE.match_at(&source, i) {
+            i = class_group(&source, definition.end() - 1)?.1;
+            continue;
+        }
+        if name == "documentclass" {
+            let options_start = skip_blanks(&source, end);
+            let after_options = if source.as_bytes().get(options_start) == Some(&b'[') {
+                class_optional(&source, options_start)?.1
+            } else {
+                options_start
+            };
+            let (class, _) = class_group(&source, skip_blanks(&source, after_options))?;
+            let class = class.trim();
+            return (!class.is_empty()
+                && class
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)))
+            .then(|| class.to_string());
+        }
+        if name == "begin" || name.starts_with("if") {
+            return None;
+        }
+        if name == "newif" {
+            i = class_token_end(&source, end)?;
+        } else {
+            i = end;
+        }
+    }
+    None
+}
+
+/// Class files contain executable setup programs. Only explicit robust
+/// declarations at unconditional top level enter the pure expander. Groups,
+/// hooks and unknown conditionals cannot establish document macro meanings.
+fn block_class_definitions(source: &str, blocked: &mut HashSet<String>) {
+    // Scan every declaration prefix, including declarations nested inside an
+    // installer body. Collecting only the outer macro would hide the names
+    // that the installer can redefine later when it executes.
+    for pattern in [&*NEWCOMMAND_RE, &*DEF_RE, &*LET_RE, &*XPARSE_RE] {
+        for declaration in pattern.find_iter(source) {
+            if let Some(name) = declaration.name("name") {
+                blocked.insert(name.to_string());
+            }
+        }
+    }
+    for declaration in NAMEDEF_RE.find_iter(source) {
+        blocked.insert(declaration.group_str(1).to_string());
+    }
+}
+
+fn unconditional_class_declarations(source: &str) -> Option<String> {
+    // Once character categories change, even a literal #1 may no longer be
+    // a macro parameter. Do not infer token meanings or guess a later reset.
+    if Regex::new(r"\\catcode(?![A-Za-z@])").is_match(source) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut blocked = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    let mut conditional_depth = 0usize;
+    let mut group_depth = 0usize;
+    let mut i = 0;
+    while i < source.len() {
+        if source.as_bytes()[i] == b'{' {
+            let (group, end) = class_group(source, i)?;
+            block_class_definitions(group, &mut blocked);
+            i = end;
+            continue;
+        }
+        if source.as_bytes()[i] == b'[' {
+            let (group, end) = class_optional(source, i)?;
+            block_class_definitions(group, &mut blocked);
+            i = end;
+            continue;
+        }
+        if source.as_bytes()[i] == b'}' {
+            return None;
+        }
+        let Some((name, end)) = static_control(source, i) else {
+            i += char_at(source, i)?.len_utf8();
+            continue;
+        };
+        if let Some(declaration) = NEWCOMMAND_RE.match_at(source, i) {
+            let body_start = skip_blanks(source, declaration.end());
+            let stop = if source.as_bytes().get(body_start) == Some(&b'{') {
+                class_group(source, body_start)?.1
+            } else if declaration.name("nargs").is_none() {
+                class_token_end(source, body_start)?
+            } else {
+                return None;
+            };
+            let declared = declaration.name("name")?.to_string();
+            if !seen.insert(declared.clone()) {
+                blocked.insert(declared.clone());
+            }
+            if conditional_depth == 0
+                && group_depth == 0
+                && declaration.name("kind") == Some("DeclareRobustCommand")
+            {
+                candidates.push((declared, &source[i..stop]));
+            } else {
+                blocked.insert(declared);
+            }
+            block_class_definitions(&source[body_start..stop], &mut blocked);
+            i = stop;
+            continue;
+        }
+        if let Some(definition) = DEF_RE.match_at(source, i) {
+            blocked.insert(definition.name("name")?.to_string());
+            let (body, stop) = class_group(source, definition.end() - 1)?;
+            block_class_definitions(body, &mut blocked);
+            i = stop;
+            continue;
+        }
+        if let Some(alias) = LET_RE.match_at(source, i) {
+            blocked.insert(alias.name("name")?.to_string());
+            i = alias.end();
+            continue;
+        }
+        if let Some(definition) = NAMEDEF_RE.match_at(source, i) {
+            blocked.insert(definition.group_str(1).to_string());
+            i = definition.end();
+            continue;
+        }
+        match name {
+            "newif" => {
+                i = class_token_end(source, end)?;
+                continue;
+            }
+            "begingroup" | "bgroup" => group_depth = group_depth.checked_add(1)?,
+            "endgroup" | "egroup" => group_depth = group_depth.checked_sub(1)?,
+            "fi" => conditional_depth = conditional_depth.checked_sub(1)?,
+            "else" | "or" if conditional_depth == 0 => return None,
+            "endinput" if conditional_depth == 0 && group_depth == 0 => break,
+            _ if name.starts_with("if") => {
+                conditional_depth = conditional_depth.checked_add(1)?;
+                if conditional_depth > 64 {
+                    return None;
+                }
+                // These conditionals compare raw tokens: an operand named
+                // \fi is not a branch terminator (nor is \ifx a nested test).
+                let operands = match name {
+                    "if" | "ifx" | "ifcat" => 2,
+                    "ifdefined" => 1,
+                    _ => 0,
+                };
+                i = end;
+                for _ in 0..operands {
+                    i = class_token_end(source, i)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if conditional_depth > 64 || group_depth > 64 {
+            return None;
+        }
+        i = end;
+    }
+    if conditional_depth != 0 || group_depth != 0 {
+        return None;
+    }
+    for (name, declaration) in candidates {
+        if !blocked.contains(&name) {
+            out.push_str(declaration);
+            out.push('\n');
+        }
+    }
+    Some(out)
+}
+
+fn load_local_class_macros(source: &str, base_dir: &str, known: &HashSet<String>) -> Macros {
+    let Some(class) = selected_local_class(source) else {
+        return Macros::new();
+    };
+    let path = pyos::join(base_dir, &[&format!("{class}.cls")]);
+    let Ok(source) = pyos::read_text(&path, Errors::Replace) else {
+        return Macros::new();
+    };
+    if source.len() > 1_048_576 {
+        return Macros::new();
+    }
+    let (source, _) = protect_literal_regions(&source);
+    let source = strip_comments(&source);
+    let Some(declarations) = unconditional_class_declarations(&source) else {
+        return Macros::new();
+    };
+    safe_only(collect_macros(&declarations).0)
+        .into_iter()
+        .filter(|(name, _)| !known.contains(name))
+        .collect()
+}
+
 lazy_re!(
     USEPKG_RE,
     r"\\(?:usepackage|RequirePackage)\s*(?:\[(?P<options>[^\]]*)\])?\s*\{(?P<names>[^}]+)\}"
@@ -1094,6 +1465,19 @@ const PROTECTED_NAMES: &[&str] = &[
 // A control sequence containing `@` is package-internal machinery.
 lazy_re!(AT_COMMAND_RE, r"\\[A-Za-z]*@|@[A-Za-z]");
 
+// The pure expander does not execute expl3 programs. Treating \tl_set:Nn as
+// ordinary text expands an author-facing wrapper into package implementation
+// tokens in the Word document. Keep the original call for the parser's
+// explicit unsupported-command diagnostic. Require the colon signature: a
+// math token such as \alpha_i is not an expl3 program.
+lazy_re!(EXPL_FUNCTION_RE, r"\\[A-Za-z_]+:[A-Za-z]*");
+
+fn contains_expl_program(body: &str) -> bool {
+    EXPL_FUNCTION_RE.is_match(body)
+        || body.contains("\\ExplSyntaxOn")
+        || body.contains("\\ProvidesExplPackage")
+}
+
 lazy_re!(MULTICOLUMN_RE, r"\\multicolumn(?![A-Za-z@])");
 
 /// The second multicolumn argument is column layout, consumed as metadata
@@ -1141,7 +1525,10 @@ fn is_safe_macro(mac: &Macro) -> bool {
     } else {
         body_without_ifx
     };
-    if UNSAFE_BODY_RE.is_match(&checked_body) || AT_COMMAND_RE.is_match(&checked_body) {
+    if UNSAFE_BODY_RE.is_match(&checked_body)
+        || AT_COMMAND_RE.is_match(&checked_body)
+        || contains_expl_program(&checked_body)
+    {
         return false;
     }
     // reject self-reference (direct recursion the expander can't terminate)
@@ -1644,8 +2031,12 @@ const NATIVE_ENVS: &[&str] = &[
     "abstract",
     "figure",
     "figure*",
+    "marginfigure",
+    "teaserfigure",
     "table",
     "table*",
+    "margintable",
+    "widetext",
     "itemize",
     "enumerate",
     "description",
@@ -1757,7 +2148,9 @@ pub fn collect_environments(source: &str) -> (Vec<Env>, String) {
         let name = hit.name("name").unwrap().to_string();
         let kind = pystr::lower(hit.name("kind").unwrap());
         let safe = !(ENV_UNSAFE_RE.search(bodies[0]).is_some()
-            || ENV_UNSAFE_RE.search(bodies[1]).is_some());
+            || ENV_UNSAFE_RE.search(bodies[1]).is_some()
+            || contains_expl_program(bodies[0])
+            || contains_expl_program(bodies[1]));
         let replaces_native = NATIVE_ENVS.contains(&name.as_str());
         let existing = envs.iter().position(|e| e.name == name);
         if safe && !replaces_native && !(kind == "provide" && existing.is_some()) {
@@ -1804,16 +2197,16 @@ pub fn expand_environments(source: &str, envs: &[Env]) -> String {
         let mut changed = false;
         loop {
             let Some(m) = pattern.search_from(&source, i) else {
-                out.push_str(&source[i..]);
+                push_tex_fragment(&mut out, &source[i..]);
                 break;
             };
             let env = envs.iter().find(|e| e.name == m.group_str(1)).unwrap();
             let Some((end_start, end_stop)) = matching_end(&source, m.end(), &env.name) else {
-                out.push_str(&source[i..m.end()]);
+                push_tex_fragment(&mut out, &source[i..m.end()]);
                 i = m.end();
                 continue;
             };
-            out.push_str(&source[i..m.start()]);
+            push_tex_fragment(&mut out, &source[i..m.start()]);
             let mut j = m.end();
             let args: Vec<String> = if let Some(argspec) = &env.argspec {
                 let (args, k) = read_xparse_args(argspec, &source, j);
@@ -1847,9 +2240,9 @@ pub fn expand_environments(source: &str, envs: &[Env]) -> String {
                 begin = resolve_conditionals(&begin);
                 end = resolve_conditionals(&end);
             }
-            out.push_str(&begin);
-            out.push_str(&source[inner_start.min(end_start)..end_start]);
-            out.push_str(&end);
+            push_tex_fragment(&mut out, &begin);
+            push_tex_fragment(&mut out, &source[inner_start.min(end_start)..end_start]);
+            push_tex_fragment(&mut out, &end);
             i = end_stop;
             changed = true;
         }
@@ -1859,6 +2252,20 @@ pub fn expand_environments(source: &str, envs: &[Env]) -> String {
         }
     }
     source
+}
+
+/// Preserve the control-word boundary between already-tokenized fragments.
+/// A generated \par followed by Visible must not become \parVisible.
+fn push_tex_fragment(out: &mut String, fragment: &str) {
+    if fragment
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '@')
+        && CONTROL_WORD_END_RE.is_match(out)
+    {
+        out.push(' ');
+    }
+    out.push_str(fragment);
 }
 
 /// `(start, stop)` of the `\end{name}` closing a `\begin{name}` (nesting-aware).
@@ -1895,6 +2302,7 @@ fn expand_table_scoped_macros(
     context: &str,
     base_dir: &str,
     depth: usize,
+    preserve_maketitle: bool,
 ) -> String {
     let mut outside = String::with_capacity(source.len());
     let mut scopes = Vec::new();
@@ -1930,8 +2338,13 @@ fn expand_table_scoped_macros(
     // Structural definitions using LaTeX internals only change presentation;
     // leave those commands for the parser, just as at document scope.
     merged.extend(local.into_iter().filter(|(name, mac)| {
-        !(PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&mac.body))
+        !(preserve_maketitle && name == "maketitle")
+            && !contains_expl_program(&mac.body)
+            && !(PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&mac.body))
     }));
+    if preserve_maketitle {
+        merged.remove("maketitle");
+    }
     let stripped = if context.is_empty() {
         stripped
     } else {
@@ -1946,6 +2359,7 @@ fn expand_table_scoped_macros(
             context,
             base_dir,
             depth + 1,
+            preserve_maketitle,
         );
         let table = format!(
             "{}{inner}{}",
@@ -1965,9 +2379,25 @@ pub fn expand_macros(source: &str, base_dir: &str) -> String {
 /// [`expand_macros`] with the commands the converter handles itself
 /// (`\providecommand` leaves those alone).
 pub fn expand_macros_known(source: &str, base_dir: &str, known: &HashSet<String>) -> String {
+    let (protected_source, saved) = protect_literal_regions(source);
+    let source = protected_source.as_str();
     let mut context = String::new();
-    let merged = load_local_package_macros(source, base_dir, &mut HashSet::new(), 0, &mut context);
-    let (envs, source) = collect_environments(source);
+    let mut merged = load_local_class_macros(source, base_dir, known);
+    merged.extend(load_local_package_macros(
+        source,
+        base_dir,
+        &mut HashSet::new(),
+        0,
+        &mut context,
+    ));
+    let (mut envs, source) = collect_environments(source);
+    let preserve_maketitle = selected_local_class(&source).as_deref() == Some("thuthesis");
+    if preserve_maketitle {
+        // Keep each thesis language's source-owned abstract boundary even
+        // when its definition is overridden. The parser separately checks
+        // unexpanded source before assigning any title or pagination intent.
+        envs.retain(|environment| !matches!(environment.name.as_str(), "abstract*" | "committee"));
+    }
     let mut source = expand_environments(&source, &envs);
     // \expandafter\def\csname name\endcsname{..}, \@namedef{name}{..}, \@nameuse{name}
     if source.contains("\\csname") || source.contains("\\@name") {
@@ -1976,8 +2406,19 @@ pub fn expand_macros_known(source: &str, base_dir: &str, known: &HashSet<String>
         source = NAMEDEF_RE.sub_fn(&source, |m| format!("\\def\\{}", m.group_str(1)));
         source = NAMEUSE_RE.sub_fn(&source, |m| format!("\\{}", m.group_str(1)));
     }
-    expand_table_scoped_macros(&source, &merged, known, &context, base_dir, 0)
-        .replace(NOEXPAND, "\\")
+    restore_literal_regions(
+        expand_table_scoped_macros(
+            &source,
+            &merged,
+            known,
+            &context,
+            base_dir,
+            0,
+            preserve_maketitle,
+        )
+        .replace(NOEXPAND, "\\"),
+        &saved,
+    )
 }
 
 #[cfg(test)]

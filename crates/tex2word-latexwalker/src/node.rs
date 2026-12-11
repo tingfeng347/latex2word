@@ -66,6 +66,8 @@ pub struct ParsedArgs {
     /// set for the verbatim parsers (`\verb`, `verbatim`)
     pub verbatim_text: Option<String>,
     pub verbatim_delimiters: Option<(char, char)>,
+    /// A static char primitive's font slot, not a Unicode interpretation.
+    pub char_code: Option<u32>,
 }
 
 impl Node {

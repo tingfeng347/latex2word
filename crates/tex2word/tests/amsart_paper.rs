@@ -97,6 +97,20 @@ fn amsart_paper_fixture() {
     assert!(xml.matches("<m:nary>").count() >= 3);
 
     let w = warnings(&r);
+    let (placements, w): (Vec<_>, Vec<_>) = w
+        .into_iter()
+        .partition(|message| message.starts_with("float-placement: "));
+    let placement_warning = |request: &str| {
+        format!("float-placement: {request}: placement degraded to source-order body content; TeX float position selection and queue scheduling are not evaluated")
+    };
+    assert_eq!(
+        placements,
+        [
+            placement_warning("table[tb]"),
+            placement_warning("figure[tb]"),
+            placement_warning("table[p]")
+        ]
+    );
     if tex2word_backend::raster::has_pdf_support() {
         assert!(w.is_empty(), "{w:#?}");
         assert_eq!(media.len(), 1, "the PDF figure is embedded");
@@ -119,6 +133,12 @@ fn scissors_manuscript() {
     assert!(r.report.math_omml >= 362, "math: {}", r.report.math_omml);
     let (media, _, _) = package_parts(&r.docx);
     let w = warnings(&r);
+    let w: Vec<_> = w.into_iter().filter(|message| {
+        if message.starts_with("float-placement: ") {
+            assert!(message.ends_with("placement degraded to source-order body content; TeX float position selection and queue scheduling are not evaluated"));
+            false
+        } else { true }
+    }).collect();
     if tex2word_backend::raster::has_pdf_support()
         && !tex2word_backend::tikz::available_engines().is_empty()
     {

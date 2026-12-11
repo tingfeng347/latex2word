@@ -5,7 +5,12 @@ usage: tex2word convert [-h] [-o OUTPUT] [--report REPORT]
                         [--number-by-section] [--citations {static,zotero}]
                         [--columns N] [--frontend {pure,latexml}]
                         [--math-image-fallback] [--csl STYLE.csl]
-                        [--reference-doc TEMPLATE.docx] [--lang BCP47] [-q]
+                        [--reference-doc TEMPLATE.docx] [--resolved-layout JSON]
+                        [--lang BCP47] [--main-font FAMILY]
+                        [--cjk-main-font FAMILY] [--cjk-sans-font FAMILY]
+                        [--cjk-mono-font FAMILY] [--mono-font FAMILY] [-q]
+                        [--math-bold-style {tex,iso}]
+                        [--math-sans-style {upright,italic}]
                         input
 
 positional arguments:
@@ -32,10 +37,8 @@ options:
   --citations {static,zotero}
                         citation output: 'static' formatted text, or live
                         'zotero' CSL fields
-  --columns N           lay out the body in N page columns; the default (1)
-                        auto-detects
-                        \documentclass[twocolumn]/\twocolumn/multicols, and
-                        N>1 overrides
+  --columns N           explicitly lay out the body in 1 to 8 page columns;
+                        omitted: use validated layout or source detection
   --frontend {pure,latexml}
                         parser: 'pure' (pylatexenc) or 'latexml' (genuine TeX
                         expansion)
@@ -51,4 +54,32 @@ options:
   --lang BCP47          document language for Word spell-check/accessibility
                         (e.g. en-US, de-DE); overrides the babel/polyglossia
                         language detected in the source
+  --main-font FAMILY    explicit target Latin body font
+  --cjk-main-font FAMILY
+                        explicit target East-Asian body font
+  --cjk-sans-font FAMILY
+                        explicit target East-Asian heading/title font
+  --cjk-mono-font FAMILY
+                        explicit target East-Asian code font
+  --mono-font FAMILY    explicit target Latin code font. Font options override
+                        the corresponding source/template font defaults;
+                        omitted options preserve them. Families must already
+                        be installed in the target application. These options
+                        require editable mode; they do not change page
+                        geometry or embed/install fonts
+  --resolved-layout JSON
+                        evaluated TeX geometry, columns and normal size/leading
+                        from the project pipeline; rejects changed source or
+                        project file inventory (editable mode only). Keep
+                        metadata/output outside the immutable project tree.
+                        Reference DOCX
+                        styles/geometry and explicit --columns take precedence
+  --math-bold-style {tex,iso}
+                        explicit unicode-math generic bold alphabet for native
+                        math (editable mode only); independent of sans shape
+  --math-sans-style {upright,italic}
+                        explicit unicode-math sans alphabet shape. When either
+                        math style option is supplied, the other uses its TeX
+                        default (bold: tex; sans: upright) unless also supplied.
+                        Both omitted: preserve default behavior and diagnostics
   -q, --quiet           suppress the stderr summary

@@ -2,7 +2,7 @@
 //! program text is never interpreted as document markup.
 use std::collections::HashMap;
 
-use crate::macros::{read_arg, read_optional};
+use crate::macros::{collect_macros, local_package_sources, read_arg, read_optional, Macros};
 use crate::preprocess::split_options;
 use tex2word_ir::re::Regex;
 use tex2word_ir::CodeBlock;
@@ -40,6 +40,78 @@ fn substitute(template: &str, args: &[String]) -> Option<String> {
         out.push_str(args.get(digit.checked_sub(1)?)?);
     }
     Some(out)
+}
+
+/// Carry static listing typography alongside the preserved figure source.
+/// Resolving named sizes here retains local style overrides before the normal
+/// macro expander consumes the listing definition. The semantic CodeBlock and
+/// its round-trip JSON stay unchanged.
+fn listing_font(value: &str, macros: &Macros) -> Option<String> {
+    let name = value.trim().strip_prefix('\\')?;
+    let standard = match name {
+        "tiny" => Some((5.0, 6.0)),
+        "scriptsize" => Some((7.0, 8.0)),
+        "footnotesize" => Some((8.0, 9.5)),
+        "small" => Some((9.0, 11.0)),
+        "normalsize" => Some((10.0, 12.0)),
+        _ => None,
+    };
+    let metrics = if let Some(definition) = macros.get(name) {
+        let dimensions = Regex::new(
+            r"\\@setfontsize\s*\\[A-Za-z@]+\s*(?P<size>\{[^{}]+\}|\\@[A-Za-z@]+)\s*(?P<leading>\{[^{}]+\}|\\@[A-Za-z@]+)",
+        );
+        let found = dimensions.search(&definition.body)?;
+        let number = |raw: &str| {
+            let value = raw
+                .trim()
+                .trim_start_matches('{')
+                .trim_end_matches('}')
+                .trim();
+            let value = match value {
+                r"\@vpt" => "5",
+                r"\@vipt" => "6",
+                r"\@viipt" => "7",
+                r"\@viiipt" => "8",
+                r"\@ixpt" => "9",
+                r"\@xpt" => "10",
+                r"\@xipt" => "11",
+                r"\@xiipt" => "12",
+                other => other.trim_end_matches("pt"),
+            };
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0 && *v <= 200.0)
+        };
+        Some((
+            number(found.name("size")?)?,
+            number(found.name("leading")?)?,
+        ))
+    } else {
+        standard
+    };
+    metrics.map(|(size, leading)| format!(r"\fontsize{{{size}}}{{{leading}}}"))
+}
+
+/// Preserve only a font package whose typewriter metrics are known to the
+/// backend. Package-like names in comments or other command arguments do not
+/// count as declarations.
+fn listing_source_font_family(context: &str) -> Option<&'static str> {
+    let packages = Regex::new(
+        r"\\(?:usepackage|RequirePackage)(?![A-Za-z@])\s*(?:\[[^\]]*\])?\s*\{(?P<packages>[^{}]*)\}",
+    );
+    let context = crate::preprocess::strip_comments(context);
+    packages
+        .find_iter(&context)
+        .iter()
+        .any(|declaration| {
+            declaration.name("packages").is_some_and(|packages| {
+                packages
+                    .split(',')
+                    .any(|package| package.trim() == "newtxtt")
+            })
+        })
+        .then_some("newtxtt")
 }
 
 /// Recognize only a bounded `\newtcbinputlisting` with a static listing file.
@@ -84,6 +156,8 @@ pub(crate) fn extract(source: &str, base_dir: &str) -> (String, HashMap<String, 
         edits.push((found.start(), end, String::new()));
     }
     let mut listings = HashMap::new();
+    let mut font_macros = None;
+    let mut font_context = None;
     for def in &definitions {
         let scope_end = definitions
             .iter()
@@ -141,6 +215,39 @@ pub(crate) fn extract(source: &str, base_dir: &str) -> (String, HashMap<String, 
                 continue;
             };
             let minted = split_options(get("minted options").unwrap_or(""));
+            let mut layout = Vec::new();
+            for key in ["fontupper", "fonttitle"] {
+                if let Some(value) = get(key) {
+                    let context = font_context.get_or_insert_with(|| {
+                        format!("{}\n{source}", local_package_sources(source, base_dir))
+                    });
+                    let macros = font_macros.get_or_insert_with(|| collect_macros(context).0);
+                    if let Some(font) = listing_font(value, macros) {
+                        layout.push(format!("{key}={{{font}}}"));
+                    }
+                }
+            }
+            if layout.iter().any(|option| option.starts_with("fontupper=")) {
+                if let Some(family) = font_context.as_deref().and_then(listing_source_font_family) {
+                    layout.push(format!("fontfamily={{{family}}}"));
+                }
+            }
+            for key in ["linenos", "numbers", "highlightlines"] {
+                if let Some((_, value)) = minted.iter().rev().find(|(k, _)| k == key) {
+                    layout.push(format!("{key}={{{value}}}"));
+                }
+            }
+            if kv
+                .iter()
+                .any(|(key, _)| key.starts_with("attach boxed title to bottom"))
+            {
+                layout.push("title position={bottom}".into());
+            }
+            let layout = if layout.is_empty() {
+                String::new()
+            } else {
+                format!("[{}]", layout.join(","))
+            };
             let line_number = |key: &str| {
                 minted
                     .iter()
@@ -171,7 +278,10 @@ pub(crate) fn extract(source: &str, base_dir: &str) -> (String, HashMap<String, 
             edits.push((
                 call.start(),
                 end,
-                format!("\\twinputlisting{{{}}}{{{id}}}", get("title").unwrap_or("")),
+                format!(
+                    "\\twinputlisting{layout}{{{}}}{{{id}}}",
+                    get("title").unwrap_or("")
+                ),
             ));
         }
     }
