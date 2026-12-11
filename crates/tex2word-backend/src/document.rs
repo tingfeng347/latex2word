@@ -126,6 +126,8 @@ fn bookmark_for(label: &str) -> String {
 /// Writer options (the `DocumentWriter` keyword arguments).
 pub struct WriterOptions {
     pub base_dir: String,
+    /// Directories declared by LaTeX's \\graphicspath.
+    pub image_paths: Vec<String>,
     pub image_math_renderer: Option<Box<dyn ImageMathRenderer>>,
     pub number_by_section: bool,
     pub citation_mode: String,
@@ -137,12 +139,20 @@ pub struct WriterOptions {
     pub header_footer_refs: Vec<(String, String, String)>,
     /// document preamble (for compiling TikZ pictures)
     pub preamble: String,
+    /// Explicit source title rules: top/bottom (width, text gap) in points.
+    pub title_rules: [Option<(f64, f64)>; 2],
+    /// Source heading levels explicitly declared with a one-em run-in gap.
+    /// Empty preserves the ordinary, separate heading paragraphs.
+    pub run_in_heading_levels: Vec<i64>,
+    /// Source body alignment, used only when a paragraph has no explicit one.
+    pub body_alignment: Option<String>,
 }
 
 impl Default for WriterOptions {
     fn default() -> Self {
         WriterOptions {
             base_dir: ".".into(),
+            image_paths: Vec::new(),
             image_math_renderer: None,
             number_by_section: false,
             citation_mode: "static".into(),
@@ -151,6 +161,9 @@ impl Default for WriterOptions {
             page_pgmar: None,
             header_footer_refs: Vec::new(),
             preamble: String::new(),
+            title_rules: [None, None],
+            run_in_heading_levels: Vec::new(),
+            body_alignment: None,
         }
     }
 }
@@ -159,7 +172,11 @@ impl Default for WriterOptions {
 pub struct DocumentWriter<'r> {
     report: &'r mut ConversionReport,
     base_dir: String,
+    image_paths: Vec<String>,
     preamble: String,
+    title_rules: [Option<(f64, f64)>; 2],
+    run_in_heading_levels: Vec<i64>,
+    body_alignment: Option<String>,
     number_by_section: bool,
     citation_mode: String,
     columns: i64,
@@ -214,7 +231,11 @@ impl<'r> DocumentWriter<'r> {
         let mut w = DocumentWriter {
             report,
             base_dir: opts.base_dir,
+            image_paths: opts.image_paths,
             preamble: opts.preamble,
+            title_rules: opts.title_rules,
+            run_in_heading_levels: opts.run_in_heading_levels,
+            body_alignment: opts.body_alignment,
             number_by_section: opts.number_by_section,
             citation_mode: opts.citation_mode,
             columns: opts.columns.max(1),
@@ -317,12 +338,49 @@ impl<'r> DocumentWriter<'r> {
             }
             match region {
                 Region::Title => self.title_block(&doc.meta, body),
-                Region::Block(i) => self.block(&doc.blocks[i], body, "Normal"),
+                Region::Block(i) => {
+                    self.block(&doc.blocks[i], body, "Normal");
+                    if self.is_run_in_pair(&doc.blocks, i) {
+                        if let Some(heading) = body.children.last_mut() {
+                            // A native Word style separator hides only the
+                            // paragraph mark. The heading, its bookmark and its
+                            // paragraph style remain available to navigation
+                            // and the round-trip reader.
+                            let ppr = get_ppr(heading);
+                            sub(ppr, "w:spacing", &[("w:after", "0")]);
+                            let rpr = sub(ppr, "w:rPr", &[]);
+                            sub(rpr, "w:vanish", &[]);
+                            sub(rpr, "w:specVanish", &[]);
+                        }
+                    } else if i > 0 && self.is_run_in_pair(&doc.blocks, i - 1) {
+                        if let Some(paragraph) = body.children.last_mut() {
+                            // The negative one-em after-skip is horizontal
+                            // space in the body's font, not an extra paragraph.
+                            // Tag this layout-only space so the round-trip
+                            // reader never treats it as edited source prose.
+                            let mut gap = el("w:sdt", &[]);
+                            let properties = sub(&mut gap, "w:sdtPr", &[]);
+                            sub(properties, "w:tag", &[("w:val", "tex2word:run-in-gap")]);
+                            sub(&mut gap, "w:sdtContent", &[])
+                                .append(run("\u{2003}", &RunStyle::default()));
+                            paragraph.insert(1, gap);
+                        }
+                    }
+                }
             }
             prev = Some(cols);
         }
         let sect = self.sect_pr(Some(prev.unwrap_or(n)), false);
         body.append(sect);
+    }
+
+    fn is_run_in_pair(&self, blocks: &[Block], index: usize) -> bool {
+        matches!(
+            (blocks.get(index), blocks.get(index + 1)),
+            (Some(Block::Heading(heading)), Some(Block::Paragraph(paragraph)))
+                if self.run_in_heading_levels.contains(&heading.level)
+                    && paragraph.align.is_none()
+        )
     }
 
     /// An empty paragraph carrying a continuous section break.
@@ -338,6 +396,28 @@ impl<'r> DocumentWriter<'r> {
     fn title_block(&mut self, meta: &DocumentMeta, body: &mut Element) {
         if let Some(title) = meta.title.as_ref().filter(|t| !t.is_empty()) {
             let mut p = styled_paragraph("Title");
+            if self.title_rules.iter().any(Option::is_some) {
+                let borders = sub(get_ppr(&mut p), "w:pBdr", &[]);
+                for (side, rule) in ["top", "bottom"].into_iter().zip(self.title_rules) {
+                    if let Some((width, gap)) = rule {
+                        if !width.is_finite() || !gap.is_finite() {
+                            continue;
+                        }
+                        let size = (width * 8.0).round().clamp(2.0, 96.0).to_string();
+                        let space = gap.round().clamp(0.0, 31.0).to_string();
+                        sub(
+                            borders,
+                            &format!("w:{side}"),
+                            &[
+                                ("w:val", "single"),
+                                ("w:sz", &size),
+                                ("w:space", &space),
+                                ("w:color", "auto"),
+                            ],
+                        );
+                    }
+                }
+            }
             self.inlines(title, &mut p);
             body.append(p);
         }
@@ -400,7 +480,12 @@ impl<'r> DocumentWriter<'r> {
             Block::Heading(h) => self.heading(h, body),
             Block::Paragraph(para) => {
                 let mut p = styled_paragraph(default_style);
-                if let Some(a) = para.align.as_deref().filter(|a| !a.is_empty()) {
+                if let Some(a) = para
+                    .align
+                    .as_deref()
+                    .or(self.body_alignment.as_deref())
+                    .filter(|a| !a.is_empty())
+                {
                     set_align(&mut p, a);
                 }
                 self.inlines(&para.inlines, &mut p);
@@ -682,7 +767,22 @@ impl<'r> DocumentWriter<'r> {
             .map(|r| r.cells.iter().map(|c| c.colspan).sum::<i64>())
             .max()
             .unwrap_or(1);
-        let widths: Vec<Option<i64>>;
+        let text_width_twips = self.text_width_emu / 635;
+        let infer_merged_widths = !block.layout
+            && block
+                .rows
+                .iter()
+                .any(|row| row.cells.iter().any(|cell| cell.colspan > 1))
+            && (0..ncols.max(0) as usize).any(|column| {
+                block
+                    .colwidths
+                    .get(column)
+                    .copied()
+                    .flatten()
+                    .is_none_or(|width| width == 0.0)
+            });
+        let mut widths: Vec<Option<i64>>;
+        let mut cell_margin_twips = 108;
         {
             let tpr = sub(&mut tbl, "w:tblPr", &[]);
             if block.layout {
@@ -698,11 +798,15 @@ impl<'r> DocumentWriter<'r> {
                 sub(tpr, "w:tblW", &[("w:w", "0"), ("w:type", "auto")]);
                 let borders = sub(tpr, "w:tblBorders", &[]);
                 for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-                    sub(
-                        borders,
-                        &format!("w:{side}"),
-                        &[("w:val", "single"), ("w:sz", "4"), ("w:color", "auto")],
-                    );
+                    if block.booktabs {
+                        sub(borders, &format!("w:{side}"), &[("w:val", "nil")]);
+                    } else {
+                        sub(
+                            borders,
+                            &format!("w:{side}"),
+                            &[("w:val", "single"), ("w:sz", "4"), ("w:color", "auto")],
+                        );
+                    }
                 }
                 // p{width} column widths -> twips (dxa); 914400 EMU = 1440 twips
                 widths = block
@@ -710,6 +814,36 @@ impl<'r> DocumentWriter<'r> {
                     .iter()
                     .map(|w| w.filter(|w| *w != 0.0).map(|w| (w / 635.0) as i64))
                     .collect();
+            }
+            if infer_merged_widths {
+                // Give every column in a merged table a common measurable
+                // grid. Without it some readers assign a spanning header the
+                // width of one cell, despite its correct gridSpan.
+                widths.resize(ncols.max(0) as usize, None);
+                let fixed_width: i64 = widths.iter().flatten().sum();
+                let auto_columns = widths.iter().filter(|width| width.is_none()).count() as i64;
+                let remaining_width = (text_width_twips - fixed_width).max(auto_columns);
+                let auto_width = remaining_width / auto_columns;
+                let mut remainder = remaining_width % auto_columns;
+                for width in &mut widths {
+                    if width.is_none() {
+                        *width = Some(auto_width + i64::from(remainder > 0));
+                        remainder = (remainder - 1).max(0);
+                    }
+                }
+                // Preserve at least 90% of even a narrow column for its
+                // content. The normal 108-twip side margins can consume nearly
+                // half of a dense numeric column and split editable numbers.
+                cell_margin_twips = widths.iter().flatten().min().copied().unwrap_or(2160) / 20;
+                cell_margin_twips = cell_margin_twips.min(108);
+                let margins = sub(tpr, "w:tblCellMar", &[]);
+                for side in ["left", "right"] {
+                    sub(
+                        margins,
+                        &format!("w:{side}"),
+                        &[("w:w", &cell_margin_twips.to_string()), ("w:type", "dxa")],
+                    );
+                }
             }
         }
         {
@@ -727,6 +861,15 @@ impl<'r> DocumentWriter<'r> {
         }
         // vertical-merge continuations keyed by starting column index ->
         // (rows still to merge, colspan of the merged cell)
+        let fixed_width: i64 = widths.iter().flatten().sum();
+        let auto_columns = (0..ncols.max(0) as usize)
+            .filter(|&i| widths.get(i).copied().flatten().is_none())
+            .count();
+        let auto_width = if auto_columns > 0 {
+            ((text_width_twips - fixed_width).max(0) / auto_columns as i64).max(1)
+        } else {
+            0
+        };
         let mut vmerge_pending: HashMap<i64, (i64, i64)> = HashMap::new();
         for row in &block.rows {
             let mut tr = el("w:tr", &[]);
@@ -748,7 +891,32 @@ impl<'r> DocumentWriter<'r> {
                     .filter(|&c| c >= 0 && (c as usize) < widths.len())
                     .map(|c| widths[c as usize].unwrap_or(0))
                     .sum();
-                self.table_cell(&mut tr, cell, if span_w != 0 { Some(span_w) } else { None });
+                let available_width: i64 = (col..col + cell.colspan)
+                    .map(|c| {
+                        widths
+                            .get(c as usize)
+                            .copied()
+                            .flatten()
+                            .unwrap_or(auto_width)
+                    })
+                    .sum();
+                self.table_cell(
+                    &mut tr,
+                    cell,
+                    if span_w != 0 { Some(span_w) } else { None },
+                    available_width,
+                    cell_margin_twips,
+                );
+                if block.booktabs {
+                    if let Some(cell_xml) = tr.children.last_mut() {
+                        if row.rule_above {
+                            set_table_cell_border(cell_xml, "top", "8");
+                        }
+                        if row.rule_below {
+                            set_table_cell_border(cell_xml, "bottom", "6");
+                        }
+                    }
+                }
                 if cell.rowspan > 1 {
                     vmerge_pending.insert(col, (cell.rowspan - 1, cell.colspan));
                 }
@@ -769,7 +937,14 @@ impl<'r> DocumentWriter<'r> {
         }
     }
 
-    fn table_cell(&mut self, tr: &mut Element, cell: &TableCell, width: Option<i64>) {
+    fn table_cell(
+        &mut self,
+        tr: &mut Element,
+        cell: &TableCell,
+        width: Option<i64>,
+        available_width: i64,
+        horizontal_margin: i64,
+    ) {
         let mut tc = el("w:tc", &[]);
         {
             let tcpr = sub(&mut tc, "w:tcPr", &[]);
@@ -804,6 +979,11 @@ impl<'r> DocumentWriter<'r> {
                 );
             }
         }
+        // Images and relative widths use the same content box as cell text,
+        // including inside a Figure, an inline wrapper or another table.
+        let page_width = self.text_width_emu;
+        self.text_width_emu =
+            ((available_width - horizontal_margin * 2).max(1) * 635).min(page_width);
         let mut last_is_para = false;
         for cb in &cell.blocks {
             if let Block::Paragraph(para) = cb {
@@ -821,6 +1001,7 @@ impl<'r> DocumentWriter<'r> {
         if !last_is_para {
             tc.append(styled_paragraph("Normal"));
         }
+        self.text_width_emu = page_width;
         tr.append(tc);
     }
 
@@ -872,10 +1053,12 @@ impl<'r> DocumentWriter<'r> {
             return Vec::new();
         }
         let pictures = tikz::extract_pictures(&block.source);
-        let results: Vec<Option<(Vec<u8>, i64, i64)>> = pictures
-            .iter()
-            .map(|pic| tikz::render_picture(pic, &block.source, &self.preamble, &self.base_dir))
-            .collect();
+        let results = tikz::render_figure(
+            &block.source,
+            &self.preamble,
+            &self.base_dir,
+            self.text_width_emu,
+        );
         if pictures.is_empty()
             && !tikz::DRAWING_ENVS
                 .iter()
@@ -891,6 +1074,8 @@ impl<'r> DocumentWriter<'r> {
                 "no TeX engine on PATH (install e.g. xelatex/pdflatex)"
             } else if !raster::has_pdf_support() {
                 "install poppler (pdftoppm) to rasterise the compiled figure"
+            } else if tikz::needs_composition(&block.source) && tikz::which("pdfcrop").is_none() {
+                "install pdfcrop to crop the composed figure"
             } else {
                 "the TikZ compile failed (set TEX2WORD_TIKZ_DEBUG=1 to see the log)"
             };
@@ -1044,21 +1229,31 @@ impl<'r> DocumentWriter<'r> {
     }
 
     fn resolve_image_path(&self, rel: &str) -> Option<String> {
-        let path = if rel.starts_with('/') {
-            rel.to_string()
-        } else {
-            pyos::join(&self.base_dir, &[rel])
-        };
-        if pyos::isfile(&path) {
-            return Some(path);
-        }
-        // graphicx resolves a missing extension against known formats
-        let base = pyos::splitext(&path).0.to_string();
-        for candidate in [&path, &base] {
-            for ext in [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps"] {
-                let c = format!("{candidate}{ext}");
-                if pyos::isfile(&c) {
-                    return Some(c);
+        let mut roots = vec![self.base_dir.clone()];
+        roots.extend(self.image_paths.iter().map(|path| {
+            if path.starts_with('/') {
+                path.clone()
+            } else {
+                pyos::join(&self.base_dir, &[path])
+            }
+        }));
+        for root in roots {
+            let path = if rel.starts_with('/') {
+                rel.to_string()
+            } else {
+                pyos::join(&root, &[rel])
+            };
+            if pyos::isfile(&path) {
+                return Some(path);
+            }
+            // graphicx resolves a missing extension against known formats
+            let base = pyos::splitext(&path).0.to_string();
+            for candidate in [&path, &base] {
+                for ext in [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps"] {
+                    let c = format!("{candidate}{ext}");
+                    if pyos::isfile(&c) {
+                        return Some(c);
+                    }
                 }
             }
         }
@@ -1541,7 +1736,7 @@ impl<'r> DocumentWriter<'r> {
         // leaf + style-carrying nodes thread the accumulated run style; the
         // rest (math, refs, links, ...) render once
         match node {
-            Inline::Text(Text { value }) => p.append(run(value, st)),
+            Inline::Text(Text { value }) => append_text_runs(p, value, st),
             Inline::Emphasis(e) => {
                 let st2 = st.with_flag(&e.kind);
                 for child in &e.inlines {
@@ -1854,10 +2049,62 @@ impl<'r> DocumentWriter<'r> {
     }
 }
 
+/// Set one horizontal rule on a table cell, preserving any other cell borders
+/// (for example a partial `\cmidrule` already emitted by the table parser).
+fn set_table_cell_border(cell: &mut Element, side: &str, size: &str) {
+    let tcpr = cell
+        .find_mut(&qn("w:tcPr"))
+        .expect("table cell properties exist");
+    let borders = if let Some(borders) = tcpr.find_mut(&qn("w:tcBorders")) {
+        borders
+    } else {
+        sub(tcpr, "w:tcBorders", &[])
+    };
+    let border = if let Some(border) = borders.find_mut(&qn(&format!("w:{side}"))) {
+        border
+    } else {
+        sub(borders, &format!("w:{side}"), &[])
+    };
+    border.set(&qn("w:val"), "single");
+    border.set(&qn("w:sz"), size);
+    border.set(&qn("w:space"), "0");
+    border.set(&qn("w:color"), "auto");
+}
+
 // -- run / paragraph primitives ------------------------------------------- //
 
 fn run(text: &str, st: &RunStyle) -> Element {
+    run_with_symbol_font(text, st, false)
+}
+
+/// Split text around symbol stand-ins so the symbol font never captures
+/// adjacent body text in the same Word run.
+fn append_text_runs(p: &mut Element, text: &str, st: &RunStyle) {
+    let mut start = 0;
+    let mut segment_is_symbol = None;
+    for (index, ch) in text.char_indices() {
+        let is_symbol = is_symbol_glyph(ch);
+        if let Some(previous) = segment_is_symbol {
+            if previous != is_symbol {
+                p.append(run_with_symbol_font(&text[start..index], st, previous));
+                start = index;
+            }
+        }
+        segment_is_symbol = Some(is_symbol);
+    }
+    if let Some(is_symbol) = segment_is_symbol {
+        p.append(run_with_symbol_font(&text[start..], st, is_symbol));
+    } else {
+        p.append(run(text, st));
+    }
+}
+
+fn run_with_symbol_font(text: &str, st: &RunStyle, symbol_font: bool) -> Element {
     let mut r = el("w:r", &[]);
+    // Icon macros are normalized to Unicode by the frontend. Letting Word or
+    // WPS choose a fallback font makes the same document render differently
+    // on macOS and Windows. Pin only the symbol run; adjacent text keeps its
+    // document font.
     let color = st.color.as_deref().filter(|c| !c.is_empty());
     let shade = st.shade.as_deref().filter(|c| !c.is_empty());
     let size = st.size.filter(|s| *s != 0);
@@ -1874,6 +2121,7 @@ fn run(text: &str, st: &RunStyle) -> Element {
         || st.strike
         || st.highlight
         || size.is_some()
+        || symbol_font
     {
         let rpr = sub(&mut r, "w:rPr", &[]);
         // ECMA-376 CT_RPr order: rStyle, rFonts, b, i, smallCaps, strike,
@@ -1881,7 +2129,18 @@ fn run(text: &str, st: &RunStyle) -> Element {
         if st.hyperlink {
             sub(rpr, "w:rStyle", &[("w:val", "Hyperlink")]);
         }
-        if st.typewriter {
+        if symbol_font {
+            sub(
+                rpr,
+                "w:rFonts",
+                &[
+                    ("w:ascii", "Segoe UI Symbol"),
+                    ("w:hAnsi", "Segoe UI Symbol"),
+                    ("w:eastAsia", "Segoe UI Symbol"),
+                    ("w:cs", "Segoe UI Symbol"),
+                ],
+            );
+        } else if st.typewriter {
             sub(
                 rpr,
                 "w:rFonts",
@@ -1933,6 +2192,96 @@ fn run(text: &str, st: &RunStyle) -> Element {
     r
 }
 
+/// Unicode stand-ins emitted for FontAwesome/pifont and text symbols.
+fn is_symbol_glyph(c: char) -> bool {
+    matches!(
+        c,
+        '✉' | '☎'
+            | '✓'
+            | '✔'
+            | '☑'
+            | '✗'
+            | '✘'
+            | '★'
+            | '♥'
+            | '→'
+            | '←'
+            | '↑'
+            | '↓'
+            | '⟶'
+            | 'ℹ'
+            | '⚠'
+            | '♪'
+            | '☀'
+            | '☁'
+            | '−'
+            | '≡'
+            | '□'
+            | '●'
+            | '⚑'
+            | '•'
+            | '⓪'
+            | '①'
+            | '②'
+            | '③'
+            | '④'
+            | '⑤'
+            | '⑥'
+            | '⑦'
+            | '⑧'
+            | '⑨'
+            | '⑩'
+            | '⑪'
+            | '⑫'
+            | '⑬'
+            | '⑭'
+            | '⑮'
+            | '⑯'
+            | '⑰'
+            | '⑱'
+            | '⑲'
+            | '⑳'
+            | '❶'
+            | '❷'
+            | '❸'
+            | '❹'
+            | '❺'
+            | '❻'
+            | '❼'
+            | '❽'
+            | '❾'
+            | '❿'
+            | '⓫'
+            | '⓬'
+            | '⓭'
+            | '⓮'
+            | '⓯'
+            | '⓰'
+            | '⓱'
+            | '⓲'
+            | '⓳'
+            | '⓴'
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_font_does_not_capture_neighboring_body_text() {
+        let mut paragraph = el("w:p", &[]);
+        append_text_runs(&mut paragraph, "body ✉ body", &RunStyle::default());
+        let xml = String::from_utf8(serialize(&paragraph).unwrap()).unwrap();
+
+        assert_eq!(xml.matches("<w:r>").count(), 3);
+        assert_eq!(xml.matches("Segoe UI Symbol").count(), 4);
+        assert!(xml.contains("body "));
+        assert!(xml.contains("✉"));
+        assert!(xml.contains(" body"));
+    }
+}
+
 fn tab_run() -> Element {
     let mut r = el("w:r", &[]);
     sub(&mut r, "w:tab", &[]);
@@ -1953,6 +2302,7 @@ fn set_align(p: &mut Element, align: &str) {
     let jc = match align {
         "center" => "center",
         "right" => "end",
+        "justify" => "both",
         _ => "start",
     };
     sub(get_ppr(p), "w:jc", &[("w:val", jc)]);
@@ -2170,4 +2520,420 @@ fn style_math_runs(omath: &mut Element, color: Option<&str>, size: Option<i64>) 
             None => mr.insert(0, wrpr),
         }
     });
+}
+
+#[cfg(test)]
+mod source_paragraph_tests {
+    use super::*;
+    use tex2word_ir::TableRow;
+    use tex2word_ooxml::parse::fromstring;
+
+    fn prose(text: &str, align: Option<&str>) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Text(Text { value: text.into() })],
+            align: align.map(str::to_string),
+        })
+    }
+
+    fn heading(level: i64) -> Block {
+        Block::Heading(Heading {
+            level,
+            inlines: vec![Inline::Text(Text {
+                value: "Compiler Diagnostics".into(),
+            })],
+            numbered: false,
+            label: Some("sec:diagnostics".into()),
+            ..Heading::default()
+        })
+    }
+
+    fn build(blocks: Vec<Block>, opts: WriterOptions) -> (Document, Vec<u8>) {
+        let doc = Document {
+            blocks,
+            ..Document::default()
+        };
+        let mut report = ConversionReport::default();
+        let bytes = DocumentWriter::new(&mut report, opts).build(&doc).unwrap();
+        (doc, bytes)
+    }
+
+    #[test]
+    fn configured_run_in_heading_uses_a_style_separator_and_preserves_structure() {
+        let blocks = vec![
+            heading(4),
+            prose("The diagnostics-based scoring function.", None),
+        ];
+        let original = blocks.clone();
+        let (doc, bytes) = build(
+            blocks,
+            WriterOptions {
+                run_in_heading_levels: vec![4],
+                ..WriterOptions::default()
+            },
+        );
+        assert_eq!(doc.blocks, original, "layout must not mutate the source IR");
+        let tree = fromstring(&bytes).unwrap();
+        let paragraphs = tree.find(&qn("w:body")).unwrap().findall(&qn("w:p"));
+        assert_eq!(
+            paragraphs.len(),
+            2,
+            "keep the heading/prose round-trip boundary"
+        );
+        let heading = paragraphs[0];
+        assert!(heading
+            .find_path(&[&qn("w:pPr"), &qn("w:rPr"), &qn("w:specVanish")])
+            .is_some());
+        assert!(heading
+            .find_path(&[&qn("w:pPr"), &qn("w:rPr"), &qn("w:vanish")])
+            .is_some());
+        assert_eq!(
+            heading
+                .find_path(&[&qn("w:pPr"), &qn("w:pStyle")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("Heading4")
+        );
+        assert!(heading.find(&qn("w:bookmarkStart")).is_some());
+        assert!(heading.find(&qn("w:bookmarkEnd")).is_some());
+        assert_eq!(
+            paragraphs[1].children[1]
+                .find_path(&[&qn("w:sdtContent"), &qn("w:r"), &qn("w:t")])
+                .unwrap()
+                .text
+                .as_deref(),
+            Some("\u{2003}")
+        );
+        assert!(paragraphs[1]
+            .find_path(&[&qn("w:pPr"), &qn("w:rPr")])
+            .is_none());
+    }
+
+    #[test]
+    fn run_in_heading_only_joins_an_immediately_following_plain_paragraph() {
+        for next in [
+            Block::MathBlock(MathBlock::default()),
+            Block::Table(Table::default()),
+        ] {
+            let (_, bytes) = build(
+                vec![heading(4), next, prose("Later prose.", None)],
+                WriterOptions {
+                    run_in_heading_levels: vec![4],
+                    ..WriterOptions::default()
+                },
+            );
+            let tree = fromstring(&bytes).unwrap();
+            let body = tree.find(&qn("w:body")).unwrap();
+            let h = body.find(&qn("w:p")).unwrap();
+            assert!(h
+                .find_path(&[&qn("w:pPr"), &qn("w:rPr"), &qn("w:specVanish")])
+                .is_none());
+        }
+        let (_, bytes) = build(
+            vec![heading(3), prose("Separate subsection prose.", None)],
+            WriterOptions {
+                run_in_heading_levels: vec![4],
+                ..WriterOptions::default()
+            },
+        );
+        let tree = fromstring(&bytes).unwrap();
+        assert!(tree.iter(Some(&qn("w:specVanish"))).is_empty());
+    }
+
+    #[test]
+    fn source_body_alignment_is_scoped_and_explicit_alignment_wins() {
+        let table = Table {
+            rows: vec![TableRow {
+                cells: vec![TableCell {
+                    blocks: vec![prose("A table cell.", None)],
+                    align: "left".into(),
+                    ..TableCell::default()
+                }],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        };
+        let (_, bytes) = build(
+            vec![
+                prose("Source body.", None),
+                prose("Explicitly left.", Some("left")),
+                prose("Explicitly centered.", Some("center")),
+                Block::Table(table),
+            ],
+            WriterOptions {
+                body_alignment: Some("justify".into()),
+                ..WriterOptions::default()
+            },
+        );
+        let tree = fromstring(&bytes).unwrap();
+        let body = tree.find(&qn("w:body")).unwrap();
+        let paragraphs = body.findall(&qn("w:p"));
+        assert_eq!(
+            paragraphs[0]
+                .find_path(&[&qn("w:pPr"), &qn("w:jc")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("both")
+        );
+        assert!(paragraphs[1]
+            .find_path(&[&qn("w:pPr"), &qn("w:jc")])
+            .is_none());
+        assert_eq!(
+            paragraphs[2]
+                .find_path(&[&qn("w:pPr"), &qn("w:jc")])
+                .unwrap()
+                .get(&qn("w:val")),
+            Some("center")
+        );
+        let table = body.find(&qn("w:tbl")).unwrap();
+        assert!(table.iter(Some(&qn("w:jc"))).is_empty());
+    }
+
+    #[test]
+    fn empty_source_paragraph_options_preserve_existing_output() {
+        let blocks = vec![
+            heading(4),
+            prose("The diagnostics-based scoring function.", None),
+        ];
+        let (_, bytes) = build(blocks.clone(), WriterOptions::default());
+        let (_, explicit_defaults) = build(
+            blocks,
+            WriterOptions {
+                run_in_heading_levels: Vec::new(),
+                body_alignment: None,
+                ..WriterOptions::default()
+            },
+        );
+        assert_eq!(bytes, explicit_defaults);
+        let tree = fromstring(&bytes).unwrap();
+        assert!(tree.iter(Some(&qn("w:specVanish"))).is_empty());
+        assert!(tree.iter(Some(&qn("w:jc"))).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod table_image_tests {
+    use super::*;
+    use tex2word_ir::TableRow;
+    use tex2word_ooxml::parse::fromstring;
+
+    #[test]
+    fn booktabs_tables_use_horizontal_rules_without_a_grid() {
+        let table = Table {
+            booktabs: true,
+            rows: vec![
+                TableRow {
+                    cells: vec![TableCell::default(), TableCell::default()],
+                    rule_above: true,
+                    rule_below: true,
+                    ..TableRow::default()
+                },
+                TableRow {
+                    cells: vec![TableCell::default(), TableCell::default()],
+                    rule_below: true,
+                    ..TableRow::default()
+                },
+            ],
+            ..Table::default()
+        };
+        let mut report = ConversionReport::default();
+        let mut writer = DocumentWriter::new(&mut report, WriterOptions::default());
+        let xml = writer
+            .build(&Document {
+                blocks: vec![Block::Table(table)],
+                ..Document::default()
+            })
+            .unwrap();
+        let tree = fromstring(&xml).unwrap();
+        let table = tree.find_path(&[&qn("w:body"), &qn("w:tbl")]).unwrap();
+        let table_borders = table
+            .find_path(&[&qn("w:tblPr"), &qn("w:tblBorders")])
+            .unwrap();
+        for side in ["top", "bottom", "left", "right", "insideH", "insideV"] {
+            assert_eq!(
+                table_borders
+                    .find(&qn(&format!("w:{side}")))
+                    .unwrap()
+                    .get(&qn("w:val")),
+                Some("nil")
+            );
+        }
+        let rows = table.findall(&qn("w:tr"));
+        assert_eq!(rows.len(), 2);
+        let first_cells = rows[0].findall(&qn("w:tc"));
+        let second_cells = rows[1].findall(&qn("w:tc"));
+        for cell in &first_cells {
+            let borders = cell
+                .find_path(&[&qn("w:tcPr"), &qn("w:tcBorders")])
+                .unwrap();
+            assert_eq!(
+                borders.find(&qn("w:top")).unwrap().get(&qn("w:sz")),
+                Some("8")
+            );
+            assert_eq!(
+                borders.find(&qn("w:bottom")).unwrap().get(&qn("w:sz")),
+                Some("6")
+            );
+        }
+        for cell in &second_cells {
+            let borders = cell
+                .find_path(&[&qn("w:tcPr"), &qn("w:tcBorders")])
+                .unwrap();
+            assert!(borders.find(&qn("w:top")).is_none());
+            assert_eq!(
+                borders.find(&qn("w:bottom")).unwrap().get(&qn("w:sz")),
+                Some("6")
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_columns_give_merged_headers_their_full_grid_width() {
+        let table = Table {
+            rows: vec![
+                TableRow {
+                    cells: vec![
+                        TableCell::default(),
+                        TableCell {
+                            colspan: 7,
+                            ..TableCell::default()
+                        },
+                        TableCell {
+                            colspan: 7,
+                            ..TableCell::default()
+                        },
+                    ],
+                    ..TableRow::default()
+                },
+                TableRow {
+                    cells: vec![TableCell::default(); 15],
+                    ..TableRow::default()
+                },
+            ],
+            // A fixed first column must keep its source width while the
+            // unmeasured columns share the remaining text width.
+            colwidths: vec![Some(635_000.0)],
+            ..Table::default()
+        };
+        let mut report = ConversionReport::default();
+        let mut writer = DocumentWriter::new(&mut report, WriterOptions::default());
+        let page_width = writer.text_width_emu / 635;
+        let mut body = el("w:body", &[]);
+        writer.table(&table, &mut body);
+        let table = &body.children[0];
+        let grid = table.find(&qn("w:tblGrid")).unwrap();
+        let widths: Vec<i64> = grid
+            .children
+            .iter()
+            .map(|column| {
+                column
+                    .get(&qn("w:w"))
+                    .expect("merged tables need an explicit width for every grid column")
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(widths.len(), 15);
+        assert_eq!(widths[0], 1000);
+        assert_eq!(widths.iter().sum::<i64>(), page_width);
+        for row in table.findall(&qn("w:tr")) {
+            let mut column = 0;
+            for cell in row.findall(&qn("w:tc")) {
+                let properties = cell.find(&qn("w:tcPr")).unwrap();
+                let span: usize = properties
+                    .find(&qn("w:gridSpan"))
+                    .map(|span| span.get(&qn("w:val")).unwrap().parse().unwrap())
+                    .unwrap_or(1);
+                let width: i64 = properties
+                    .find(&qn("w:tcW"))
+                    .expect("merged table cells need widths matching the shared grid")
+                    .get(&qn("w:w"))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert_eq!(width, widths[column..column + span].iter().sum::<i64>());
+                column += span;
+            }
+        }
+        let margins = table
+            .find(&qn("w:tblPr"))
+            .unwrap()
+            .find(&qn("w:tblCellMar"))
+            .expect("narrow columns need explicit margins to preserve content space");
+        for side in ["w:left", "w:right"] {
+            let margin: i64 = margins
+                .find(&qn(side))
+                .unwrap()
+                .get(&qn("w:w"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(margin * 20 <= *widths.iter().min().unwrap());
+        }
+    }
+
+    #[test]
+    fn cell_images_fit_their_own_content_width_and_restore_page_width() {
+        let path = std::env::temp_dir().join(format!("tex2word-cell-{}.png", std::process::id()));
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&1000_u32.to_be_bytes());
+        png.extend_from_slice(&500_u32.to_be_bytes());
+        std::fs::write(&path, png).unwrap();
+        let image = Image {
+            path: path.to_string_lossy().into_owned(),
+            rel_width: Some(0.5),
+            ..Image::default()
+        };
+        let table = Table {
+            rows: vec![TableRow {
+                cells: vec![
+                    TableCell {
+                        blocks: vec![Block::Paragraph(Paragraph {
+                            inlines: vec![Inline::Image(image.clone())],
+                            ..Paragraph::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                    TableCell {
+                        blocks: vec![Block::Figure(Figure {
+                            image: Some(Image {
+                                rel_width: None,
+                                width: Some(9_000_000.0),
+                                ..image
+                            }),
+                            ..Figure::default()
+                        })],
+                        ..TableCell::default()
+                    },
+                ],
+                ..TableRow::default()
+            }],
+            ..Table::default()
+        };
+        let mut report = ConversionReport::default();
+        let mut writer = DocumentWriter::new(&mut report, WriterOptions::default());
+        let page_width = writer.text_width_emu;
+        let xml = writer
+            .build(&Document {
+                blocks: vec![Block::Table(table)],
+                ..Document::default()
+            })
+            .unwrap();
+        assert_eq!(writer.text_width_emu, page_width);
+        let tree = fromstring(&xml).unwrap();
+        let extents = tree.iter(Some(&qn("wp:extent")));
+        assert_eq!(extents.len(), 2);
+        let widths: Vec<i64> = extents
+            .iter()
+            .map(|e| e.get("cx").unwrap().parse().unwrap())
+            .collect();
+        let cell_content = page_width / 2 - 216 * 635;
+        assert!(widths[0] <= cell_content / 2 + 635, "{widths:?}");
+        assert!(widths[1] <= cell_content, "{widths:?}");
+        for extent in extents {
+            let width: i64 = extent.get("cx").unwrap().parse().unwrap();
+            let height: i64 = extent.get("cy").unwrap().parse().unwrap();
+            assert!((width - height * 2).abs() <= 2);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }

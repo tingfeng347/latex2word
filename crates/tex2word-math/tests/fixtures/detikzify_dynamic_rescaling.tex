@@ -1,0 +1,11 @@
+V'_{i,j} =
+  \begin{cases}
+    \frac
+      {V_{i,j}-\min(\bm{V}_{i,:}\backslash\{-1\})}
+      {\max(\bm{V}_{i,:})-\min(\bm{V}_{i,:}\backslash\{-1\})}
+     & \text{if $V_{i,j}\neq-1$
+       and $\max(\bm{V}_{i,:})\neq\min(\bm{V}_{i,:}\backslash\{-1\})$},\\
+    \phantom{-}0 & \text{if $V_{i,j}\neq-1$
+       and $\max(\bm{V}_{i,:})=\min(\bm{V}_{i,:}\backslash\{-1\})$},\\
+    -1 & \text{otherwise}.
+  \end{cases}

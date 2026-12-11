@@ -7,6 +7,57 @@ tracks the reference implementation and shares its version numbers; see
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Preserve complete TikZ figures that combine saved boxes and overlay nodes;
+  compile their shared picture context together and crop the resulting PDF.
+- Resolve nested inputs through inherited graphics search paths before the
+  current directory, preventing a section from loading itself repeatedly.
+- Render `\phantom` as editable OMML and treat `\xspace` as a math no-op;
+  apply text-mode `\xspace` punctuation exceptions.
+- Evaluate bounded author-list macros and explicit local package options,
+  retaining malformed or unknown conditionals as source. Honor explicit
+  title rules, author breaks, abstract headings, body and heading sizes,
+  fonts, line spacing and page margins from local styles. Empty author
+  marks no longer generate empty footnotes.
+- Parse repeated and custom table columns, trimmed `\cmidrule` rules and
+  optional minipage arguments; retain length-register tokens and table
+  content inside macro wrappers. Constrain cell images to the cell width,
+  and emit explicit column grids and compact cell padding for auto-width
+  tables with merged cells.
+- Decode natbib short-author/year labels separately from their long-author
+  suffix, keep `\citealp`/`\citealt` delimiters, and render bibliography
+  links using display text without losing name accents or token boundaries.
+- Preserve file-backed `\newtcbinputlisting` programs as literal, titled
+  code blocks, including source line limits, instead of expanding their
+  contents as document macros.
+- Honor xparse optional braced arguments and inherited package switches in
+  body conditionals; bound cumulative macro expansion work before allocation.
+- Pair visual-review pages by their numeric page names and report missing or
+  extra pages instead of comparing different pages by directory position.
+- Search inherited `\graphicspath` directories before the including file's
+  sibling fallback for `\input`, `\include`, and `\subfile`.
+
+### Added
+
+- Experimental fixed-page fidelity and SyncTeX-positioned export modes, plus
+  deterministic rendered-page review and a shell-free external render wrapper.
+  These paths are documented separately because they may require TeX/PDFium
+  tooling or an external vision endpoint.
+
+### Regression snapshots
+
+The reviewed Rust snapshots intentionally depart from Python 1.1.0 for
+the fixes above. In particular, author/year citations no longer nest
+parentheses, TeX control-space newlines do not create raw paragraphs, and
+table column specifications do not count letters inside layout arguments
+or dimension units as extra columns. Reviewed table DOCX snapshots also
+include explicit merged-cell widths and padding. Function snapshots retain
+control-word boundaries and budgeted expansion fallbacks, and decode BBL
+display wrappers and natbib metadata. The captured inputs remain unchanged.
+
 ## 2.4.0 — 2026-10-29 — catch up with the Python 1.1.0 reference
 
 Ports the Python tex2word **1.1.0** fixes (yfyang86/tex2word#45/#46) into the

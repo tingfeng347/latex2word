@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
@@ -18,3 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 tex2word.workspace = true
+tex2word-fidelity.workspace = true
+tex2word-llm.workspace = true
+tex2word-vision.workspace = true
+serde_json.workspace = true
+serde.workspace = true

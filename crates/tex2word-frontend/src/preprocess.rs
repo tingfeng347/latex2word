@@ -23,6 +23,7 @@ lazy_re!(
     INPUT_RE,
     r"\\(?:input|include)\s*\{([^}]+)\}|\\input[ \t]+(?![\\{])([^\s{}%\\]+)"
 );
+lazy_re!(GRAPHICSPATH_RE, r"\\graphicspath(?![A-Za-z@])");
 // subfiles: \subfile{f} / \subfileinclude{f} inline the subfile's document body
 lazy_re!(SUBFILE_RE, r"\\subfile(?:include)?\s*\{([^}]+)\}");
 lazy_re!(ENDINPUT_RE, r"\\endinput(?![A-Za-z@])");
@@ -31,8 +32,31 @@ lazy_re!(
     IMPORT_RE,
     r"\\(?:sub)?(?:import|includefrom|inputfrom)\s*\{([^}]+)\}\s*\{([^}]+)\}"
 );
-// booktabs \cmidrule(lr){2-3} trim spec -- drop the (lr)/(l)/(r)
-lazy_re!(CMIDRULE_TRIM_RE, r"(\\cmidrule)\s*\([lr]*\)");
+lazy_re!(
+    CMIDRULE_TRIM_RE,
+    r"\\cmidrule(?![A-Za-z@])(?:\s*\[[^\]]*\])?\s*"
+);
+
+/// Word's partial cell borders do not have booktabs' end trimming. Consume
+/// that layout argument completely, including dimension groups such as
+/// l{\tabcolsep}r{\dimexpr 2pt+1pt\relax}, before the walker reads {a-b}.
+fn strip_cmidrule_trims(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+    for m in CMIDRULE_TRIM_RE.find_iter(source) {
+        if source.as_bytes().get(m.end()) != Some(&b'(') {
+            continue;
+        }
+        let (_, end) = read_balanced(source, m.end(), '(', ')');
+        if !source[..end].ends_with(')') {
+            continue;
+        }
+        out.push_str(&source[pos..m.end()]);
+        pos = end;
+    }
+    out.push_str(&source[pos..]);
+    out
+}
 
 /// environments whose body is verbatim: a `%` there is text, not a comment
 const VERBATIM_ENVS: &[&str] = &[
@@ -183,6 +207,12 @@ fn flatten_inputs_depth(
     } else {
         dirs.to_vec()
     };
+    // Some projects copy graphicx's search list to LaTeX's input path and
+    // then `\input` drawing sources from it. Resolve inherited graphics
+    // paths before the current-directory fallback, as graphicx does.
+    let mut search_dirs = graphicspath_dirs(source, base_dir);
+    search_dirs.extend(dirs);
+    let search_dirs = dedupe(&search_dirs);
     let inline = |path: &str, nested: Vec<String>, body_only: bool| -> io::Result<String> {
         let mut inner = strip_comments(&control_chars(&pyos::read_text(path, Errors::Strict)?));
         if body_only {
@@ -246,12 +276,15 @@ fn flatten_inputs_depth(
         // current file; its own \input{}s look in dir first
         let directory = pystr::strip(m.group_str(1));
         let name = pystr::strip(m.group_str(2));
-        let search: Vec<String> = dirs.iter().map(|d| pyos::join2(d, directory)).collect();
+        let search: Vec<String> = search_dirs
+            .iter()
+            .map(|d| pyos::join2(d, directory))
+            .collect();
         let Some(path) = find(name, &search) else {
             return String::new();
         };
-        let mut nested = vec![pyos::dirname(&path)];
-        nested.extend(dirs.iter().cloned());
+        let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
+        nested.extend(search_dirs.iter().skip(1).cloned());
         match inline(&path, nested, false) {
             Ok(text) => glue(source, m.start(), text),
             Err(e) => {
@@ -262,10 +295,11 @@ fn flatten_inputs_depth(
     });
     let source = SUBFILE_RE.sub_fn(&source, |m| {
         // a subfile's own paths are relative to its directory (subfiles package)
-        let Some(path) = find(pystr::strip(m.group_str(1)), &dirs) else {
+        let Some(path) = find(pystr::strip(m.group_str(1)), &search_dirs) else {
             return String::new();
         };
-        let nested = vec![pyos::dirname(&path), dirs[0].clone()];
+        let mut nested = vec![pyos::dirname(&path), search_dirs[0].clone()];
+        nested.extend(search_dirs.iter().skip(1).cloned());
         match inline(&path, nested, true) {
             Ok(text) => glue(&source, m.start(), text),
             Err(e) => {
@@ -279,10 +313,13 @@ fn flatten_inputs_depth(
             Some(g) if !g.is_empty() => g,
             _ => m.group_str(2),
         };
-        let Some(path) = find(pystr::strip(raw), &dirs) else {
+        let Some(path) = find(pystr::strip(raw), &search_dirs) else {
             return String::new(); // missing include -> drop (graceful degradation)
         };
-        let nested = vec![dirs[0].clone(), pyos::dirname(&path)];
+        // Inherited input paths precede the including-file sibling fallback.
+        // Otherwise sections/mcts.tex can input itself instead of graphics/mcts.tex.
+        let mut nested = search_dirs.clone();
+        nested.push(pyos::dirname(&path));
         match inline(&path, nested, false) {
             Ok(text) => glue(&source, m.start(), text),
             Err(e) => {
@@ -310,6 +347,49 @@ fn dedupe(dirs: &[String]) -> Vec<String> {
     out
 }
 
+/// Paths declared by `\graphicspath`, resolved from the main document dir.
+fn graphicspath_dirs(source: &str, base_dir: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for command in GRAPHICSPATH_RE.find_iter(source) {
+        let mut open = command.end();
+        while open < source.len() {
+            let ch = source[open..].chars().next().unwrap();
+            if !ch.is_whitespace() {
+                break;
+            }
+            open += ch.len_utf8();
+        }
+        if open >= source.len() || !source[open..].starts_with('{') {
+            continue;
+        }
+        let (body, _) = read_balanced(source, open, '{', '}');
+        let mut i = 0;
+        while i < body.len() {
+            let ch = body[i..].chars().next().unwrap();
+            if ch.is_whitespace() {
+                i += ch.len_utf8();
+                continue;
+            }
+            if ch != '{' {
+                // Ignore invalid/nonstandard material between directory groups.
+                i += ch.len_utf8();
+                continue;
+            }
+            let (path, next) = read_balanced(body, i, '{', '}');
+            let path = path.trim();
+            if !path.is_empty() {
+                paths.push(if path.starts_with('/') {
+                    pyos::normpath(path)
+                } else {
+                    pyos::normpath(&pyos::join2(base_dir, path))
+                });
+            }
+            i = next;
+        }
+    }
+    dedupe(&paths)
+}
+
 // \verb* (show-spaces form) -> \verb, which pylatexenc parses natively.
 lazy_re!(VERBSTAR_RE, r"\\verb\*");
 // Delimiter-form inline listings -> \verb<delim>…<delim>.
@@ -332,7 +412,7 @@ lazy_re!(
 );
 
 /// `key=value` pairs of a listings option list (top-level commas only).
-fn split_options(opts: &str) -> Vec<(String, String)> {
+pub(crate) fn split_options(opts: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut depth = 0i64;
     let mut buf = String::new();
@@ -826,7 +906,7 @@ pub fn preprocess(source: &str, base_dir: &str) -> io::Result<String> {
     source = VERBSTAR_RE.sub(r"\\verb", &source);
     source = MINTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
     source = LSTINLINE_DELIM_RE.sub_fn(&source, |m| format!(r"\verb{}", m.group_str(1)));
-    source = CMIDRULE_TRIM_RE.sub(r"\1", &source);
+    source = strip_cmidrule_trims(&source);
     Ok(normalize_listing_envs(&source))
 }
 
@@ -1056,6 +1136,54 @@ mod tests {
         // \protect\input{x} must not glue into \protectQuality
         let out = flatten_inputs(r"\caption{\protect\input{generated/cap}}", base).unwrap();
         assert_eq!(out, r"\caption{\protect Quality}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn input_searches_graphicspath_directories() {
+        let dir = std::env::temp_dir().join(format!("t2w-graphicspath-{}", std::process::id()));
+        let graphics = dir.join("graphics");
+        std::fs::create_dir_all(&graphics).unwrap();
+        std::fs::write(
+            graphics.join("architecture.tex"),
+            r"before \input{diagram-body} after",
+        )
+        .unwrap();
+        // An inherited graphics path must win over a same-named file in the
+        // main document directory.
+        std::fs::write(dir.join("architecture.tex"), "WRONG-BASE").unwrap();
+        std::fs::write(
+            graphics.join("diagram-body.tex"),
+            r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}",
+        )
+        .unwrap();
+        let source = r"\graphicspath{{graphics/}}\input{architecture}";
+        let out = flatten_inputs(source, dir.to_str().unwrap()).unwrap();
+        assert!(
+            out.contains(r"\begin{tikzpicture}"),
+            "flattened source: {out}"
+        );
+        assert!(out.contains("before") && out.contains("after"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn input_graphics_path_precedes_including_file_sibling_fallback() {
+        let dir = std::env::temp_dir().join(format!("t2w-input-collision-{}", std::process::id()));
+        let sections = dir.join("sections");
+        let graphics = dir.join("graphics");
+        std::fs::create_dir_all(&sections).unwrap();
+        std::fs::create_dir_all(&graphics).unwrap();
+        std::fs::write(
+            sections.join("mcts.tex"),
+            r"Section text \begin{figure}\input{mcts.tex}\end{figure} $V$",
+        )
+        .unwrap();
+        std::fs::write(graphics.join("mcts.tex"), "DRAWING").unwrap();
+        let source = r"\graphicspath{{graphics/}}\input{sections/mcts}";
+        let out = flatten_inputs(source, dir.to_str().unwrap()).unwrap();
+        assert_eq!(out.matches("Section text").count(), 1, "{out}");
+        assert!(out.contains(r"\begin{figure}DRAWING\end{figure}"), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

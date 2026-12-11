@@ -91,6 +91,8 @@ fn cite_cmd(mode: &str) -> &'static str {
     match mode {
         "paren" => "citep",
         "text" => "citet",
+        "bare" => "citealp",
+        "text-bare" => "citealt",
         "foot" => "footcite",
         "author" => "citeauthor",
         "year" => "citeyear",

@@ -22,6 +22,7 @@ use common::{convert_dir, fixture_dir, package_parts, tikz_tools, warnings};
 use std::path::Path;
 use tex2word_ir::json;
 use tex2word_ir::ToJson;
+use tex2word_ooxml::{parse::fromstring, qn};
 
 #[test]
 fn tikz_paper_fixture() {
@@ -55,12 +56,23 @@ fn tikz_paper_fixture() {
     if rendered {
         // every reference resolves (incl. the second \label of a heading)
         // and both figures render: 1 + 2 stacked pictures, none wider than
-        // the text column (6.5in = 5943600 EMU on letter paper, 1in margins)
+        // the text width selected by the fixture's explicit geometry.
         assert!(w.is_empty(), "{w:#?}");
         assert_eq!(media.len(), 3, "{media:?}");
         assert_eq!(widths.len(), 3);
+        let root = fromstring(xml.as_bytes()).unwrap();
+        let section = root.iter(Some(&qn("w:sectPr")))[0];
+        let size = section.find(&qn("w:pgSz")).unwrap();
+        let margins = section.find(&qn("w:pgMar")).unwrap();
+        let twips = |element: &tex2word_ooxml::Element, name: &str| {
+            element.get(&qn(name)).unwrap().parse::<i64>().unwrap()
+        };
+        assert_eq!(twips(margins, "w:left"), 1080);
+        assert_eq!(twips(margins, "w:right"), 1080);
+        let text_width =
+            (twips(size, "w:w") - twips(margins, "w:left") - twips(margins, "w:right")) * 635;
         assert!(
-            widths.iter().all(|&cx| cx > 0 && cx <= 5_943_600),
+            widths.iter().all(|&cx| cx > 0 && cx <= text_width),
             "{widths:?}"
         );
     } else {

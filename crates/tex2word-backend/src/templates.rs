@@ -97,7 +97,12 @@ pub fn apply_fonts(
         if let Some(rpr) = default_rpr(&mut root) {
             set_rfonts(
                 rpr,
-                &[("ascii", main), ("hAnsi", main), ("eastAsia", cjk_main)],
+                &[
+                    ("ascii", main),
+                    ("hAnsi", main),
+                    ("cs", main),
+                    ("eastAsia", cjk_main),
+                ],
             );
         }
     }
@@ -133,4 +138,32 @@ pub fn apply_fonts(
         }
     }
     serialize(&root).unwrap_or_else(|_| styles_xml.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_font_is_applied_to_all_latin_script_slots() {
+        let styles = apply_fonts(
+            &load_styles_xml(),
+            Some("Latin Modern Roman"),
+            None,
+            None,
+            None,
+        );
+        let root = fromstring(&styles).unwrap();
+        let rpr = root
+            .find_path(&[&w("docDefaults"), &w("rPrDefault"), &w("rPr")])
+            .unwrap();
+        let fonts = rpr.find(&w("rFonts")).unwrap();
+
+        for script in ["ascii", "hAnsi", "cs"] {
+            assert_eq!(fonts.get(&w(script)), Some("Latin Modern Roman"));
+        }
+        // A Latin font override must leave the document's East-Asian fallback
+        // alone unless the input explicitly provides a CJK font.
+        assert_eq!(fonts.get(&w("eastAsia")), None);
+    }
 }

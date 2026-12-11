@@ -5,8 +5,11 @@
 
 pub mod benchmark;
 pub mod difflib;
+pub mod fidelity;
+mod geometry;
 pub mod pipeline;
 pub mod roundtrip;
+mod typography;
 
 pub use pipeline::{convert_file, convert_source, ConversionResult, ConvertOptions, Error};
 pub use tex2word_ir as ir;

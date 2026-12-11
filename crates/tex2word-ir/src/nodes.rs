@@ -117,7 +117,8 @@ node! {
 }
 
 node! {
-    /// A citation. `mode` is `paren`, `text`, `foot`, `author`, `year` or `num`;
+    /// A citation. `mode` is `paren`, `text`, `bare`, `text-bare`, `foot`,
+    /// `author`, `year` or `num`;
     /// `rendered` is the formatted in-text marker filled by the citation pass.
     Cite {
         keys: Vec<String> = "keys" => Vec::new(),

@@ -10,6 +10,7 @@
 //! Arguments, help and error messages follow Python's `argparse`.
 
 mod argparse;
+mod review;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -20,7 +21,14 @@ use tex2word::ir::json::{self, DumpOptions};
 use tex2word::ir::report::aggregate_html;
 use tex2word::{convert_file, ConvertOptions, Error};
 
-const COMMANDS: [&str; 4] = ["convert", "coverage", "benchmark", "to-latex"];
+const COMMANDS: [&str; 6] = [
+    "convert",
+    "coverage",
+    "benchmark",
+    "to-latex",
+    "review",
+    "render",
+];
 
 const fn opt(dest: &'static str, flags: &'static [&'static str], kind: Kind) -> Opt {
     Opt {
@@ -52,6 +60,8 @@ fn sub_parser(command: &str) -> Parser {
                 HELP,
                 output,
                 opt("report", &["--report"], Kind::Value),
+                opt("fidelity_report", &["--fidelity-report"], Kind::Value),
+                opt("positioned_report", &["--positioned-report"], Kind::Value),
                 opt("no_manifest", &["--no-manifest"], Kind::Flag),
                 opt("number_by_section", &["--number-by-section"], Kind::Flag),
                 Opt {
@@ -71,6 +81,10 @@ fn sub_parser(command: &str) -> Parser {
                 opt("csl", &["--csl"], Kind::Value),
                 opt("reference_doc", &["--reference-doc"], Kind::Value),
                 opt("lang", &["--lang"], Kind::Value),
+                Opt {
+                    choices: &["editable", "fidelity", "positioned"],
+                    ..opt("mode", &["--mode"], Kind::Value)
+                },
                 opt("quiet", &["-q", "--quiet"], Kind::Flag),
             ],
             positionals: &["input"],
@@ -90,6 +104,32 @@ fn sub_parser(command: &str) -> Parser {
                 opt("fail_on_regression", &["--fail-on-regression"], Kind::Flag),
             ],
             positionals: &["directory"],
+        },
+        "review" => Parser {
+            prog: "tex2word review",
+            help: include_str!("help/help_review.txt"),
+            opts: vec![
+                HELP,
+                output,
+                Opt {
+                    choices: &["openai", "deepseek", "compatible", "both"],
+                    ..opt("provider", &["--provider"], Kind::Value)
+                },
+                opt("api_url", &["--api-url"], Kind::Value),
+                opt("api_key_env", &["--api-key-env"], Kind::Value),
+                opt("model", &["--model"], Kind::Value),
+                opt("max_pages", &["--max-pages"], Kind::Int),
+                opt("max_regions", &["--max-regions"], Kind::Int),
+                opt("render_dpi", &["--render-dpi"], Kind::Int),
+                opt("no_llm", &["--no-llm"], Kind::Flag),
+            ],
+            positionals: &["reference_pages", "candidate_pages"],
+        },
+        "render" => Parser {
+            prog: "tex2word render",
+            help: include_str!("help/help_render.txt"),
+            opts: vec![HELP, opt("command", &["--command"], Kind::Value)],
+            positionals: &["input", "output"],
         },
         _ => Parser {
             prog: "tex2word to-latex",
@@ -169,6 +209,8 @@ pub fn run(argv: &[String]) -> i32 {
         "convert" => cmd_convert(&args),
         "coverage" => cmd_coverage(&args),
         "benchmark" => cmd_benchmark(&args),
+        "review" => review::run(&args),
+        "render" => cmd_render(&args),
         _ => cmd_to_latex(&args),
     }
 }
@@ -193,15 +235,80 @@ fn cmd_convert(args: &Parsed) -> i32 {
         reference_doc: args.get("reference_doc").map(str::to_string),
         language: args.get("lang").map(str::to_string),
     };
-    let (output_path, result) = match convert_file(input, args.get("output"), &opts) {
-        Ok(r) => r,
-        Err(e) if is_not_found(&e) => {
-            eprintln!("error: input file not found: {input}");
-            return 2;
+    let fidelity = args.get("mode") == Some("fidelity");
+    let positioned = args.get("mode") == Some("positioned");
+    if args.get("fidelity_report").is_some() && !fidelity {
+        eprintln!("error: --fidelity-report requires --mode fidelity");
+        return 2;
+    }
+    if args.get("positioned_report").is_some() && !positioned {
+        eprintln!("error: --positioned-report requires --mode positioned");
+        return 2;
+    }
+    if positioned {
+        let (output_path, result, report) =
+            match tex2word::fidelity::convert_file_positioned(input, args.get("output"), &opts) {
+                Ok(output) => output,
+                Err(e) if is_not_found(&e) => {
+                    eprintln!("error: input file not found: {input}");
+                    return 2;
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return 1;
+                }
+            };
+        if let Some(path) = args.get("report") {
+            let content = if path.ends_with(".html") {
+                result.report.to_html()
+            } else {
+                result.report.to_json()
+            };
+            if let Err(e) = std::fs::write(path, content) {
+                eprintln!("error: {path}: {e}");
+                return 1;
+            }
         }
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 1;
+        if let Some(path) = args.get("positioned_report") {
+            if let Err(e) = std::fs::write(path, report.to_json()) {
+                eprintln!("error: {path}: {e}");
+                return 1;
+            }
+        }
+        if !args.flag("quiet") {
+            eprintln!("wrote {output_path}");
+            eprintln!("{}", result.report.summary());
+            eprintln!(
+                "positioned DOCX: {} source object(s) mapped with {} using SyncTeX",
+                report.mappings.len(),
+                report.pdf_backend
+            );
+        }
+        return 0;
+    }
+    let (output_path, result, fidelity_report) = if fidelity {
+        match tex2word::fidelity::convert_file_fidelity(input, args.get("output"), &opts) {
+            Ok((path, result, report)) => (path, result, Some(report)),
+            Err(e) if is_not_found(&e) => {
+                eprintln!("error: input file not found: {input}");
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 1;
+            }
+        }
+    } else {
+        match convert_file(input, args.get("output"), &opts) {
+            Ok((path, result)) => (path, result, None),
+            Err(e) if is_not_found(&e) => {
+                eprintln!("error: input file not found: {input}");
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 1;
+            }
         }
     };
     if let Some(report) = args.get("report") {
@@ -215,9 +322,22 @@ fn cmd_convert(args: &Parsed) -> i32 {
             return 1;
         }
     }
+    if let (Some(path), Some(report)) = (args.get("fidelity_report"), fidelity_report.as_ref()) {
+        if let Err(e) = std::fs::write(path, report.to_json()) {
+            eprintln!("error: {path}: {e}");
+            return 1;
+        }
+    }
     if !args.flag("quiet") {
         eprintln!("wrote {output_path}");
         eprintln!("{}", result.report.summary());
+        if let Some(report) = &fidelity_report {
+            eprintln!(
+                "fidelity preview: {} PDF page(s), {} glyph boxes, {} dpi; editable semantic source follows as an appendix",
+                report.page_count, report.glyph_count, report.raster_dpi
+            );
+            eprintln!("source mapping: {}", report.source_mapping);
+        }
         for entry in result.report.errors() {
             eprintln!("  error [{}]: {}", entry.construct, entry.message);
         }
@@ -260,6 +380,26 @@ fn cmd_to_latex(args: &Parsed) -> i32 {
         None => println!("{latex}"),
     }
     0
+}
+
+fn cmd_render(args: &Parsed) -> i32 {
+    let command = args.get("command").unwrap_or_default();
+    let input = std::path::Path::new(args.get("input").unwrap());
+    let output = std::path::Path::new(args.get("output").unwrap());
+    match tex2word_cli::render_docx(command, input, output) {
+        Ok(()) => {
+            eprintln!("rendered {} to {}", input.display(), output.display());
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            if matches!(error, tex2word_cli::RenderError::InputNotFound(_)) {
+                2
+            } else {
+                1
+            }
+        }
+    }
 }
 
 fn cmd_benchmark(args: &Parsed) -> i32 {

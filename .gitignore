@@ -27,17 +27,19 @@ dist/
 
 # uv / venv
 .venv/
+.venv-*/
 
 # tooling caches
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 /target
-*/target/
+**/target/
 
 # build artifacts
 *.docx
 !tests/**/*.docx
+!crates/*/tests/fixtures/**/*.docx
 
 
 # macOS
@@ -50,3 +52,13 @@ Desktop.ini
 
 # Python bytecode from the golden-capture tooling
 tools/**/__pycache__/
+
+# Local validation output. Keep source fixtures, but do not accidentally stage
+# rendered PDFs, DOCX files, logs, page images, or temporary Cargo projects.
+/tmp/
+/output/
+/diagnostics/
+/examples/detikzify/*
+!/examples/detikzify/*.tex
+!/examples/detikzify/*.bib
+!/examples/detikzify/requirements.txt

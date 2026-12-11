@@ -1,6 +1,11 @@
 //! The reverse path on every recorded conversion (`reverse.jsonl`): the
 //! `read_docx` IR, `to_latex` with and without reconciliation, and the
 //! foreign-document path, against Python's digests.
+//! The DOCX digest alone reverses exact reviewed booktabs edits; all reverse
+//! operations still exercise the actual repaired document.
+
+#[path = "support/booktabs.rs"]
+mod booktabs;
 
 use tex2word::convert_source;
 use tex2word_goldens::{convert_options, load, materialize, root, sha256_hex};
@@ -62,6 +67,7 @@ fn reverse_path_matches_python() {
     let mut failures = Vec::new();
     let mut out_lines = Vec::new();
     let mut n = 0;
+    let mut reviewed = 0;
     let mut n_updated = 0;
     for line in text.lines() {
         n += 1;
@@ -81,6 +87,31 @@ fn reverse_path_matches_python() {
         let docx = convert_source(source, &m.base_dir, &convert_options(&case, &m))
             .unwrap()
             .docx;
+        let archive = Archive::new(&docx).unwrap();
+        let parts: Vec<(String, Vec<u8>)> = archive
+            .names()
+            .iter()
+            .map(|n| (n.to_string(), archive.read(n).unwrap()))
+            .collect();
+        let comparable_docx = if let Some(spec) = booktabs::for_case(&case.id) {
+            reviewed += 1;
+            let normalized = parts
+                .iter()
+                .map(|(name, data)| {
+                    booktabs::part(&spec, case.out.get("ir").unwrap(), name, data)
+                        .map(|data| (name.clone(), data))
+                })
+                .collect::<Result<Vec<_>, _>>();
+            match normalized {
+                Ok(parts) => write(&parts),
+                Err(error) => {
+                    failures.push(format!("{}: booktabs deviation: {error}", case.id));
+                    continue;
+                }
+            }
+        } else {
+            docx.clone()
+        };
 
         let canon = DumpOptions {
             ensure_ascii: false,
@@ -106,18 +137,12 @@ fn reverse_path_matches_python() {
             Err(e) => error(&e.0),
         };
         let checks = [
-            ("docx", Value::Str(sha256_hex(&docx))),
+            ("docx", Value::Str(sha256_hex(&comparable_docx))),
             ("read", got_read),
             ("foreign", got_foreign),
             ("latex", latex(true)),
             ("latex_raw", latex(false)),
         ];
-        let archive = Archive::new(&docx).unwrap();
-        let parts: Vec<(String, Vec<u8>)> = archive
-            .names()
-            .iter()
-            .map(|n| (n.to_string(), archive.read(n).unwrap()))
-            .collect();
         let xml = &parts
             .iter()
             .find(|(n, _)| n == "word/document.xml")
@@ -175,6 +200,10 @@ fn reverse_path_matches_python() {
         out_lines.push(json::dumps(&row, Default::default()));
     }
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
+    eprintln!(
+        "compared {n} reverse paths: {} direct DOCX digests, {reviewed} with reviewed booktabs normalization",
+        n - reviewed
+    );
     assert!(n > 400, "only {n} rows");
     if update && n_updated > 0 {
         std::fs::write(root().join("reverse.jsonl"), out_lines.join("\n") + "\n").unwrap();

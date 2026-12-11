@@ -18,6 +18,26 @@ parity tests in `crates/tex2word-goldens`:
 The 1.0.x Rust line was an independent reimplementation; 2.0.0 replaces it.
 The public API changed accordingly (see `CHANGELOG.md`).
 
+## 2.4.x: fidelity review and fixed-page experiments
+
+The current working tree includes the following experimental capabilities. They
+are tested and usable, but remain separate from the default editable conversion
+path because they need PDF/TeX tooling or an external vision endpoint:
+
+- **Fidelity mode**: compile TeX, render PDF pages, and embed a fixed-page
+  visual preview followed by the editable semantic appendix.
+- **Positioned mode**: use SyncTeX geometry for the supported one-line text and
+  equation blocks and place native Word content on page-sized sections.
+- **Visual review**: compare rendered page images deterministically, report
+  changed-pixel regions, and optionally request bounded JSON diagnoses from an
+  OpenAI-compatible vision endpoint.
+- **Render wrapper**: run a user-supplied Word/WPS/LibreOffice renderer without
+  invoking a shell, so review inputs can be reproduced safely.
+
+These paths are intentionally marked experimental. They need broader fixture
+coverage, cross-platform PDFium validation, and target-renderer acceptance
+before they become the default workflow.
+
 ## Next
 
 - **Track Python releases.** Port each new reference release and re-record

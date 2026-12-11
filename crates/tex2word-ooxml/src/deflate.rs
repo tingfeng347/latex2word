@@ -149,14 +149,14 @@ impl Static {
             code += 1;
         }
         let mut bl_count = [0u16; MAX_BITS + 1];
-        for n in 0..L_CODES + 2 {
+        for (n, length) in s.ltree_len.iter_mut().take(L_CODES + 2).enumerate() {
             let l = match n {
                 0..=143 => 8,
                 144..=255 => 9,
                 256..=279 => 7,
                 _ => 8,
             };
-            s.ltree_len[n] = l;
+            *length = l;
             bl_count[l as usize] += 1;
         }
         let lens = s.ltree_len;
@@ -320,14 +320,14 @@ impl<'a> State<'a> {
     }
 
     fn init_block(&mut self) {
-        for n in 0..L_CODES {
-            self.ltree.fc[n] = 0;
+        for frequency in self.ltree.fc.iter_mut().take(L_CODES) {
+            *frequency = 0;
         }
-        for n in 0..D_CODES {
-            self.dtree.fc[n] = 0;
+        for frequency in self.dtree.fc.iter_mut().take(D_CODES) {
+            *frequency = 0;
         }
-        for n in 0..BL_CODES {
-            self.bltree.fc[n] = 0;
+        for frequency in self.bltree.fc.iter_mut().take(BL_CODES) {
+            *frequency = 0;
         }
         self.ltree.fc[END_BLOCK] = 1;
         self.opt_len = 0;

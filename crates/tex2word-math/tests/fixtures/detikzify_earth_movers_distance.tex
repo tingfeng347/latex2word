@@ -1,0 +1,10 @@
+\operatorname{EMD}(x,y)=\frac
+    {\sum _{i=1}^{\mathopen|\bm{x}\mathclose|}\sum _{j=1}^{\mathopen|\bm{y}\mathclose|}F_{i,j}D_{i,j}}
+    {\sum _{i=1}^{\mathopen|\bm{x}\mathclose|}\sum _{j=1}^{\mathopen|\bm{y}\mathclose|}F_{i,j}},
+  \quad\text{with}\quad
+    \min\limits_{\bm{F}\geq0}{\sum_{i=1}^{\mathopen|\bm{x}\mathclose|}\sum_{j=1}^{\mathopen|\bm{y}\mathclose|}F_{i,j}D_{i,j}}
+  \quad\text{s.t.}\quad\forall_{i,j}
+    \left\lbrace\begin{array}{@{}l@{}l@{}}
+      \sum_{i=1}^{\mathopen|\bm{x}\mathclose|}F_{i,j} &= \frac{1}{\mathopen|\bm{y}\mathclose|},\\
+       \sum_{j=1}^{\mathopen|\bm{y}\mathclose|}F_{i,j} &= \frac{1}{\mathopen|\bm{x}\mathclose|}.
+     \end{array}\right.

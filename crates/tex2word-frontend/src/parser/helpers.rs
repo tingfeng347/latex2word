@@ -82,6 +82,7 @@ pub(crate) fn is_tabular_env(base: &str) -> bool {
             | "tabular"
             | "tabularx"
             | "tabulary"
+            | "widetabular"
             | "xtabular"
     )
 }
@@ -134,7 +135,7 @@ pub(crate) fn emphasis_decl(name: &str) -> Option<&'static str> {
     Some(match name {
         "bfseries" | "bf" => "bold",
         "itshape" | "it" | "em" | "slshape" | "sl" => "italic",
-        "ttfamily" | "tt" => "typewriter",
+        "ttfamily" | "tt" | "UrlFont" => "typewriter",
         "scshape" | "sc" => "smallcaps",
         _ => return None,
     })
@@ -207,10 +208,12 @@ pub(crate) const OPAQUE_ENVS: &[&str] = &[
 
 pub(crate) fn cite_mode(name: &str) -> Option<&'static str> {
     Some(match name {
-        "cite" | "citep" | "Citep" | "parencite" | "citealp" | "smartcite" | "autocite"
-        | "Autocite" | "Parencite" | "Cite" => "paren",
+        "cite" | "citep" | "Citep" | "parencite" | "smartcite" | "autocite" | "Autocite"
+        | "Parencite" | "Cite" => "paren",
         "footcite" => "foot",
-        "citet" | "Citet" | "textcite" | "citealt" | "Textcite" => "text",
+        "citet" | "Citet" | "textcite" | "Textcite" => "text",
+        "citealp" => "bare",
+        "citealt" => "text-bare",
         "citeauthor" | "Citeauthor" => "author",
         "citeyear" | "citeyearpar" => "year",
         "citenum" | "citenumber" => "num",
@@ -334,6 +337,11 @@ pub(crate) static TEXT_SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> =
             ("textperiodcentered", "·"),
             ("textdaggerdbl", "‡"),
             ("textdagger", "†"),
+            ("textasciigrave", "`"),
+            ("textquotesingle", "'"),
+            ("textquotedbl", "\""),
+            ("textuparrow", "↑"),
+            ("textdownarrow", "↓"),
             ("checkmark", "✓"),
             ("slash", "/"),
             ("nobreakspace", " "),
@@ -363,6 +371,7 @@ pub(crate) static TEXT_SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> =
             ("{", "{"),
             ("}", "}"),
             (" ", " "),
+            ("\n", " "),
             (",", "\u{202f}"),
             (";", " "),
             (":", " "),
@@ -373,8 +382,6 @@ pub(crate) static TEXT_SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> =
             ("qquad", "\u{2003}\u{2003}"),
             ("hfill", " "),
             ("newline", "\n"),
-            // \xspace re-inserts the space pylatexenc gobbles after a control word
-            ("xspace", " "),
             // common math-ish operators that also appear in text / pseudocode
             ("gets", "←"),
             ("to", "→"),
@@ -552,6 +559,7 @@ pub(crate) fn is_ignore_macro(name: &str) -> bool {
             | "medskip"
             | "newcommand"
             | "newcounter"
+            | "newcolumntype"
             | "newpage"
             | "nobalance"
             | "nohyphens"
@@ -561,6 +569,8 @@ pub(crate) fn is_ignore_macro(name: &str) -> bool {
             | "onecolumn"
             | "pagebreak"
             | "pagenumbering"
+            | "pgfmathsetlength"
+            | "pgfmathsetmacro"
             | "pagestyle"
             | "par"
             | "protect"
@@ -652,7 +662,7 @@ fn is_marker_wrapper(name: &str) -> bool {
 }
 
 fn is_marker_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "*,.;:+-()'/=|!? ".contains(c)
+    c.is_ascii_alphanumeric() || "*,.;:+-()'/=|!? ∗†‡§¶‖⋆♮♯♭′•⋄△♣♠♡♢∼".contains(c)
 }
 
 fn char_at(s: &str, i: usize) -> Option<char> {
@@ -691,7 +701,7 @@ pub(crate) fn marker_text(body: &str) -> Option<String> {
             i += 1;
         } else if is_marker_char(c) {
             out.push(if c == '-' { '−' } else { c });
-            i += 1;
+            i += c.len_utf8();
         } else {
             return None;
         }
@@ -1056,6 +1066,52 @@ pub(crate) fn walk_macros(nodes: &[Node]) -> Vec<&Node> {
 // Free helpers
 // --------------------------------------------------------------------------- //
 
+/// Approximate xspace's default token exceptions without turning an empty
+/// group (the usual way to join a suffix) into a word boundary. The walker
+/// includes the ignored whitespace after this control word in the node span;
+/// inspect the next source token rather than that whitespace.
+pub(crate) fn xspace_text(node: &Node) -> &'static str {
+    let mut tail = &node.source()[node.pos + node.len..];
+    while let Some(comment) = tail.strip_prefix('%') {
+        let Some(end) = comment.find('\n') else {
+            return "";
+        };
+        tail = comment[end + 1..].trim_start_matches([' ', '\t']);
+    }
+    let Some(next) = tail.chars().next() else {
+        return "";
+    };
+    // xspace.sty's default exceptions include begin/end group tokens,
+    // punctuation, explicit spaces and footnote commands.
+    if next.is_whitespace() || ",.'/?:;!~-){".contains(next) || next == '}' {
+        return "";
+    }
+    if let Some(command) = tail.strip_prefix('\\') {
+        let name_end = command
+            .find(|c: char| !c.is_ascii_alphabetic() && c != '@')
+            .unwrap_or(command.len());
+        let name = if name_end == 0 {
+            &command[..command.chars().next().map_or(0, char::len_utf8)]
+        } else {
+            &command[..name_end]
+        };
+        if matches!(
+            name,
+            " " | "/"
+                | "bgroup"
+                | "egroup"
+                | "space"
+                | "@xobeysp"
+                | "footnote"
+                | "footnotemark"
+                | "xspace@check@icr"
+        ) {
+            return "";
+        }
+    }
+    " "
+}
+
 lazy_re!(WS_RUN_RE, r"\s+");
 
 pub(crate) fn normalize_ws(text: &str) -> String {
@@ -1223,6 +1279,23 @@ pub(crate) fn parse_colspec(spec: &str) -> (Vec<String>, Vec<Option<f64>>) {
     while i < spec.len() {
         let c = char_at(spec, i).unwrap();
         let next_brace = b.get(i + c.len_utf8()) == Some(&b'{');
+        if c == '*' && next_brace {
+            let (count, end_count) = braced_group(spec, i + 1);
+            let mut body_start = end_count + 1;
+            while b.get(body_start).is_some_and(u8::is_ascii_whitespace) {
+                body_start += 1;
+            }
+            if b.get(body_start) == Some(&b'{') {
+                let (body, end_body) = braced_group(spec, body_start);
+                let (repeated_aligns, repeated_widths) = parse_colspec(body);
+                for _ in 0..int_or_default(count, 0).clamp(0, 1024) {
+                    aligns.extend(repeated_aligns.iter().cloned());
+                    widths.extend(repeated_widths.iter().copied());
+                }
+                i = end_body + 1;
+                continue;
+            }
+        }
         if c == '>' && next_brace {
             let (body, j) = braced_group(spec, i + 1);
             for (key, al) in [
@@ -1235,6 +1308,14 @@ pub(crate) fn parse_colspec(spec: &str) -> (Vec<String>, Vec<Option<f64>>) {
                 }
             }
             i = j + 1;
+            continue;
+        }
+        if matches!(c, '<' | '@' | '!') && next_brace {
+            i = braced_group(spec, i + 1).1 + 1;
+            continue;
+        }
+        if c == '{' {
+            i = braced_group(spec, i).1 + 1;
             continue;
         }
         match c {
@@ -1271,6 +1352,56 @@ pub(crate) fn parse_colspec(spec: &str) -> (Vec<String>, Vec<Option<f64>>) {
                 let (body, j) = braced_group(spec, i + 1);
                 widths.push(length_to_emu(body));
                 i = j;
+            }
+            // array's fixed-width columns carry {alignment}{width}.
+            'w' | 'W' if next_brace => {
+                let (alignment, end_alignment) = braced_group(spec, i + 1);
+                let width_start = end_alignment + 1;
+                let al = match alignment.trim() {
+                    "l" => "left",
+                    "r" => "right",
+                    _ => "center",
+                };
+                aligns.push(pending_align.unwrap_or(al).into());
+                pending_align = None;
+                if b.get(width_start) == Some(&b'{') {
+                    let (width, end_width) = braced_group(spec, width_start);
+                    widths.push(length_to_emu(width));
+                    i = end_width;
+                } else {
+                    widths.push(None);
+                    i = end_alignment;
+                }
+            }
+            // A custom column token (including a control sequence declared
+            // by newcolumntype) is one column. Its argument bodies are layout
+            // metadata and must not be scanned for l/c/r letters.
+            '\\' => {
+                i += 1;
+                while b
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'@')
+                {
+                    i += 1;
+                }
+                aligns.push(pending_align.unwrap_or("center").into());
+                widths.push(None);
+                pending_align = None;
+                while b.get(i) == Some(&b'{') {
+                    i = braced_group(spec, i).1 + 1;
+                }
+                continue;
+            }
+            c if c.is_ascii_alphabetic() => {
+                aligns.push(pending_align.unwrap_or("center").into());
+                widths.push(None);
+                pending_align = None;
+                let mut end = i + 1;
+                while b.get(end) == Some(&b'{') {
+                    end = braced_group(spec, end).1 + 1;
+                }
+                i = end;
+                continue;
             }
             // ignore |, @{...}, etc.
             _ => {}

@@ -1,0 +1,17 @@
+[package]
+name = "tex2word-fidelity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Experimental PDF geometry and fixed-page DOCX adapter"
+
+[dependencies]
+tex2word-ooxml.workspace = true
+tex2word-ir.workspace = true
+pdfium-render.workspace = true
+libloading.workspace = true

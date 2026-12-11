@@ -115,6 +115,8 @@ pub enum MNode {
     SPre(Box<MNode>, Option<Box<MNode>>, Option<Box<MNode>>),
     /// a boxed expression (m:borderBox)
     BorderBox(Row),
+    /// Invisible content retaining its width and vertical extent (m:phant).
+    Phantom(Row),
     /// an over/under brace group: (body, char, pos "top"/"bot")
     GroupChr(Row, String, String),
     /// rows of cells; `aligned` renders column-justified
@@ -656,8 +658,18 @@ impl Parser {
     fn maybe_scripts(&mut self, base: MNode) -> R<MNode> {
         let mut sub: Option<MNode> = None;
         let mut sup: Option<MNode> = None;
+        let mut explicit_limits = None;
         loop {
             match self.peek() {
+                Tok::Cmd(name)
+                    if matches!(name.as_str(), "limits" | "nolimits" | "displaylimits") =>
+                {
+                    // These modify the existing operator; parsing them as an
+                    // empty atom attaches the following script to an empty
+                    // base and makes Word display a placeholder box.
+                    self.next();
+                    explicit_limits = Some(name != "nolimits");
+                }
                 Tok::Caret => {
                     self.next();
                     sup = Some(flatten(self.parse_group()?));
@@ -672,10 +684,17 @@ impl Parser {
         if let MNode::Nary(mut n) = base {
             n.sub = sub.map(Box::new);
             n.sup = sup.map(Box::new);
+            if let Some(limits) = explicit_limits {
+                n.limloc = if limits { "undOvr" } else { "subSup" }.into();
+            }
             return Ok(MNode::Nary(n));
         }
         if let MNode::Lit(l) = &base {
-            if l.upright && is_limit_func(&l.text) && sup.is_none() {
+            if l.upright
+                && is_limit_func(&l.text)
+                && sup.is_none()
+                && explicit_limits != Some(false)
+            {
                 if let Some(sub) = sub {
                     return Ok(MNode::LimLow(Box::new(base), Box::new(sub)));
                 }
@@ -825,6 +844,9 @@ impl Parser {
         }
         if name == "boxed" {
             return Ok(MNode::BorderBox(self.parse_group()?));
+        }
+        if name == "phantom" {
+            return Ok(MNode::Phantom(self.parse_group()?));
         }
         if name == "genfrac" {
             let open = row_text(&self.parse_group()?);
@@ -999,7 +1021,8 @@ impl Parser {
         ) {
             return Ok(MNode::Lit(Lit::new(""))); // styling hints we ignore
         }
-        if matches!(name, "nonumber" | "notag" | "qedhere") {
+        if matches!(name, "nonumber" | "notag" | "qedhere" | "xspace") {
+            // \xspace from text/acronym macros contributes no math atom.
             return Ok(MNode::Lit(Lit::new("")));
         }
         if matches!(
@@ -1289,7 +1312,7 @@ fn text_hyphens(items: &mut [MNode]) {
             MNode::Lit(l) if l.text.contains(MINUS) => {
                 l.text = l.text.replace(MINUS, "-");
             }
-            MNode::Group(r) | MNode::Row(r) => text_hyphens(&mut r.0),
+            MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => text_hyphens(&mut r.0),
             _ => {}
         }
     }
@@ -1308,7 +1331,7 @@ fn apply_style(node: &mut MNode, upright: bool, bold: bool, script: Option<&str>
                 l.script = Some(s.to_string());
             }
         }
-        MNode::Group(r) | MNode::Row(r) => {
+        MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => {
             for item in r.0.iter_mut() {
                 apply_style(item, upright, bold, script);
             }
@@ -1474,9 +1497,11 @@ fn attach_nary_bodies(row: &mut Row) {
 fn attach_in_children(node: &mut MNode) {
     let one = |b: &mut Box<MNode>| attach_in_children(b);
     match node {
-        MNode::Row(r) | MNode::Group(r) | MNode::Sqrt(r) | MNode::BorderBox(r) => {
-            attach_nary_bodies(r)
-        }
+        MNode::Row(r)
+        | MNode::Group(r)
+        | MNode::Sqrt(r)
+        | MNode::BorderBox(r)
+        | MNode::Phantom(r) => attach_nary_bodies(r),
         MNode::Accent(r, _) | MNode::Fenced(_, _, r) | MNode::GroupChr(r, _, _) => {
             attach_nary_bodies(r)
         }

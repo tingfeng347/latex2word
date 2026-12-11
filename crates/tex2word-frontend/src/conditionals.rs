@@ -186,6 +186,18 @@ pub fn resolve_conditionals(source: &str, base_dir: &str) -> String {
     unmask(&out, &saved)
 }
 
+/// Evaluate a macro body with switch assignments already made by local
+/// packages. Definitions and inactive package options are removed by the
+/// caller before this context is scanned. Unknown tests stay in the body.
+pub(crate) fn resolve_in_context(source: &str, context: &str, base_dir: &str) -> String {
+    let (masked, saved) = mask(source);
+    let combined = format!("{context}\n{masked}");
+    let mut resolver = Resolver::new(&combined, base_dir);
+    resolver.strict_unknown = true;
+    resolver.scan(context);
+    unmask(&resolver.scan(&masked), &saved)
+}
+
 pub(crate) fn mask(source: &str) -> (String, Vec<String>) {
     let mut saved: Vec<String> = Vec::new();
 
@@ -219,6 +231,7 @@ struct Resolver<'a> {
     defined: HashSet<String>,
     packages: HashSet<String>,
     classes: HashSet<String>,
+    strict_unknown: bool,
 }
 
 impl<'a> Resolver<'a> {
@@ -245,6 +258,7 @@ impl<'a> Resolver<'a> {
             defined,
             packages,
             classes,
+            strict_unknown: false,
         }
     }
 
@@ -293,6 +307,19 @@ impl<'a> Resolver<'a> {
     }
 
     fn handle(&mut self, s: &str, _start: usize, j: usize, name: &str) -> Option<(String, usize)> {
+        if name == "unless" {
+            let token = TOKEN_RE.search_from(s, j)?;
+            if !s[j..token.start()].trim().is_empty() {
+                return None;
+            }
+            let test = token.group_str(1);
+            if !test.starts_with("if")
+                || !(PRIMITIVE_IFS.contains(&test) || self.switches.contains_key(&test[2..]))
+            {
+                return None;
+            }
+            return self.primitive(s, _start, token.end(), test, true);
+        }
         // -- declarations and assignments -------------------------------------- //
         if name == "newif" {
             if let Some(m) = NEWIF_ARG_RE.match_at(s, j) {
@@ -365,6 +392,33 @@ impl<'a> Resolver<'a> {
             return None;
         }
         // -- brace-form conditionals ------------------------------------------- //
+        if self.strict_unknown
+            && matches!(
+                name,
+                "ifthenelse"
+                    | "iftoggle"
+                    | "nottoggle"
+                    | "ifbool"
+                    | "notbool"
+                    | "ifdef"
+                    | "ifundef"
+                    | "ifdefmacro"
+                    | "ifcsdef"
+                    | "ifcsundef"
+                    | "IfFileExists"
+                    | "InputIfFileExists"
+                    | "@ifpackageloaded"
+                    | "IfPackageLoadedTF"
+                    | "@ifclassloaded"
+                    | "IfClassLoadedTF"
+                    | "@ifundefined"
+            )
+        {
+            let (_, argument_end) = groups(s, j, 1)?;
+            let (_, stop) = groups(s, argument_end, 2)?;
+            self.invalidate_switches(&s[argument_end..stop]);
+            return Some((s[_start..stop].to_string(), stop));
+        }
         if let Some((value, _nargs_before, end)) = self.brace_condition(s, j, name) {
             let (branches, stop) = groups(s, end, 2)?;
             let (yes, no) = (branches[0], branches[1]);
@@ -374,7 +428,7 @@ impl<'a> Resolver<'a> {
         if name.starts_with("if")
             && (PRIMITIVE_IFS.contains(&name) || self.switches.contains_key(&name[2..]))
         {
-            return self.primitive(s, j, name);
+            return self.primitive(s, _start, j, name, false);
         }
         None
     }
@@ -453,7 +507,14 @@ impl<'a> Resolver<'a> {
         None
     }
 
-    fn primitive(&mut self, s: &str, j: usize, name: &str) -> Option<(String, usize)> {
+    fn primitive(
+        &mut self,
+        s: &str,
+        start: usize,
+        j: usize,
+        name: &str,
+        invert: bool,
+    ) -> Option<(String, usize)> {
         let value: Option<bool>;
         let mut cond_end = j;
         if name == "iftrue" {
@@ -464,11 +525,11 @@ impl<'a> Resolver<'a> {
             value = Some(v);
         } else if name == "ifdefined" {
             let m = IFDEFINED_ARG_RE.match_at(s, j)?;
-            value = Some(self.is_defined(m.group_str(1)));
+            value = (!self.strict_unknown).then(|| self.is_defined(m.group_str(1)));
             cond_end = m.end();
         } else if name == "ifcsname" {
             let m = IFCSNAME_ARG_RE.match_at(s, j)?;
-            value = Some(self.is_defined(m.group_str(1)));
+            value = (!self.strict_unknown).then(|| self.is_defined(m.group_str(1)));
             cond_end = m.end();
         } else {
             value = None;
@@ -476,12 +537,18 @@ impl<'a> Resolver<'a> {
         let switches: HashSet<&str> = self.switches.keys().map(String::as_str).collect();
         let (else_at, fi_start, fi_end) = match_fi(s, cond_end, &switches)?;
         let Some(value) = value else {
+            if self.strict_unknown {
+                // Neither branch can establish a switch value. Discard any
+                // prior value if this undecidable block could assign it.
+                self.invalidate_switches(&s[cond_end..fi_start]);
+                return Some((s[start..fi_end].to_string(), fi_end));
+            }
             // undecidable: keep the whole block, but resolve what is inside it
-            let head = &s[j - name.len() - 1..cond_end];
+            let head = &s[start..cond_end];
             let inner = self.scan(&s[cond_end..fi_start]);
             return Some((format!("{head}{inner}{}", &s[fi_start..fi_end]), fi_end));
         };
-        let chosen = if value {
+        let chosen = if value != invert {
             match else_at {
                 Some((else_start, _)) => &s[cond_end..else_start],
                 None => &s[cond_end..fi_start],
@@ -493,6 +560,24 @@ impl<'a> Resolver<'a> {
             }
         };
         Some((self.scan(chosen), fi_end))
+    }
+
+    fn invalidate_switches(&mut self, text: &str) {
+        let tokens = TOKEN_RE.find_iter(text);
+        let uncertain: Vec<String> = self
+            .switches
+            .keys()
+            .filter(|name| {
+                tokens.iter().any(|token| {
+                    token.group_str(1).strip_suffix("true") == Some(name.as_str())
+                        || token.group_str(1).strip_suffix("false") == Some(name.as_str())
+                })
+            })
+            .cloned()
+            .collect();
+        for name in uncertain {
+            self.switches.remove(&name);
+        }
     }
 
     // -- tests ----------------------------------------------------------------- //

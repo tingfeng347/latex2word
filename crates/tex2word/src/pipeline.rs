@@ -12,6 +12,7 @@ use tex2word_ir::crossref::resolve_crossrefs;
 use tex2word_ir::{pyos, ConversionReport, Document};
 use tex2word_ooxml::xml::XmlError;
 
+use crate::geometry;
 use crate::roundtrip::build_manifest;
 
 /// A conversion failure (the exceptions the reference lets escape).
@@ -21,6 +22,8 @@ pub enum Error {
     Io(io::Error),
     /// a string that isn't XML compatible reached the document
     Xml(XmlError),
+    /// the optional TeX/PDF fixed-page adapter failed
+    Fidelity(String),
 }
 
 impl fmt::Display for Error {
@@ -28,6 +31,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io(e) => write!(f, "{e}"),
             Error::Xml(e) => write!(f, "{e}"),
+            Error::Fidelity(e) => write!(f, "{e}"),
         }
     }
 }
@@ -91,6 +95,52 @@ pub struct ConversionResult {
     pub docx: Vec<u8>,
 }
 
+/// Extract the directory list used by LaTeX's \\graphicspath declaration.
+/// Parse before macro expansion because image paths are a backend concern.
+fn graphicspaths(source: &str) -> Vec<String> {
+    let Some(start) = source.find("\\graphicspath") else {
+        return Vec::new();
+    };
+    let Some(open_rel) = source[start..].find('{') else {
+        return Vec::new();
+    };
+    let open = start + open_rel;
+    let mut depth = 0i32;
+    let mut end = None;
+    for (off, ch) in source[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(open + off);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end) = end else {
+        return Vec::new();
+    };
+    let body = &source[open + 1..end];
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < body.len() {
+        if body.as_bytes()[i] == b'{' {
+            let (path, next) = tex2word_frontend::macros::read_balanced(body, i);
+            let path = path.trim();
+            if !path.is_empty() {
+                out.push(path.trim_end_matches('/').to_string());
+            }
+            i = next;
+        } else {
+            i += body[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    out
+}
+
 const HF_HEADER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
 const HF_FOOTER: &str =
@@ -141,6 +191,14 @@ pub fn convert_source(
     }
 
     let reference = load_reference(opts.reference_doc.as_deref(), &mut report);
+    let source_alignment = reference
+        .is_none()
+        .then(|| crate::typography::body_alignment(source, base_dir))
+        .flatten();
+    let do_not_expand_shift_return = source_alignment.as_deref() == Some("justify");
+    // A reference DOCX's explicit geometry wins field-by-field; fill missing
+    // geometry from the TeX source or its local style files.
+    let source_geometry = geometry::from_source(source, base_dir);
     let (mut hf_refs, mut hf_parts, mut hf_rels, hf_extra) =
         header_footer_wiring(reference.as_ref(), &mut report);
     if hf_refs.is_empty() {
@@ -162,14 +220,28 @@ pub fn convert_source(
             &mut report,
             WriterOptions {
                 base_dir: base_dir.to_string(),
+                image_paths: graphicspaths(source),
                 image_math_renderer: image_renderer,
                 number_by_section: opts.number_by_section,
                 citation_mode: opts.citation_mode.clone(),
                 columns: effective_columns,
-                page_pgsz: reference.as_ref().and_then(|r| r.page_pgsz.clone()),
-                page_pgmar: reference.as_ref().and_then(|r| r.page_pgmar.clone()),
+                page_pgsz: reference
+                    .as_ref()
+                    .and_then(|r| r.page_pgsz.clone())
+                    .or_else(|| source_geometry.as_ref().map(|g| g.page_size.clone())),
+                page_pgmar: reference
+                    .as_ref()
+                    .and_then(|r| r.page_pgmar.clone())
+                    .or_else(|| source_geometry.as_ref().map(|g| g.margins.clone())),
                 header_footer_refs: hf_refs,
                 preamble,
+                title_rules: {
+                    let style =
+                        tex2word_frontend::parser::title_style::from_source(source, base_dir);
+                    [style.top_rule, style.bottom_rule]
+                },
+                run_in_heading_levels: crate::typography::run_in_heading_levels(source, base_dir),
+                body_alignment: source_alignment,
             },
         );
         let document_xml = writer.build(&doc)?;
@@ -191,7 +263,7 @@ pub fn convert_source(
     }
     let mut styles_xml = match &reference {
         Some(r) => r.styles_xml.clone(),
-        None => templates::load_styles_xml(),
+        None => crate::typography::apply_styles(&templates::load_styles_xml(), source, base_dir),
     };
     // Word reads w:eastAsia for the CJK proofing language
     let lang = doc.meta.language.clone().filter(|l| !l.is_empty());
@@ -234,6 +306,7 @@ pub fn convert_source(
         document_xml,
         styles_xml,
         numbering_xml: numbering_xml(&list_restarts),
+        do_not_expand_shift_return,
         document_rels,
         media,
         footnotes,
@@ -388,4 +461,22 @@ pub fn convert_file(
     };
     std::fs::write(&out, &result.docx)?;
     Ok((out, result))
+}
+
+#[cfg(test)]
+mod graphicspath_tests {
+    use super::graphicspaths;
+
+    #[test]
+    fn reads_multiple_directories_from_graphicspath() {
+        assert_eq!(
+            graphicspaths(r"\graphicspath{{graphics/}{figures/sub/}}"),
+            ["graphics", "figures/sub"]
+        );
+    }
+
+    #[test]
+    fn missing_graphicspath_is_empty() {
+        assert!(graphicspaths(r"\includegraphics{figure.png}").is_empty());
+    }
 }

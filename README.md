@@ -5,19 +5,18 @@ OfficeMath (OMML) equations and live Word fields, and convert the `.docx` back
 to LaTeX.
 
 This is a Rust port of the Python [`tex2word`](https://pypi.org/project/tex2word/)
-**1.1.0**, matching what `pip install tex2word` gives you without extras. It
-has **no crate dependencies**: the XML parser, ZIP container, zlib-compatible
-compressor, regex engine, LaTeX walker and the LaTeX→OMML math engine are all
-in the workspace.
+**1.1.0** core, with reviewed Rust fixes described below.
+The conversion core remains native Rust. Optional fidelity review adds a small
+HTTP client and image comparison layer for OpenAI-compatible multimodal APIs.
 
 > **Version 2.4.0.** Catches up with the Python 1.1.0 reference: journal
 > front matter for 17 classes, `threeparttable`/`sidewaystable`/sub-tables,
 > real cached field numbers, ordered lists that restart, `\pageref`,
 > `\subref` and listing captions, `\let`/`\csname`/conditionals/counters,
-> block footnotes, and the reference's math fixes. For the inputs recorded
-> from the Python test suite the Rust port produces the same IR and
-> conversion report; `.docx` bytes differ only where Rust's broader math
-> coverage changes them. See [Parity with Python](#parity-with-python) and
+> block footnotes, and the reference's math fixes. Inputs recorded from the
+> Python test suite remain regression coverage; expected values include
+> reviewed Rust snapshot updates and exact booktabs deviations. See
+> [Parity with Python](#parity-with-python) and
 > [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Install
@@ -46,13 +45,99 @@ tex2word convert paper.tex --report report.html     # + coverage report (.json o
 tex2word convert paper.tex --reference-doc journal.docx --lang en-GB
 tex2word convert paper.tex --citations zotero       # live Zotero/Mendeley fields
 tex2word convert paper.tex --number-by-section --columns 2
+tex2word convert paper.tex --mode fidelity -o paper-fidelity.docx --fidelity-report fidelity.json
+tex2word convert sample.tex --mode positioned --positioned-report map.json
 tex2word to-latex paper.docx -o roundtrip.tex       # .docx -> LaTeX (reconciles Word edits)
 tex2word coverage papers/ -o coverage.html          # coverage dashboard for a folder
 tex2word benchmark papers/ --fail-on-regression     # quantitative baseline
+tex2word review pdf-pages/ word-pages/ -o review.json --provider both
+tex2word review paper.pdf wps-export.pdf -o review.json --provider both
+tex2word render --command 'your-render-wrapper {input} {output}' input.docx output.pdf
 ```
 
 Run `tex2word convert --help` for every option. Setting `SOURCE_DATE_EPOCH`
 makes the output fully reproducible.
+
+### Multimodal fidelity review
+
+tex2word review compares two directories of rendered page images or two PDF
+files, computes deterministic pixel error and changed-pixel regions, and
+optionally sends the paired pages plus the region summary to a vision model.
+PDF inputs are rasterized at 144 DPI by default (--render-dpi changes this,
+within 72-300 DPI); images are downscaled only for the model request, while the
+local pixel comparison keeps the original raster resolution.
+for a WPS/Word comparison, export the candidate DOCX from the target application
+to PDF first. The model returns JSON diagnoses and bounded repair suggestions;
+it never edits the DOCX binary directly. Re-rendering and the pixel gate remain
+the acceptance step.
+
+The client accepts OpenAI-style, DeepSeek-style, and other compatible gateways.
+Use --provider both to send the comparison to both configured vision models
+and keep their diagnoses side by side in the JSON report.
+The endpoint may be a base URL such as https://api.xingchiapi.com or a full
+/v1/chat/completions URL. Keep credentials in the environment:
+
+    export TEX2WORD_LLM_PROVIDER=compatible
+    export TEX2WORD_LLM_API_URL=https://api.xingchiapi.com
+    export TEX2WORD_LLM_API_KEY=your-key
+    export TEX2WORD_LLM_MODEL=gpt-6.1-sol
+    tex2word review pdf-pages/ word-pages/ --output review.json
+
+For the DeepSeek profile, use TEX2WORD_LLM_PROVIDER=deepseek and
+TEX2WORD_LLM_MODEL=deepseek-v4.1-flash; for the GPT profile use
+TEX2WORD_LLM_PROVIDER=openai and TEX2WORD_LLM_MODEL=gpt-6.1-sol. The
+--api-key-env option lets a deployment choose a different secret variable.
+The review command does not automate WPS/Word. It can rasterize the reference
+and the PDF exported by the exact Word/WPS target at the same DPI, or compare
+page-image directories produced by your own renderer.
+
+`tex2word render` invokes a configured external renderer to create a PDF. It
+passes the command template as executable and argument tokens without a shell;
+`{input}`, `{output}`, and `{output_dir}` are expanded as paths. Supply a
+small platform-specific wrapper when the target application needs GUI or OS
+automation. The wrapper must write the PDF to `{output}`. This command makes
+rendering repeatable, but the review and repair suggestions still require a
+rerender-and-compare acceptance loop; the current CLI does not automatically
+edit a DOCX based on model prose.
+
+In `--provider both` mode, provider-specific settings can be supplied with
+`DEEPSEEK_BASE_URL`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `OPENAI_BASE_URL`,
+`OPENAI_API_KEY`, and `OPENAI_MODEL`; explicitly provided shared CLI options
+take precedence.
+
+### Experimental fixed-page modes
+
+Fidelity mode compiles the .tex source, extracts PDF page and character
+geometry, and embeds each page as a fixed-position 300 dpi image. The ordinary
+editable DOCX follows as a reflowed appendix. It preserves the PDF appearance
+as a page preview; the text and equations are not overlaid as editable objects
+in that mode.
+
+Positioned mode is a narrow multi-page prototype. It uses SyncTeX to map
+single-line plain-text paragraphs and unnumbered equation* blocks to PDF
+rectangles, then writes native Word text and OMML into page-sized Word sections
+at those positions. Explicit `\newpage` and `\clearpage` breaks are supported.
+It rejects incomplete or unsupported mappings, including a supported source
+object that spans PDF pages, so content is not silently dropped. It does not
+embed a full-page image, which would duplicate the visible text and formulas.
+
+The fixed-page modes target macOS, Windows, and Linux. They need a TeX
+distribution with `xelatex`, `lualatex`, or `pdflatex` and the `synctex`
+command available on `PATH`. Their PDF geometry adapter uses PDFium; provide the
+matching native library for the OS and CPU architecture (`libpdfium.dylib`,
+`pdfium.dll`, or `libpdfium.so`) beside the executable, in the system library
+path, or through `TEX2WORD_PDFIUM_PATH` pointing to the library file. On macOS,
+either fixed-page mode can fall back to system PDFKit if PDFium is unavailable;
+Windows and Linux require PDFium. This is a native Rust application with a
+native PDFium runtime dependency, not a single-library-free executable. Rotated
+PDF pages are not supported yet. File-based conversion preserves the input
+filename as TeX's job name. The default editable mode remains cross-platform and
+does not compile TeX or change its existing output.
+
+Fixed-page placement aligns native text and OMML to PDF-derived page geometry,
+but DOCX renderers use different layout engines. Identical pixels across Word
+releases, WPS, and LibreOffice are not guaranteed; each target renderer still
+needs visual acceptance testing.
 
 ## Library
 
@@ -114,15 +199,18 @@ the report.
 
 ## Parity with Python
 
-The `tex2word-goldens` crate checks the port against outputs recorded from
-the Python reference (CPython 3.12, pylatexenc 2.11, lxml 6 / libxml2 2.14,
-zlib 1.3):
+The `tex2word-goldens` crate checks a maintained regression baseline derived
+from the Python reference (CPython 3.12, pylatexenc 2.11, lxml 6 / libxml2 2.14,
+zlib 1.3). Earlier Rust snapshot updates changed some expected values; some
+expected hashes have no stored payload blob. Passing this suite does not
+establish byte-for-byte parity with every original Python artifact. See the
+[baseline provenance](crates/tex2word-goldens/README.md) for the exact limits.
 
-- **Conversion**: all 496 recorded `convert_source` calls give the same IR
-  and report, and the same `.docx` bytes except where a documented
-  improvement changes the output on purpose (Rust's broader math symbol
-  coverage; see the CHANGELOG's "Golden parity" notes); all 671
-  `parse_document` calls give the same IR and report.
+- **Conversion and parsing**: 482 of 496 recorded conversions compare
+  directly with the maintained baseline. Fourteen reverse only explicitly
+  reviewed booktabs row-rule and border changes before strict IR/part-hash
+  comparison. Of 671 parse paths, 644 compare directly and 27 use the same
+  exact IR-path list. Reports and unrelated fields remain strict.
 - **Reverse path**: `read_docx`, `to_latex` (with and without reconciliation,
   and after simulated Word edits), `recover_ir` and `write_latex` match on
   every recorded conversion.
@@ -138,7 +226,7 @@ installed with TeX:
 
 | figure | needs |
 |--------|-------|
-| TikZ/PGF pictures | a TeX engine (`pdflatex`, `xelatex` or `lualatex`) with TikZ and `standalone`, plus `pdftoppm` (poppler) |
+| TikZ/PGF pictures | a TeX engine (`pdflatex`, `xelatex` or `lualatex`) with TikZ and `standalone`, plus `pdftoppm` (poppler); composite `remember picture`/overlay figures also need `pdfcrop` |
 | PDF figures | `pdftoppm` (on macOS `sips` is a fallback) |
 | EPS/PS figures | Ghostscript (`gs`) |
 
@@ -174,6 +262,8 @@ crates/
   tex2word-backend/      IR -> .docx (document, fields, numbering, templates, zotero)
   tex2word-latex/        IR -> LaTeX writer
   tex2word-validate/     structural OOXML/OPC validator
+  tex2word-vision/       deterministic PDF/Word page-image comparison
+  tex2word-llm/          OpenAI/DeepSeek-compatible multimodal client
   tex2word/              pipeline, round trip, benchmark: the public API
   tex2word-cli/          the `tex2word` binary
   tex2word-goldens/      parity tests against the Python reference (not published)

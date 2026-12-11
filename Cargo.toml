@@ -9,8 +9,6 @@ rust-version = "1.82"
 license = "MIT"
 authors = ["Yifan Yang <yfyang.86@hotmail.com>"]
 repository = "https://github.com/yfyang86/rstex2word"
-homepage = "https://github.com/yfyang86/rstex2word"
-description = "LaTeX -> Microsoft Word (.docx) converter with native OMML math (Rust)"
 keywords = ["latex", "docx", "ooxml", "converter", "math"]
 categories = ["command-line-utilities", "text-processing"]
 
@@ -18,6 +16,10 @@ categories = ["command-line-utilities", "text-processing"]
 # and a version (required by `cargo publish`). Members opt in with
 # `<crate>.workspace = true`. Listed in publish (dependency) order.
 [workspace.dependencies]
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tex2word-ir = { path = "crates/tex2word-ir", version = "2.4.0" }
 tex2word-ooxml = { path = "crates/tex2word-ooxml", version = "2.4.0" }
 tex2word-latexwalker = { path = "crates/tex2word-latexwalker", version = "2.4.0" }
@@ -27,7 +29,14 @@ tex2word-frontend = { path = "crates/tex2word-frontend", version = "2.4.0" }
 tex2word-backend = { path = "crates/tex2word-backend", version = "2.4.0" }
 tex2word-latex = { path = "crates/tex2word-latex", version = "2.4.0" }
 tex2word-validate = { path = "crates/tex2word-validate", version = "2.4.0" }
+tex2word-fidelity = { path = "crates/tex2word-fidelity", version = "2.4.0" }
+pdfium-render = { version = "0.9.6", default-features = false, features = ["pdfium_latest", "image_024", "thread_safe"] }
+# Keep pdfium-render's broad libloading range on a Rust 1.82-compatible release.
+libloading = "=0.8.9"
 tex2word = { path = "crates/tex2word", version = "2.4.0" }
+tex2word-llm = { path = "crates/tex2word-llm", version = "2.4.0" }
+tex2word-vision = { path = "crates/tex2word-vision", version = "2.4.0" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [profile.release]
 opt-level = 3

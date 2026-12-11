@@ -1,0 +1,16 @@
+[package]
+name = "tex2word-llm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "OpenAI-compatible multimodal LLM client for tex2word fidelity analysis"
+
+[dependencies]
+base64.workspace = true
+image.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
