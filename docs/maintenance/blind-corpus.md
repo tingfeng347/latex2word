@@ -1,6 +1,6 @@
 # Blind corpus v1：原始输入与冻结边界
 
-本批语料从本机 TeX Live 2026 的官方发行文件中选择，冻结于 `2026-11-28T08:46:39.797483Z`。机器可读清单为 [`corpus/blind-v1/manifest.json`](../corpus/blind-v1/manifest.json)，包含 6 个项目、6 种实际文档类、21 个文件、316,105 字节。每个文件均已与清单记录的安装源文件逐字节复核，源码未改名、未转码、未按转换器能力删改。
+本批语料从本机 TeX Live 2026 的官方发行文件中选择，冻结于 `2026-11-28T08:46:39.797483Z`。机器可读清单为 [`corpus/blind-v1/manifest.json`](../../corpus/blind-v1/manifest.json)，包含 6 个项目、6 种实际文档类、21 个文件、316,105 字节。每个文件均已与清单记录的安装源文件逐字节复核，源码未改名、未转码、未按转换器能力删改。
 
 这里的“盲测”是当前修复轮次的输入隔离约定：这些原始输入未用于本轮已知修复，选择阶段只读取原始源码、许可和依赖。它不表示模型、维护者或过去会话在历史上绝对没有见过这些官方示例。清单明确设置 `absolute_unseen_claim: false`；不能把这批公开示例宣传为已证明的绝对历史未见集。
 
@@ -30,7 +30,7 @@
 | IEEE | `doc/latex/ieeetran/bare_conf.tex` | `bare_conf.tex:34–41`：LPPL 1.3，并要求保留署名、修改应另名 | <https://ctan.org/pkg/ieeetran> |
 | 中文 | `doc/latex/tabular2/tabular2-sample.tex` | `README.md:14–54`：LPPL 1.3c+，明确逐名列出 sample 与 sty | <https://ctan.org/pkg/tabular2> |
 
-完整安装绝对路径及每个冻结文件的原始路径映射均保存在 manifest 的 `source` 内。更细的候选取舍与未纳入项目见 [`tmp/blind-corpus-source-research.md`](../tmp/blind-corpus-source-research.md)。上述许可记录是来源证据摘记，不能据此覆盖仓库自身的许可文件。
+完整安装绝对路径及每个冻结文件的原始路径映射均保存在 manifest 的 `source` 内。上述许可记录是来源证据摘记，不能据此覆盖仓库自身的许可文件。
 
 ## 依赖与原样保留事项
 

@@ -2,7 +2,7 @@
 
 All notable changes to **tex2word (Rust)** are recorded here. The Rust line
 tracks the reference implementation and shares its version numbers; see
-[`README.md`](README.md) for the feature overview.
+[`README.md`](../README.md) for the feature overview.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

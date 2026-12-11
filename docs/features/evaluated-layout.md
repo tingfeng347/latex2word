@@ -42,11 +42,11 @@ Rust 文件转换入口验证版本、捕获点、主文件、实际依赖、完
 - native 模式不以整页图片替代原生正文来获得通过。
 
 实现与验证入口：
-[采集与资源检查](../scripts/resolved_layout.py)、
-[流水线及派生绑定](../scripts/project_pipeline.py)、
-[Rust 消费](../crates/tex2word/src/resolved_layout.rs)、
-[优先级与合并检查](../crates/tex2word/src/pipeline.rs)、
-[区域宽度回归](../crates/tex2word-backend/tests/column_regions.rs)、
-[零缩进范围回归](../crates/tex2word-backend/tests/body_indent.rs)、
-[CLI 回归](../crates/tex2word-cli/tests/layout_options.rs)、
-[真实 TeX 与反例测试](../scripts/test_resolved_layout.py)。
+[采集与资源检查](../../apps/latex2word/resolved_layout.py)、
+[流水线及派生绑定](../../apps/latex2word/project_pipeline.py)、
+[Rust 消费](../../crates/tex2word/src/resolved_layout.rs)、
+[优先级与合并检查](../../crates/tex2word/src/pipeline.rs)、
+[区域宽度回归](../../crates/tex2word-backend/tests/column_regions.rs)、
+[零缩进范围回归](../../crates/tex2word-backend/tests/body_indent.rs)、
+[CLI 回归](../../crates/tex2word-cli/tests/layout_options.rs)、
+[真实 TeX 与反例测试](../../apps/latex2word/test_resolved_layout.py)。

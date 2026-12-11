@@ -1,6 +1,6 @@
 # 索引和术语表的参考构建
 
-完整项目的参考 PDF 必须包含实际要求的辅助构建产物。仅 TeX 引擎退出成功，不能证明索引或术语表已生成。相关实现位于 [project_pipeline.py](../scripts/project_pipeline.py) 的 `reference_index_jobs`、`compile_reference` 和 `reference_aux_state`，回归位于 [test_reference_indexes.py](../scripts/test_reference_indexes.py)。
+完整项目的参考 PDF 必须包含实际要求的辅助构建产物。仅 TeX 引擎退出成功，不能证明索引或术语表已生成。相关实现位于 [project_pipeline.py](../../apps/latex2word/project_pipeline.py) 的 `reference_index_jobs`、`compile_reference` 和 `reference_aux_state`，回归位于 [test_reference_indexes.py](../../apps/latex2word/test_reference_indexes.py)。
 
 ## 当前支持
 
@@ -18,11 +18,11 @@
 实际 TeX 回归检查索引排序后的条目、三类术语表内容进入 PDF、源项目哈希不变、观察副本不改变 PDF，以及工具缺失与拒收条目会明确失败。运行：
 
 ~~~sh
-PYTHONPATH=scripts .venv-project-pipeline/bin/python -m unittest -v test_reference_indexes
+PYTHONPATH=apps/latex2word .venv-project-pipeline/bin/python -m unittest -v test_reference_indexes
 ~~~
 
 依赖真实 `pdflatex`、`makeindex`、`makeglossaries` 和测试所用宏包；未安装的工具对应测试会跳过，不能计为通过。
 
 当前不自动解释 `.latexmkrc`、任意 shell 命令、独立构建脚本、Bib2Gls 资源流程或自定义 MakeIndex 命令选项。普通 `.idx` 按默认规则处理；需要自定义排序、编码和样式的项目仍须另行实现构建契约，不能据此承诺通用支持。自定义 glossary 扩展名仅接受字母、数字、下划线和连字符。
 
-索引引入的单双栏切换仍可能使现有代表性布局采集返回 `unavailable`；本轮默认 article 索引回归的 PDF 非干扰检查通过，但布局几何采集仍明确报告该边界。DOCX 中索引字段、术语表样式及位置列表的目标应用效果是独立验收项，不能用参考 PDF 构建成功替代。
+索引引入的单双栏切换仍可能使现有代表性布局采集返回 `unavailable`。DOCX 中索引字段、术语表样式及位置列表的目标应用效果是独立验收项，不能用参考 PDF 构建成功替代。

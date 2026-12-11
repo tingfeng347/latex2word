@@ -1,7 +1,7 @@
-# Development manual
+# Architecture and development
 
 How tex2word (Rust) is put together and how to work on it. For the rules of
-engagement (branching, commits, review), see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+engagement (branching, commits, review), see [`CONTRIBUTING.md`](maintenance/CONTRIBUTING.md).
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ engagement (branching, commits, review), see [`CONTRIBUTING.md`](CONTRIBUTING.md
   do not need network access or system libraries. The workspace also builds
   the optional fidelity/review crates; those add runtime requirements only
   when their commands are used (PDFium or macOS PDFKit for fixed-page modes,
-  and an HTTP endpoint only when LLM review is enabled).
+  while visual review compares rendered pages locally).
 - Optional: TeX Live + poppler for the TikZ/PDF figure paths (see
   [Acceptance tests](#acceptance-tests-and-external-tools)).
 - To re-record goldens: the Python reference checked out next to this repo
@@ -27,10 +27,11 @@ cargo fmt --all --check                  # must be clean
 
 ## What this project is
 
-A port of the Python `tex2word` **1.0.9** core install. The Python code is the
-specification: behavior, messages, ordering and output bytes are meant to be
-identical. When the two differ, the Rust code is wrong (unless the difference
-is listed in the README's "Not ported").
+The Rust engine derives from the Python `tex2word` reference through the
+`rstex2word` port. This repository adds a local upload workbench and project
+validation in `apps/latex2word/`, alongside Rust changes for document layout
+and round trips. See the [golden baseline provenance](../crates/tex2word-goldens/README.md)
+for the scope of Python compatibility.
 
 That shapes how the code is written:
 
@@ -49,10 +50,14 @@ That shapes how the code is written:
 - **Third-party libraries are ported, not approximated.** `tex2word-latexwalker`
   is pylatexenc's walker and `latex2text`; `tex2word-ooxml` follows lxml's
   tree model and serializer, libxml2's parser (including its error messages
-  and positions) and zlib 1.3's compressor, so `.docx` files are
-  byte-identical.
+  and positions) and zlib 1.3's compressor for deterministic serialization.
 
 ## Pipeline
+
+`project_server.py` queues uploaded projects and calls `project_pipeline.py`.
+The pipeline prepares the project, compiles the reference, converts it,
+exports through the configured renderer, compares the results, and records
+acceptance. The native path uses the Rust CLI and the conversion stages below.
 
 ```
 LaTeX ─► preprocess ─► macros ─► latexwalker ─► parser ─► IR ─► crossref ─► DocumentWriter ─► DocxPackage ─► .docx
@@ -141,21 +146,19 @@ compile directory and prints the engine log.
 
 ## Changing behavior
 
-1. Make the change in the Python reference first (or confirm the Python
-   behavior you are matching).
-2. Port it, keeping the structure of the Python function so the next diff is
-   easy to follow.
-3. Re-record the goldens and run `cargo test --workspace`.
+1. For compatibility changes, confirm the behavior against the Python reference.
+2. For fork-specific behavior, update the relevant feature guide and test the intended behavior.
+3. Run the affected tests and the workspace regression suite. Review each changed golden expectation against the intended change.
 
 ## Conventions
 
 - **Dependencies need a reason.** Keep the core conversion path deterministic
   and small. New crates or native/runtime dependencies require a design note,
   documentation of their build/runtime impact, and focused tests. The existing
-  fidelity, image, and LLM crates are deliberately isolated from the ordinary
+  fidelity and image crates are deliberately isolated from the ordinary
   editable conversion pipeline.
 - **Deterministic output.** The same input and `SOURCE_DATE_EPOCH` give the
-  same `.docx` bytes as Python. No hash-map iteration order, no timestamps.
+  same `.docx` bytes for the same build and conversion environment.
 - **Never abort on unsupported input** where Python doesn't: degrade and log
   to the `ConversionReport`.
 - **clippy- and rustfmt-clean** before every commit.
