@@ -102,9 +102,7 @@ fn run(
 ) -> Element {
     // digits, brackets, punctuation and binary + − are upright in math
     // anyway; as normal text (`m:nor`) they lose Word's operator spacing and
-    // LibreOffice shows the brackets as `\(`. Relations keep `m:nor`:
-    // LibreOffice's importer rejects a relation without a left operand (an
-    // aligned `&= ...` cell).
+    // LibreOffice shows the brackets as `\(`.
     let upright = upright && !text.chars().all(plain_math_char);
     let mut r = el("m:r", &[]);
     if upright || bold || script.is_some() || math_style.is_some() {
@@ -160,8 +158,49 @@ fn emit(node: &MNode) -> Vec<Element> {
     }
 }
 
-fn emit_row(r: &Row) -> Vec<Element> {
-    r.0.iter().flat_map(emit).collect()
+fn emit_row(row: &Row) -> Vec<Element> {
+    let mut elements = Vec::new();
+    for (index, node) in row.0.iter().enumerate() {
+        // Keep standalone and leading relations as text. LibreOffice expects
+        // two operands for a math relation, including inside alignment cells.
+        if let MNode::Lit(lit) = node {
+            if lit.upright && L::is_relation(&lit.text) {
+                if let (Some(left), Some(right)) = (
+                    index.checked_sub(1).and_then(|i| row.0.get(i)),
+                    row.0.get(index + 1),
+                ) {
+                    if relation_operand(left, "([{⟨⌊⌈") && relation_operand(right, ")]}⟩⌋⌉")
+                    {
+                        elements.push(run(
+                            &lit.text,
+                            false,
+                            lit.bold,
+                            lit.script.as_deref(),
+                            lit.math_style,
+                        ));
+                        continue;
+                    }
+                }
+            }
+        }
+        elements.extend(emit(node));
+    }
+    elements
+}
+
+fn relation_operand(node: &MNode, unmatched_brackets: &str) -> bool {
+    match node {
+        MNode::Lit(lit) => {
+            let text = lit.text.trim();
+            !text.is_empty()
+                && !L::is_relation(text)
+                && !text
+                    .chars()
+                    .all(|c| unmatched_brackets.contains(c) || ",;:&.+−±∓×*/".contains(c))
+        }
+        MNode::Group(row) | MNode::Row(row) => !row.0.is_empty(),
+        _ => true,
+    }
 }
 
 /// A slot holding nothing but an operator (`x^{+}`, `x^{*}`) keeps it as
@@ -685,6 +724,25 @@ pub fn latex_to_omml(latex: &str, display: bool) -> Result<Element, MathError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infix_relations_use_math_spacing_but_leading_relations_remain_text() {
+        let normal = inline(r"x=7, a_1>x^{2n}, (A,B)\ne C");
+        for relation in ["=", "&gt;", "≠"] {
+            assert!(
+                normal.contains(&format!(
+                    "<m:r><m:t xml:space=\"preserve\">{relation}</m:t>"
+                )),
+                "{normal}"
+            );
+        }
+
+        let aligned = xml(&render_block_lines(r"x&=y", true).unwrap()[0]);
+        assert!(
+            aligned.contains("<m:nor/></m:rPr><m:t xml:space=\"preserve\">="),
+            "{aligned}"
+        );
+    }
 
     #[test]
     fn splits_outside_groups_and_envs() {

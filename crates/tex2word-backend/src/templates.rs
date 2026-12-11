@@ -57,7 +57,11 @@ pub fn contents_toc_code(styles_xml: &[u8]) -> String {
 /// including when adopting a reference document without those styles.
 pub fn ensure_generated_styles(styles_xml: &[u8], document_xml: &[u8]) -> Vec<u8> {
     let uses = |needle: &[u8]| document_xml.windows(needle.len()).any(|s| s == needle);
-    if !uses(b"UnnumberedHeading") && !uses(b"ArticleAbstractHeading") && !uses(b"TOC ") {
+    if !uses(b"UnnumberedHeading")
+        && !uses(b"ArticleAbstractHeading")
+        && !uses(b"PlainVerbatim")
+        && !uses(b"TOC ")
+    {
         return styles_xml.to_vec();
     }
     let (Ok(mut root), Ok(document)) = (fromstring(styles_xml), fromstring(document_xml)) else {
@@ -69,6 +73,37 @@ pub fn ensure_generated_styles(styles_xml: &[u8], document_xml: &[u8]) -> Vec<u8
             .rposition(|s| s.is(&w("style")) && s.get(&w("styleId")) == Some(id))
     };
     let mut changed = false;
+    if uses(b"PlainVerbatim") && style_index(&root, "PlainVerbatim").is_none() {
+        let mut style = el(
+            "w:style",
+            &[("w:type", "paragraph"), ("w:styleId", "PlainVerbatim")],
+        );
+        sub(&mut style, "w:name", &[("w:val", "Plain Verbatim")]);
+        sub(&mut style, "w:basedOn", &[("w:val", "Normal")]);
+        let pp = sub(&mut style, "w:pPr", &[]);
+        sub(
+            pp,
+            "w:spacing",
+            &[
+                ("w:after", "0"),
+                ("w:line", "200"),
+                ("w:lineRule", "atLeast"),
+            ],
+        );
+        sub(pp, "w:jc", &[("w:val", "left")]);
+        let rp = sub(&mut style, "w:rPr", &[]);
+        set_rfonts(
+            rp,
+            &[
+                ("ascii", Some("Courier New")),
+                ("hAnsi", Some("Courier New")),
+            ],
+        );
+        sub(rp, "w:noProof", &[]);
+        sub(rp, "w:sz", &[("w:val", "16")]);
+        root.append(style);
+        changed = true;
+    }
     if document
         .iter(Some(&w("pStyle")))
         .iter()
@@ -417,16 +452,18 @@ pub fn apply_code_fonts(xml: &[u8], latin: Option<&str>, cjk: Option<&str>) -> V
         ("eastAsia", cjk),
     ];
     if root.is(&w("styles")) {
-        if let Some(style) = root
-            .children
-            .iter_mut()
-            .rev()
-            .find(|s| s.is(&w("style")) && s.get(&w("styleId")) == Some("SourceCode"))
-        {
-            if style.find(&w("rPr")).is_none() {
-                style.append(Element::new(&w("rPr")));
+        for id in ["SourceCode", "PlainVerbatim"] {
+            if let Some(style) = root
+                .children
+                .iter_mut()
+                .rev()
+                .find(|s| s.is(&w("style")) && s.get(&w("styleId")) == Some(id))
+            {
+                if style.find(&w("rPr")).is_none() {
+                    style.append(Element::new(&w("rPr")));
+                }
+                set_rfonts(style.find_mut(&w("rPr")).unwrap(), &attrs);
             }
-            set_rfonts(style.find_mut(&w("rPr")).unwrap(), &attrs);
         }
         if !root
             .children

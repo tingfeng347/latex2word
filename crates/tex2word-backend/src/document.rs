@@ -1048,6 +1048,7 @@ impl<'r> DocumentWriter<'r> {
                 && n == 2
                 && m.title.as_ref().is_some_and(|title| !title.is_empty())
                 && has_abstract
+                && m.author_grid_columns.is_none()
                 && !self.number_by_section
         });
         // A stock two-column article's abstract belongs to the body. Its
@@ -1394,6 +1395,65 @@ impl<'r> DocumentWriter<'r> {
 
     // -- title / meta ----------------------------------------------------- //
 
+    fn author_grid(&mut self, authors: &[Vec<Inline>], columns: usize, body: &mut Element) {
+        let cell_width = self.text_width_emu / 635 / columns as i64;
+        for row in authors.chunks(columns) {
+            let mut table = el("w:tbl", &[]);
+            let properties = sub(&mut table, "w:tblPr", &[]);
+            sub(
+                properties,
+                "w:tblW",
+                &[
+                    ("w:w", &(cell_width * row.len() as i64).to_string()),
+                    ("w:type", "dxa"),
+                ],
+            );
+            sub(properties, "w:jc", &[("w:val", "center")]);
+            let borders = sub(properties, "w:tblBorders", &[]);
+            for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+                sub(borders, &format!("w:{edge}"), &[("w:val", "nil")]);
+            }
+            sub(properties, "w:tblLayout", &[("w:type", "fixed")]);
+            let grid = sub(&mut table, "w:tblGrid", &[]);
+            let width = cell_width.to_string();
+            for _ in row {
+                sub(grid, "w:gridCol", &[("w:w", &width)]);
+            }
+            let tr = sub(&mut table, "w:tr", &[]);
+            sub(sub(tr, "w:trPr", &[]), "w:cantSplit", &[]);
+            for author in row {
+                let cell = sub(tr, "w:tc", &[]);
+                sub(
+                    sub(cell, "w:tcPr", &[]),
+                    "w:tcW",
+                    &[("w:w", &width), ("w:type", "dxa")],
+                );
+                let paragraph = sub(cell, "w:p", &[]);
+                let properties = sub(paragraph, "w:pPr", &[]);
+                sub(
+                    properties,
+                    "w:spacing",
+                    &[
+                        ("w:before", "0"),
+                        ("w:after", "100"),
+                        ("w:line", "205"),
+                        ("w:lineRule", "auto"),
+                    ],
+                );
+                sub(properties, "w:ind", &[("w:firstLine", "0")]);
+                sub(properties, "w:jc", &[("w:val", "center")]);
+                let style = RunStyle {
+                    size: Some(18),
+                    ..Default::default()
+                };
+                for inline in author {
+                    self.emit(inline, paragraph, &style);
+                }
+            }
+            body.append(table);
+        }
+    }
+
     fn title_block(&mut self, meta: &DocumentMeta, top_table: Option<&Table>, body: &mut Element) {
         let target = body;
         if let Some(title) = meta.title.as_ref().filter(|t| !t.is_empty()) {
@@ -1420,7 +1480,18 @@ impl<'r> DocumentWriter<'r> {
                     }
                 }
             }
-            self.inlines(title, &mut p);
+            if meta.author_grid_columns.is_some() {
+                let style = RunStyle {
+                    size: Some(35),
+                    bold: true,
+                    ..Default::default()
+                };
+                for inline in title {
+                    self.emit(inline, &mut p, &style);
+                }
+            } else {
+                self.inlines(title, &mut p);
+            }
             target.append(p);
         }
         if let Some(subtitle) = meta.subtitle.as_ref().filter(|s| !s.is_empty()) {
@@ -1432,10 +1503,15 @@ impl<'r> DocumentWriter<'r> {
             self.inlines(std::slice::from_ref(&em), &mut p);
             target.append(p);
         }
-        for author in &meta.authors {
-            let mut p = styled_paragraph("Subtitle");
-            self.inlines(author, &mut p);
-            target.append(p);
+        if let Some(columns) = meta.author_grid_columns.filter(|columns| *columns > 0) {
+            let columns = (columns as usize).min(meta.authors.len().max(1));
+            self.author_grid(&meta.authors, columns, target);
+        } else {
+            for author in &meta.authors {
+                let mut p = styled_paragraph("Subtitle");
+                self.inlines(author, &mut p);
+                target.append(p);
+            }
         }
         for affil in &meta.affiliations {
             let mut p = styled_paragraph("Subtitle");
@@ -3248,6 +3324,17 @@ impl<'r> DocumentWriter<'r> {
             );
             if let Some((data, width, height)) = results.into_iter().flatten().next() {
                 out.push(self.tikz_png_paragraph(&data, width, height));
+            } else if let Some((data, width, height)) = tikz::render_composed_with_verbatim_listings(
+                &block.source,
+                &self.preamble,
+                &self.base_dir,
+                self.text_width_emu,
+            ) {
+                self.report.warn(
+                    "figure",
+                    "composed TikZ figure rendered with verbatim listings after the frozen minted cache could not be used; syntax highlighting was omitted",
+                );
+                out.push(self.tikz_png_paragraph(&data, width, height));
             } else {
                 self.report.warn(
                     "figure",
@@ -3701,7 +3788,12 @@ impl<'r> DocumentWriter<'r> {
             body.append(cap);
         }
         for line in block.text.split('\n') {
-            let mut p = styled_paragraph("SourceCode");
+            let style = if block.plain_verbatim == Some(true) {
+                "PlainVerbatim"
+            } else {
+                "SourceCode"
+            };
+            let mut p = styled_paragraph(style);
             p.append(run(line, &RunStyle::default()));
             body.append(p);
         }

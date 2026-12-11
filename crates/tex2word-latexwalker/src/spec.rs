@@ -32,6 +32,8 @@ pub enum ArgsParser {
     /// A non-expanding, provably static TeX integer for the char primitive.
     /// Unsupported operands consume no source, unlike a standard argument.
     StaticChar,
+    /// The unexpanded control sequence following the string primitive.
+    StringControl,
 }
 
 impl ArgsParser {
@@ -66,7 +68,7 @@ impl ArgsParser {
         match self {
             ArgsParser::Standard { argspec, .. } => argspec,
             ArgsParser::Verbatim(_) => "{",
-            ArgsParser::StaticChar => "",
+            ArgsParser::StaticChar | ArgsParser::StringControl => "",
         }
     }
 }

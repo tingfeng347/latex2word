@@ -836,6 +836,8 @@ node! {
     CodeBlock {
         text: String = "text" => String::new(),
         lang: Option<String> = "lang" => None,
+        /// Source uses unshaded, compact verbatim rather than a listing panel.
+        plain_verbatim: Option<bool> = "plain_verbatim" => None; omit_none = true,
         /// a listing's caption (lstlisting `caption=`, a listing float) and label
         caption: Option<Vec<Inline>> = "caption" => None,
         label: Option<String> = "label" => None,
@@ -1074,6 +1076,8 @@ node! {
     DocumentMeta {
         title: Option<Vec<Inline>> = "title" => None,
         authors: Vec<Vec<Inline>> = "authors" => Vec::new(),
+        /// When set, each author entry is one editable title grid cell.
+        author_grid_columns: Option<i64> = "author_grid_columns" => None; omit_none = true,
         date: Option<Vec<Inline>> = "date" => None,
         abstract_: Option<Vec<Block>> = "abstract" => None,
         keywords: Option<Vec<Inline>> = "keywords" => None,

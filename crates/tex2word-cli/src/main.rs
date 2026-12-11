@@ -125,17 +125,8 @@ fn sub_parser(command: &str) -> Parser {
             opts: vec![
                 HELP,
                 output,
-                Opt {
-                    choices: &["openai", "deepseek", "compatible", "both"],
-                    ..opt("provider", &["--provider"], Kind::Value)
-                },
-                opt("api_url", &["--api-url"], Kind::Value),
-                opt("api_key_env", &["--api-key-env"], Kind::Value),
-                opt("model", &["--model"], Kind::Value),
-                opt("max_pages", &["--max-pages"], Kind::Int),
                 opt("max_regions", &["--max-regions"], Kind::Int),
                 opt("render_dpi", &["--render-dpi"], Kind::Int),
-                opt("no_llm", &["--no-llm"], Kind::Flag),
             ],
             positionals: &["reference_pages", "candidate_pages"],
         },

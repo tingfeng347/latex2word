@@ -31,11 +31,92 @@ use tex2word_latexwalker::{Node, NodeKind};
 use super::builder::Builder;
 use super::helpers::*;
 
+pub(super) const ACM_AUTHOR_COMMANDS: &[&str] = &[
+    "author",
+    "affiliation",
+    "email",
+    "orcid",
+    "authornote",
+    "authornotemark",
+    "additionalaffiliation",
+    "settopmatter",
+];
+
+#[derive(Default)]
+pub(super) struct AcmSigconf {
+    anonymous: bool,
+    authors_per_row: Option<usize>,
+    groups: Vec<AcmAuthorGroup>,
+    pub(super) notes: Vec<Vec<Inline>>,
+}
+
+#[derive(Default)]
+struct AcmAuthorGroup {
+    authors: Vec<Vec<Inline>>,
+    details: Vec<Vec<Inline>>,
+    has_affiliation: bool,
+}
+
+impl AcmSigconf {
+    pub(super) fn from_class_call(call: &str) -> Option<Self> {
+        let (_, options) = call.split_once('[')?;
+        let (options, _) = options.split_once(']')?;
+        let mut format = "";
+        let mut anonymous = false;
+        for part in options.split(',').map(str::trim) {
+            match part
+                .split_once('=')
+                .map(|(key, value)| (key.trim(), value.trim()))
+            {
+                Some(("format", value)) => format = value,
+                Some(("anonymous", value)) => anonymous = value == "true",
+                None if part == "anonymous" => anonymous = true,
+                None if matches!(
+                    part,
+                    "sigconf"
+                        | "manuscript"
+                        | "acmsmall"
+                        | "acmlarge"
+                        | "acmtog"
+                        | "siggraph"
+                        | "sigplan"
+                        | "sigchi"
+                        | "sigchi-a"
+                        | "acmengage"
+                        | "acmcp"
+                ) =>
+                {
+                    format = part
+                }
+                _ => {}
+            }
+        }
+        (format == "sigconf").then(|| Self {
+            anonymous,
+            ..Self::default()
+        })
+    }
+}
+
+fn join_author_lines(lines: impl IntoIterator<Item = Vec<Inline>>) -> Vec<Inline> {
+    let mut result = Vec::new();
+    for line in lines {
+        if !result.is_empty() {
+            result.push(Inline::LineBreak(LineBreak::default()));
+        }
+        result.extend(line);
+    }
+    result
+}
+
 /// Block-level commands handled by [`Builder::front_matter`].
 const FRONT_MATTER: &[&str] = &[
     "title",
     "column",
     "author",
+    "authornote",
+    "authornotemark",
+    "additionalaffiliation",
     "affil",
     "affiliation",
     "institute",
@@ -347,6 +428,10 @@ const PREAMBLE_CALLS: &[(&str, usize)] = &[
     ("title", 1),
     ("subtitle", 1),
     ("author", 1),
+    ("authornote", 1),
+    ("authornotemark", 0),
+    ("additionalaffiliation", 1),
+    ("settopmatter", 1),
     ("date", 1),
     ("keywords", 1),
     ("institute", 1),
@@ -423,7 +508,7 @@ pub(crate) fn preamble_calls(preamble: &str) -> Vec<(String, String)> {
             // CAS permits a second optional group after the author's name.
             // Keep it with the recovered call; class-specific context decides
             // whether it is an argument.
-            if name == "author" {
+            if matches!(name.as_str(), "author" | "authornotemark") {
                 let j = i + preamble[i..].len() - preamble[i..].trim_start().len();
                 if b.get(j) == Some(&b'[') {
                     if let Some(close) = balanced_end(preamble, j, '[', ']') {
@@ -923,6 +1008,169 @@ impl Builder {
         }
     }
 
+    pub(super) fn finish_acm_authors(&mut self) {
+        let Some(acm) = self.acm_sigconf.as_mut() else {
+            return;
+        };
+        if acm.anonymous {
+            self.meta.authors = vec![vec![Inline::text("Anonymous Author(s)")]];
+            self.meta.author_grid_columns = Some(1);
+            return;
+        }
+        let groups = std::mem::take(&mut acm.groups);
+        if groups.is_empty() {
+            return;
+        }
+        let columns = acm.authors_per_row.unwrap_or(match groups.len() {
+            1..=3 => groups.len(),
+            4 => 2,
+            _ => 3,
+        });
+        self.meta.author_grid_columns = Some(columns.min(groups.len()) as i64);
+        for group in groups {
+            self.meta.authors.push(join_author_lines(
+                group.authors.into_iter().chain(group.details),
+            ));
+        }
+    }
+
+    fn acm_author_command(&mut self, node: &Node, name: &str, value: &[Node]) {
+        let mut acm = self.acm_sigconf.take().unwrap();
+        if name == "settopmatter" {
+            for item in top_level_split(&latex_of(value), ',') {
+                if let Some(("authorsperrow", count)) =
+                    item.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
+                {
+                    acm.authors_per_row = count
+                        .trim_matches(['{', '}'])
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0);
+                }
+            }
+        } else if !acm.anonymous {
+            if name == "author" {
+                let author = self.author_inlines(value);
+                if !author.is_empty() {
+                    if acm.groups.last().is_none_or(|group| group.has_affiliation) {
+                        acm.groups.push(AcmAuthorGroup::default());
+                    }
+                    acm.groups.last_mut().unwrap().authors.push(author);
+                }
+            } else if let Some(group) = acm.groups.last_mut() {
+                match name {
+                    "affiliation" => {
+                        group.has_affiliation = true;
+                        let obey_punctuation = opt_arg(node).is_some_and(|options| {
+                            options.split(',').any(|item| {
+                                item.split_once('=').is_some_and(|(key, value)| {
+                                    key.trim() == "obeypunctuation" && value.trim() == "true"
+                                }) || item.trim() == "obeypunctuation"
+                            })
+                        });
+                        if obey_punctuation {
+                            let line = self.fm_inl(value);
+                            if !line.is_empty() {
+                                group.details.push(line);
+                            }
+                        } else {
+                            let mut address = Vec::new();
+                            for part in value.iter().filter(|part| !blank(part)) {
+                                let field =
+                                    part.macroname().filter(|field| AFFIL_PARTS.contains(field));
+                                let inlines = if field.is_some() {
+                                    brace_groups(part)
+                                        .last()
+                                        .map_or_else(Vec::new, |value| self.fm_inl(value))
+                                } else {
+                                    self.fm_inl(std::slice::from_ref(part))
+                                };
+                                if inlines.is_empty() {
+                                    continue;
+                                }
+                                match field {
+                                    Some("city" | "state" | "postcode" | "country") => {
+                                        if !address.is_empty() {
+                                            address.push(Inline::text(", "));
+                                        }
+                                        address.extend(inlines);
+                                    }
+                                    _ => {
+                                        if !address.is_empty() {
+                                            group.details.push(std::mem::take(&mut address));
+                                        }
+                                        group.details.push(inlines);
+                                    }
+                                }
+                            }
+                            if !address.is_empty() {
+                                group.details.push(address);
+                            }
+                        }
+                    }
+                    "email" => {
+                        let email = url_text(value);
+                        if !email.is_empty() {
+                            group.details.push(vec![Inline::Link(Link {
+                                url: format!("mailto:{email}"),
+                                inlines: vec![Inline::text(email)],
+                                anchor: None,
+                            })]);
+                        }
+                    }
+                    "orcid" => {
+                        let id = url_text(value);
+                        if let Some(author) = group.authors.last_mut().filter(|_| !id.is_empty()) {
+                            let url = if id.starts_with("https://") || id.starts_with("http://") {
+                                id
+                            } else {
+                                format!("https://orcid.org/{id}")
+                            };
+                            let names_end = author.iter().position(|inline| {
+                                matches!(inline, Inline::Emphasis(emphasis) if emphasis.kind == "superscript")
+                            }).unwrap_or(author.len());
+                            let inlines = author.drain(..names_end).collect();
+                            author.insert(
+                                0,
+                                Inline::Link(Link {
+                                    url,
+                                    inlines,
+                                    anchor: None,
+                                }),
+                            );
+                        }
+                    }
+                    "authornote" | "additionalaffiliation" => {
+                        let note = if name == "authornote" {
+                            self.fm_inl(value)
+                        } else {
+                            let mut note = vec![Inline::text("Also with ")];
+                            note.extend(self.affil_inlines(value));
+                            note
+                        };
+                        if let Some(author) = group.authors.last_mut().filter(|_| !note.is_empty())
+                        {
+                            let mark = (acm.notes.len() + 1).to_string();
+                            author.push(sup(&mark));
+                            let mut line = vec![sup(&mark), Inline::text(" ")];
+                            line.extend(note);
+                            acm.notes.push(line);
+                        }
+                    }
+                    "authornotemark" => {
+                        let mark = opt_arg(node).unwrap_or_else(|| acm.notes.len().to_string());
+                        if let Some(author) = group.authors.last_mut().filter(|_| mark != "0") {
+                            author.push(sup(&mark));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.acm_sigconf = Some(acm);
+    }
+
     // -- block-level commands ------------------------------------------- //
 
     /// Handle a front-matter command: update the metadata and return the
@@ -930,6 +1178,16 @@ impl Builder {
     pub(crate) fn front_matter(&mut self, node: &Node) -> Option<Vec<Block>> {
         let name = node.macroname().unwrap_or("");
         if !is_front_matter(name) {
+            return None;
+        }
+        if self.acm_sigconf.is_some() && ACM_AUTHOR_COMMANDS.contains(&name) {
+            self.acm_author_command(node, name, &group_nodes(node));
+            return Some(Vec::new());
+        }
+        if matches!(
+            name,
+            "authornote" | "authornotemark" | "additionalaffiliation"
+        ) {
             return None;
         }
         if SILENT.contains(&name) {
