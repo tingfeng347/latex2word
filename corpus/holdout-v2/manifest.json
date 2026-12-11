@@ -1,0 +1,1621 @@
+{
+  "schema_version": 1,
+  "corpus_id": "holdout-v2",
+  "frozen_at": "2026-11-28T10:07:01.828478Z",
+  "selection_policy": {
+    "source": "Unmodified bytes from the local installed TeX Live 2026 official doc/examples snapshot",
+    "fixed_candidate_order": [
+      "acmart/sample-sigconf.tex",
+      "revtex/sample/aps/apssamp.tex",
+      "tufte-latex/sample-handout.tex",
+      "moderncv/template.tex"
+    ],
+    "rule": "Select the first three available project kinds in the stated order; report missing inputs and do not substitute based on compile/convert results.",
+    "availability": [
+      {
+        "candidate": "doc/latex/acmart/samples/sample-sigconf.tex",
+        "available": true,
+        "selected": true,
+        "fixed_priority": 1
+      },
+      {
+        "candidate": "doc/latex/revtex/sample/aps/apssamp.tex",
+        "available": true,
+        "selected": true,
+        "fixed_priority": 2
+      },
+      {
+        "candidate": "doc/latex/tufte-latex/sample-handout.tex",
+        "available": true,
+        "selected": true,
+        "fixed_priority": 3
+      },
+      {
+        "candidate": "doc/latex/moderncv/template.tex",
+        "available": true,
+        "selected": false,
+        "fixed_priority": 4,
+        "reason": "The first three candidate kinds were available; fallback was not selected or source-reviewed."
+      }
+    ],
+    "planned_cases": 3,
+    "actual_distinct_document_classes": 3,
+    "reference_compilation_before_freeze": false,
+    "conversion_before_freeze": false,
+    "selection_based_on_converter_output": false,
+    "source_modification_allowed": false,
+    "copied_entire_texdoc_roots": false,
+    "project_size_limit_bytes": 5242880,
+    "page_budget_basis": "Only metadata page counts of already distributed PDFs (6, 7, 5); no new compilation and no page trimming."
+  },
+  "contamination_policy": {
+    "absolute_historical_unseen_claim": false,
+    "scope": "只声明这三个冻结输入在选择与冻结阶段未被本轮代理编译、转换或用于调试；公开模板的模型/人员历史可见性未知。",
+    "selection_exposure": "静态阅读原始主文件、依赖声明、专用类片段、许可和随附PDF元数据以收集输入；已读源码，不等于绝对历史未见。",
+    "old_blind_v1_case_ids": [
+      "article-sample2e",
+      "report-glossaries-noidx",
+      "book-koma-remarkbox",
+      "beamer-conference-talk",
+      "ieee-bare-conf",
+      "chinese-tabular2"
+    ],
+    "old_blind_v1_status": "All six old cases have been exposed and are regression-only, never counted as fresh holdout.",
+    "first_conversion_record": "corpus/exposure-ledger.json",
+    "ledger_modified_during_selection": false,
+    "subsequent_run_classification": "retest",
+    "frozen_files_are_immutable": true,
+    "run_only_from_isolated_copy": true,
+    "must_freeze_tooling_before_first_batch": true
+  },
+  "environment": {
+    "texlive_root": "/usr/local/texlive/2026",
+    "texlive_version": "2026",
+    "tlmgr_revision": "78301",
+    "tlmgr_revision_date": "2026-03-07 18:41:28 +0100",
+    "kpathsea_version": "6.4.2",
+    "package_database": "/usr/local/texlive/2026/tlpkg/texlive.tlpdb",
+    "package_database_sha256": "ca39e6791582be6bc55d34c5f82e72e1d2f97bffade5e892e7f0e537783d81d2",
+    "kpsewhich_path": "/usr/local/texlive/2026/bin/universal-darwin/kpsewhich",
+    "kpsewhich_sha256": "821139b9acb4eed143a3d7a8ddcae415ddb06f17f055546a01ef71068478d2e2",
+    "selected_engine_policy": "All cases declare pdflatex, supported by current batch schema; REVTeX original latex workflow/EPS conversion risk is recorded without input repair.",
+    "external_commands": {
+      "pdflatex": "/Library/TeX/texbin/pdflatex",
+      "bibtex": "/Library/TeX/texbin/bibtex",
+      "latexmk": "/Library/TeX/texbin/latexmk",
+      "epstopdf": "/Library/TeX/texbin/epstopdf",
+      "gs": "/usr/local/bin/gs"
+    },
+    "all_transitive_dependencies_and_fonts_verified": false
+  },
+  "limitations": [
+    "本机REVTeX四幅EPS为极小Test Figure占位图，照字节保留；没有对上游原图作一致性断言。",
+    "Tufte安装包未提供独立完整Apache-2.0文本；保留了原README许可声明和引用URL，未自行补写许可证。",
+    "随附旧PDF仅提取页数，不复制为reference_pdf，不作为本轮编译或转换真值。",
+    "所有来源版本/revision均为本机安装快照，不声称互联网上的当前最新版。",
+    "冻结发生于统一batch前；选择阶段已阅读源码，任何更强的绝对未见或上游完整性主张均不成立。"
+  ],
+  "cases": [
+    {
+      "id": "acmart-sigconf",
+      "document_class": "acmart",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "two-column",
+        "conference-metadata",
+        "authors-and-affiliations",
+        "abstract",
+        "ccs-concepts",
+        "teaser-figure",
+        "figures",
+        "tables",
+        "equations",
+        "theorems",
+        "citations",
+        "bibtex",
+        "appendix",
+        "verbatim"
+      ],
+      "project_path": "corpus/holdout-v2/projects/acmart-sigconf",
+      "main": "sample-sigconf.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example-snapshot",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-sigconf.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "acmart",
+        "revision": "76177",
+        "package_version": "2.16",
+        "catalogue_license": "lppl1.3",
+        "license": "LPPL-1.3-or-later; ACM-Reference-Format.bst additionally contains a public-domain notice",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/source/latex/acmart/acmart.dtx:3-23 (LPPL 1.3+ and work explicitly includes sample-sigconf.tex/class/bst)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-sigconf.tex:9-22 (generated-file/source distribution conditions)",
+          "/usr/local/texlive/2026/texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst:1-13 (public-domain notice)"
+        ],
+        "official_url": "https://ctan.org/pkg/acmart",
+        "original_files": [
+          {
+            "path": "sample-sigconf.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-sigconf.tex",
+            "role": "main-source",
+            "sha256": "e513fd5420b8ca6173ea3985d9b343cc80a0190e64672c5570a95ff1c3f82e40",
+            "size": 32120
+          },
+          {
+            "path": "sample-base.bib",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-base.bib",
+            "role": "bibliography",
+            "sha256": "528fa8c133f02afd415288792dc9febfa2740ec716656cfff105ae76603945ee",
+            "size": 49366
+          },
+          {
+            "path": "sampleteaser.pdf",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sampleteaser.pdf",
+            "role": "active-figure",
+            "sha256": "46154916fe8ecc9c3fae87705bfdff78e1d537fe5c4bfd74227cc338de6f2810",
+            "size": 439021
+          },
+          {
+            "path": "sample-franklin.png",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-franklin.png",
+            "role": "active-figure",
+            "sha256": "c3a1c87e65c70cbc5310c0212a267532a3002c685cc1bb8e3ce74c1caacd3f02",
+            "size": 95030
+          },
+          {
+            "path": "acmart.cls",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/acmart/acmart.cls",
+            "role": "specialized-class",
+            "sha256": "6895475b24fe526c12831f5cc1d16f37218ce5d65161f811dde4bce8dc4551b9",
+            "size": 122400
+          },
+          {
+            "path": "ACM-Reference-Format.bst",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst",
+            "role": "active-bibliography-style",
+            "sha256": "ee0d9fd846b95ca8b9b7721e8d9aaa066c64c9e7a61284c6315cfbb844794a39",
+            "size": 93560
+          },
+          {
+            "path": "README",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/README",
+            "role": "package-readme",
+            "sha256": "31d75072d8e308e84c2773754bdb0ad422f3c24b3275c3c9b8bcb1adac58a4de",
+            "size": 14759
+          },
+          {
+            "path": "sources/samples.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/samples.dtx",
+            "role": "original-generated-source",
+            "sha256": "f424cf8d1ebcc5d1bebaa1ab93657192d7bbfe808c4162b3b0b3305ce2f448b1",
+            "size": 40376
+          },
+          {
+            "path": "sources/samples.ins",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/samples.ins",
+            "role": "original-source-generator",
+            "sha256": "93df0a921da97db4d27fc1ba33b51b9fea6f91bcd6e5239ba5b562f980699b92",
+            "size": 1645
+          },
+          {
+            "path": "sources/acmart.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/acmart/acmart.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "cea16056a131d0c48f997a9c25524c1b9093cdc3d5d3a2bdcb8f2b56c3de4298",
+            "size": 302827
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt",
+            "role": "license-text",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          }
+        ],
+        "upstream_byte_identity_verified": false,
+        "claim_scope": "Exact bytes copied from the local installed TeX Live snapshot; no remote upstream identity claim."
+      },
+      "selection": {
+        "fixed_priority": 1,
+        "reason": "本机固定候选顺序中第1种可用完整官方示例；未读取任何本案例转换结果，未按编译或转换成功率选择。",
+        "read_during_selection": true,
+        "selection_review_only": true,
+        "size_policy": {
+          "maximum_project_bytes": 5242880,
+          "actual_project_bytes": 1210144,
+          "source_unchanged": true
+        },
+        "distributed_pdf_metadata": {
+          "path": "/usr/local/texlive/2026/texmf-dist/doc/latex/acmart/samples/sample-sigconf.pdf",
+          "sha256": "a9d4bb2b2089cdeb4bcf08784ae8f690b27a21d9396d268ca717f027d2c07ec0",
+          "pages": 6,
+          "copied_into_project": false,
+          "used_as_reference_truth": false,
+          "purpose": "仅静态读取随附旧PDF页数以约束规模；不能预测本轮重新编译页数。"
+        }
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "Static source/definition review, with comment/verbatim examples excluded for active main inputs, and kpsewhich resolution; no compilation or conversion.",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "acmart.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/acmart/acmart.cls",
+            "sha256": "6895475b24fe526c12831f5cc1d16f37218ce5d65161f811dde4bce8dc4551b9",
+            "bundled": true
+          },
+          {
+            "file": "ACM-Reference-Format.bst",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst",
+            "sha256": "ee0d9fd846b95ca8b9b7721e8d9aaa066c64c9e7a61284c6315cfbb844794a39",
+            "bundled": true
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [
+          {
+            "command": "includegraphics",
+            "argument": "sampleteaser",
+            "resolved_path": "sampleteaser.pdf",
+            "evidence": "sample-sigconf.tex:251"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "sample-franklin",
+            "resolved_path": "sample-franklin.png",
+            "evidence": "sample-sigconf.tex:616"
+          },
+          {
+            "command": "bibliography",
+            "argument": "sample-base",
+            "resolved_path": "sample-base.bib",
+            "evidence": "sample-sigconf.tex:807"
+          }
+        ],
+        "project_source_and_asset_inputs_bundled": true,
+        "specialized_class_and_style_files_bundled": true,
+        "system_dependencies_vendored": false,
+        "external_system_dependencies_static_candidates": [
+          {
+            "file": "amsart.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amscls/amsart.cls",
+            "sha256": "c8bf939ae935d62d4ced49e4e8f9f4f5ff3dd4a4bc8e0abd4991f5737caee4f7",
+            "bundled": false
+          },
+          {
+            "file": "xkeyval.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xkeyval/xkeyval.sty",
+            "sha256": "efd9fb88373975a6d1c669eb343c12abb5e51a0d2eb6ca18670b944a78635999",
+            "bundled": false
+          },
+          {
+            "file": "xstring.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/xstring/xstring.sty",
+            "sha256": "6b2fdbe2c3a1f873a6c19fc8da67001e269580be2827040b152cc59216b022c4",
+            "bundled": false
+          },
+          {
+            "file": "iftex.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/iftex/iftex.sty",
+            "sha256": "0dc0cefe2131f82330a3b8e62034c184455329d7d9bb94abe21e740821630381",
+            "bundled": false
+          },
+          {
+            "file": "microtype.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/microtype/microtype.sty",
+            "sha256": "49f84ac779174f3295733b64fcf382fde6178b09c2c67c198fdf0167c2f3e71d",
+            "bundled": false
+          },
+          {
+            "file": "etoolbox.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/etoolbox/etoolbox.sty",
+            "sha256": "e48026fcea59b4906d1fd47bde658cb5caf0a7928c45a45ea563b18d5b40ebd4",
+            "bundled": false
+          },
+          {
+            "file": "booktabs.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/booktabs/booktabs.sty",
+            "sha256": "3fe694a5406f84847143e56ba1841385364277cfe7694a9f4bc0072ca8656abc",
+            "bundled": false
+          },
+          {
+            "file": "refcount.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/refcount/refcount.sty",
+            "sha256": "1bd5d42025520bef74f8808af99cf3f3be7d2e3774b9931bf85c11ba81bb6cab",
+            "bundled": false
+          },
+          {
+            "file": "totpages.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/totpages/totpages.sty",
+            "sha256": "7979159e363fabfc2f9e9680313683de0207157c2d5f46145f18c03eaa6c78c3",
+            "bundled": false
+          },
+          {
+            "file": "environ.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/environ/environ.sty",
+            "sha256": "2efd7043a5a2ec8d495bd7575408b118ba737b9303259cffa74572d28b0da608",
+            "bundled": false
+          },
+          {
+            "file": "setspace.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/setspace/setspace.sty",
+            "sha256": "40037cd787ed53ada6be53a814203a37d0c00616e2894ec34675f1817543d8f8",
+            "bundled": false
+          },
+          {
+            "file": "framed.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/framed/framed.sty",
+            "sha256": "b8dada8d643194cde015f97fd8fda466524eab5a45b8d5ff169bbb755875bebc",
+            "bundled": false
+          },
+          {
+            "file": "zref-savepos.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/zref/zref-savepos.sty",
+            "sha256": "2e72e3017ef6850deb93d06569cc04690ebb4e3e06363542eb33ef9a5a6f9b65",
+            "bundled": false
+          },
+          {
+            "file": "zref-user.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/zref/zref-user.sty",
+            "sha256": "4e48d05fb74dd8ff4622179d0ae98dc37361c11042d97d72435e9ba80ef1aa61",
+            "bundled": false
+          },
+          {
+            "file": "natbib.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/natbib/natbib.sty",
+            "sha256": "d9b0f6ed58f5c260d2df9435b97da23ca326e3596db8ef0681bbff7a14343603",
+            "bundled": false
+          },
+          {
+            "file": "babel.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/babel/babel.sty",
+            "sha256": "42d35ea99ba7879ce4eb514c3b8f1c95bdc9af1c8fdbbca25248de7f30c44763",
+            "bundled": false
+          },
+          {
+            "file": "hyperref.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperref/hyperref.sty",
+            "sha256": "16f517b35f656dc26b6917f2bbb31e3af0ccd734806b1ce0ba70efc3e7ffb41c",
+            "bundled": false
+          },
+          {
+            "file": "hyperxmp.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperxmp/hyperxmp.sty",
+            "sha256": "24fdc66d629c408d88dd699467446b621a8a726c561d86d580670931f702c86d",
+            "bundled": false
+          },
+          {
+            "file": "graphicx.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "file": "xcolor.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xcolor/xcolor.sty",
+            "sha256": "478888f8e8f00345fd645b6cdd6fa7db1e9efdd6f585b25c89bb3665d9029295",
+            "bundled": false
+          },
+          {
+            "file": "geometry.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/geometry/geometry.sty",
+            "sha256": "d541ce56a3f45e2462be958ec62a50404213f26b241c7d7ad3e812685d38f5d8",
+            "bundled": false
+          },
+          {
+            "file": "manyfoot.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ncctools/manyfoot.sty",
+            "sha256": "564421463281dc07a1fe550d82748898f3e0804d9672d96da3269774dd9a4dd1",
+            "bundled": false
+          },
+          {
+            "file": "glyphtounicode.tex",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/pdftex/glyphtounicode.tex",
+            "sha256": "395e568c1f4db5e89013e6aa4aac22a668b543256a20b4349436070356870851",
+            "bundled": false
+          },
+          {
+            "file": "cmap.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/cmap/cmap.sty",
+            "sha256": "67123f5846b014963904c7395605d3521e98e11493be933aacf45e2bb3c12327",
+            "bundled": false
+          },
+          {
+            "file": "fontenc.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/fontenc.sty",
+            "sha256": "9ac0a88ddda40526aa1ec403c27a6325d3723c14fa9f02918011a79f93a72ef0",
+            "bundled": false
+          },
+          {
+            "file": "libertine.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/libertine/libertine.sty",
+            "sha256": "bc6732bba8b0e98b67c19d72cca01c2e3a82dad778ea086a5aa59a7dea33f326",
+            "bundled": false
+          },
+          {
+            "file": "zi4.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/inconsolata/zi4.sty",
+            "sha256": "c5a59115a086b6ae56916ec168ff284dadbf04eb36add53a98ea6e1b942d4e6d",
+            "bundled": false
+          },
+          {
+            "file": "newtxmath.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/newtx/newtxmath.sty",
+            "sha256": "5b866569cfc7171a7a36858067e33cdba6242c2fc18ad9a45bc9fcb86b2fc156",
+            "bundled": false
+          },
+          {
+            "file": "caption.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/caption/caption.sty",
+            "sha256": "94b3a07d83bfdc9171d3fcb5ea510e6a9ce01ff9bebac37a1dc066e55f6ad48f",
+            "bundled": false
+          },
+          {
+            "file": "float.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/float/float.sty",
+            "sha256": "be4a09ab7ded44b4ce97ba20a3a3efbb061d186327d5db61f8de6a3cab5019aa",
+            "bundled": false
+          },
+          {
+            "file": "comment.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/comment/comment.sty",
+            "sha256": "27b76432648ff0c428cc0f435d9caa015880fb7d7fc02fbce45f284451a7e7ab",
+            "bundled": false
+          },
+          {
+            "file": "fancyhdr.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/fancyhdr/fancyhdr.sty",
+            "sha256": "9130c52f91087abc6d223164ffa587e207e3257fcbcd069ef09ecb5391043f14",
+            "bundled": false
+          },
+          {
+            "file": "balance.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/preprint/balance.sty",
+            "sha256": "063690ff413626e220816e86b5b48ab37c169995d9d0a39b2dbf5278718a9163",
+            "bundled": false
+          }
+        ],
+        "external_candidates_include_conditional_branches": true,
+        "optional_local_hooks": [
+          {
+            "file": "acmart-preload-hook.tex",
+            "resolved_path": null,
+            "bundled": false,
+            "required": false
+          }
+        ],
+        "notes": [
+          "主文件完整，保留官方SAMPLE元数据/占位内容，不改主文件，不重新docstrip。",
+          "去除注释与verbatim/verb示例后，活跃图片恰为sampleteaser和sample-franklin，活跃书目为sample-base；文中bibfile只是verbatim演示，不是缺失输入。",
+          "同时固定专用acmart.cls与ACM-Reference-Format.bst，并保留生成原始源samples.dtx/acmart.dtx与LPPL文本；普通发行版宏包和字体不整库复制。",
+          "资产许可记录依据TeX Live包元数据及acmart工作声明，未单独验证两幅图的上游权利链；不据此作超出本地发行包的许可保证。"
+        ],
+        "limitations": [
+          "静态扫描与kpsewhich不能证明全部传递依赖、字体、TeX执行、BibTeX结果或页数正确。",
+          "未下载上游源码比对；本机安装路径与tlpdb仅证明本地快照来源。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "ACM-Reference-Format.bst",
+            "sha256": "ee0d9fd846b95ca8b9b7721e8d9aaa066c64c9e7a61284c6315cfbb844794a39",
+            "size": 93560
+          },
+          {
+            "path": "README",
+            "sha256": "31d75072d8e308e84c2773754bdb0ad422f3c24b3275c3c9b8bcb1adac58a4de",
+            "size": 14759
+          },
+          {
+            "path": "acmart.cls",
+            "sha256": "6895475b24fe526c12831f5cc1d16f37218ce5d65161f811dde4bce8dc4551b9",
+            "size": 122400
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "sample-base.bib",
+            "sha256": "528fa8c133f02afd415288792dc9febfa2740ec716656cfff105ae76603945ee",
+            "size": 49366
+          },
+          {
+            "path": "sample-franklin.png",
+            "sha256": "c3a1c87e65c70cbc5310c0212a267532a3002c685cc1bb8e3ce74c1caacd3f02",
+            "size": 95030
+          },
+          {
+            "path": "sample-sigconf.tex",
+            "sha256": "e513fd5420b8ca6173ea3985d9b343cc80a0190e64672c5570a95ff1c3f82e40",
+            "size": 32120
+          },
+          {
+            "path": "sampleteaser.pdf",
+            "sha256": "46154916fe8ecc9c3fae87705bfdff78e1d537fe5c4bfd74227cc338de6f2810",
+            "size": 439021
+          },
+          {
+            "path": "sources/acmart.dtx",
+            "sha256": "cea16056a131d0c48f997a9c25524c1b9093cdc3d5d3a2bdcb8f2b56c3de4298",
+            "size": 302827
+          },
+          {
+            "path": "sources/samples.dtx",
+            "sha256": "f424cf8d1ebcc5d1bebaa1ab93657192d7bbfe808c4162b3b0b3305ce2f448b1",
+            "size": 40376
+          },
+          {
+            "path": "sources/samples.ins",
+            "sha256": "93df0a921da97db4d27fc1ba33b51b9fea6f91bcd6e5239ba5b562f980699b92",
+            "size": 1645
+          }
+        ],
+        "tree_sha256": "925746ff8a3bd7827d4054bb93cd2cc816a89fc09f945db233c6696356792820"
+      },
+      "exposure": {
+        "scope": "not_converted_or_used_for_debugging_in_this_round_before_freeze",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true,
+        "source_read_during_selection": true,
+        "first_conversion_performed": false
+      }
+    },
+    {
+      "id": "revtex-apssamp",
+      "document_class": "revtex4-2",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "two-column",
+        "authors-and-affiliations",
+        "abstract",
+        "footnotes",
+        "equations",
+        "aligned-math",
+        "tables",
+        "decimal-columns",
+        "figures",
+        "wide-figures",
+        "video-figure-placeholders",
+        "citations",
+        "bibtex",
+        "appendix"
+      ],
+      "project_path": "corpus/holdout-v2/projects/revtex-apssamp",
+      "main": "apssamp.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example-snapshot",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/apssamp.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "revtex",
+        "revision": "67271",
+        "package_version": "4.2f",
+        "catalogue_license": "lppl1.3c",
+        "license": "LPPL-1.3c-or-later (package-level evidence for example, bibliography and EPS)",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/revtex4-2.dtx:11-24 (LPPL 1.3c+ and derived files)",
+          "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/revtex-bst.dtx:11-24 (LPPL 1.3c+ and bibliography styles)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/README:77-85 (exact sample, bibliography and four EPS filenames)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/apssamp.tex:1-8 (APS provenance and README reference)"
+        ],
+        "official_url": "https://ctan.org/pkg/revtex",
+        "original_files": [
+          {
+            "path": "apssamp.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/apssamp.tex",
+            "role": "main-source",
+            "sha256": "9d813074afa316ce205cb7c69583b8b70ab4961084ca9626f36aff1aaa4b36ec",
+            "size": 31473
+          },
+          {
+            "path": "apssamp.bib",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/apssamp.bib",
+            "role": "bibliography",
+            "sha256": "3b2c3d8cfbe4bd01270054d2aace435616535e74c8ce9484829fd1de1a8ce4b2",
+            "size": 13050
+          },
+          {
+            "path": "fig_1.eps",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/fig_1.eps",
+            "role": "active-figure",
+            "sha256": "c56bc8dc5307601f72b954fe59fb86417841b598604c8ac9ab6ce12f526a1551",
+            "size": 193
+          },
+          {
+            "path": "fig_2.eps",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/fig_2.eps",
+            "role": "active-figure",
+            "sha256": "73523639e517366bef63610847c1db39ed100df6e7ab5b5e447d29cfdbd7c0c6",
+            "size": 196
+          },
+          {
+            "path": "vid_1a.eps",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/vid_1a.eps",
+            "role": "active-figure",
+            "sha256": "b2094ccb0bdd40dfa857e8ea379195b0b0d8522a50dc44b12b0484b698906d6b",
+            "size": 194
+          },
+          {
+            "path": "vid_1b.eps",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/vid_1b.eps",
+            "role": "active-figure",
+            "sha256": "bd3144b3945b5dffa35b29bc874186e6844a79b4f4b6882b5e17a2f49277f55c",
+            "size": 194
+          },
+          {
+            "path": "revtex4-2.cls",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/revtex4-2.cls",
+            "role": "specialized-class",
+            "sha256": "58727044fa47fff2663615774f8f24baab978944bbc55f84f8dc08ef91f67358",
+            "size": 202907
+          },
+          {
+            "path": "aps4-2.rtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/aps4-2.rtx",
+            "role": "active-specialized-style",
+            "sha256": "52d33501cae6dfdf339efeb2a79fda0a2780d1d39d96b61a1c6a6311da6ca05e",
+            "size": 16396
+          },
+          {
+            "path": "aps10pt4-2.rtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/aps10pt4-2.rtx",
+            "role": "active-specialized-style",
+            "sha256": "0cc5d7fab6ffd59ba5779f9ddfad990cb8a71438ea390277bafff1824bbcb8e4",
+            "size": 4721
+          },
+          {
+            "path": "revsymb4-2.sty",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/revsymb4-2.sty",
+            "role": "active-specialized-style",
+            "sha256": "7614d7446d929f49917e54c8590d7ff7408572a9d2d293d209ea718540947d3e",
+            "size": 5569
+          },
+          {
+            "path": "apsrev4-2.bst",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/revtex/apsrev4-2.bst",
+            "role": "active-bibliography-style",
+            "sha256": "68e8c6680907dfe0c5a0126eb5eb917952150feca2eb6c56042fdd7f7e79aa97",
+            "size": 69609
+          },
+          {
+            "path": "README",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/README",
+            "role": "package-readme-and-example-manifest",
+            "sha256": "b047d33f9a7c79d990bcc9627baff23e2aa154fc57b2b129b7d593c8cb9c12c0",
+            "size": 8694
+          },
+          {
+            "path": "sources/revtex4-2.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/revtex4-2.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "6575bfb049e828aee4c672462e0bfd795df1b485e9d731c04cd1862069f56254",
+            "size": 291846
+          },
+          {
+            "path": "sources/ltxutil.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/ltxutil.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "b5ac7a4dd94a23079f6a6659927e39b4638a8854e9ac3d8af5f99e63b6c1834a",
+            "size": 147305
+          },
+          {
+            "path": "sources/ltxfront.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/ltxfront.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "c3d5bb86d520bdc28e0567990cf2fbca3febe8a553347a4971593f11514bbf63",
+            "size": 135033
+          },
+          {
+            "path": "sources/ltxgrid.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/ltxgrid.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "9b54b52a02c534cd56e58d98a8450a00e96612a12c06427d714781cbf02d16a3",
+            "size": 262422
+          },
+          {
+            "path": "sources/revtex-bst.dtx",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/source/latex/revtex/revtex-bst.dtx",
+            "role": "original-generated-source-and-license",
+            "sha256": "66377d2606c0fb6f45106b5edc5f6cf648b654fa5c3b213e6f310385ee4257ca",
+            "size": 79743
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt",
+            "role": "license-text",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          }
+        ],
+        "upstream_byte_identity_verified": false,
+        "claim_scope": "Exact bytes copied from the local installed TeX Live snapshot; no remote upstream identity claim."
+      },
+      "selection": {
+        "fixed_priority": 2,
+        "reason": "本机固定候选顺序中第2种可用完整官方示例；未读取任何本案例转换结果，未按编译或转换成功率选择。",
+        "read_during_selection": true,
+        "selection_review_only": true,
+        "size_policy": {
+          "maximum_project_bytes": 5242880,
+          "actual_project_bytes": 1288585,
+          "source_unchanged": true
+        },
+        "distributed_pdf_metadata": {
+          "path": "/usr/local/texlive/2026/texmf-dist/doc/latex/revtex/sample/aps/apssamp.pdf",
+          "sha256": "b98ea03b641732f29b6e5906050c08c02e0c917506759f53e2b26699a654ac50",
+          "pages": 7,
+          "copied_into_project": false,
+          "used_as_reference_truth": false,
+          "purpose": "仅静态读取随附旧PDF页数以约束规模；不能预测本轮重新编译页数。"
+        }
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "Static source/definition review, with comment/verbatim examples excluded for active main inputs, and kpsewhich resolution; no compilation or conversion.",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "revtex4-2.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/revtex4-2.cls",
+            "sha256": "58727044fa47fff2663615774f8f24baab978944bbc55f84f8dc08ef91f67358",
+            "bundled": true
+          },
+          {
+            "file": "graphicx.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "file": "dcolumn.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/dcolumn.sty",
+            "sha256": "c0683ee5a204ba30cffe0ab595a002d591950cc4570bef3e686901b7c355b2d6",
+            "bundled": false
+          },
+          {
+            "file": "bm.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/bm.sty",
+            "sha256": "3de6ecf290620b0aedd870efc17410cd3b92f35b8988cf0316d81babfa625c04",
+            "bundled": false
+          },
+          {
+            "file": "aps4-2.rtx",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/aps4-2.rtx",
+            "sha256": "52d33501cae6dfdf339efeb2a79fda0a2780d1d39d96b61a1c6a6311da6ca05e",
+            "bundled": true
+          },
+          {
+            "file": "aps10pt4-2.rtx",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/aps10pt4-2.rtx",
+            "sha256": "0cc5d7fab6ffd59ba5779f9ddfad990cb8a71438ea390277bafff1824bbcb8e4",
+            "bundled": true
+          },
+          {
+            "file": "revsymb4-2.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/revtex/revsymb4-2.sty",
+            "sha256": "7614d7446d929f49917e54c8590d7ff7408572a9d2d293d209ea718540947d3e",
+            "bundled": true
+          },
+          {
+            "file": "apsrev4-2.bst",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/revtex/apsrev4-2.bst",
+            "sha256": "68e8c6680907dfe0c5a0126eb5eb917952150feca2eb6c56042fdd7f7e79aa97",
+            "bundled": true
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [
+          {
+            "command": "includegraphics",
+            "argument": "fig_1",
+            "resolved_path": "fig_1.eps",
+            "evidence": "apssamp.tex:485"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "fig_2",
+            "resolved_path": "fig_2.eps",
+            "evidence": "apssamp.tex:501"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "vid_1a",
+            "resolved_path": "vid_1a.eps",
+            "evidence": "apssamp.tex:660"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "vid_1b",
+            "resolved_path": "vid_1b.eps",
+            "evidence": "apssamp.tex:662"
+          },
+          {
+            "command": "bibliography",
+            "argument": "apssamp",
+            "resolved_path": "apssamp.bib",
+            "evidence": "apssamp.tex:749"
+          }
+        ],
+        "project_source_and_asset_inputs_bundled": true,
+        "specialized_class_and_style_files_bundled": true,
+        "system_dependencies_vendored": false,
+        "external_system_dependencies_static_candidates": [
+          {
+            "file": "graphicx.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "file": "dcolumn.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/dcolumn.sty",
+            "sha256": "c0683ee5a204ba30cffe0ab595a002d591950cc4570bef3e686901b7c355b2d6",
+            "bundled": false
+          },
+          {
+            "file": "bm.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/bm.sty",
+            "sha256": "3de6ecf290620b0aedd870efc17410cd3b92f35b8988cf0316d81babfa625c04",
+            "bundled": false
+          },
+          {
+            "file": "amsmath.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsmath/amsmath.sty",
+            "sha256": "4c0bfd7d67ea18214810a21244f8426da40d04af5bb90ed201b85cc5e211d321",
+            "bundled": false
+          },
+          {
+            "file": "amssymb.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsfonts/amssymb.sty",
+            "sha256": "70838b061b56569dd3ed9f339b1bdd1c78ba185de49f27ceae331c97f48b5986",
+            "bundled": false
+          },
+          {
+            "file": "amsfonts.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsfonts/amsfonts.sty",
+            "sha256": "dab8b0e621267acfd89736cf97bdcc02647c545c0719c4997be8a7d1bf98f9c3",
+            "bundled": false
+          },
+          {
+            "file": "textcase.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/textcase/textcase.sty",
+            "sha256": "7eeaec7b9ff3ce00c368f6ce6cfe80e448ee852f092dffcf5f9b50f46c169cbd",
+            "bundled": false
+          },
+          {
+            "file": "url.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/url/url.sty",
+            "sha256": "2373f56849ac606473e77053e5c1d14c92aba312b3f684e02a130eaf36f2de47",
+            "bundled": false
+          },
+          {
+            "file": "natbib.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/natbib/natbib.sty",
+            "sha256": "d9b0f6ed58f5c260d2df9435b97da23ca326e3596db8ef0681bbff7a14343603",
+            "bundled": false
+          }
+        ],
+        "external_candidates_include_conditional_branches": true,
+        "optional_local_hooks": [
+          {
+            "file": "apspra4-2.rtx",
+            "resolved_path": null,
+            "bundled": false,
+            "required": false
+          }
+        ],
+        "notes": [
+          "保留原始reprint,amsmath,amssymb,aps选项。原作者命令为latex→bibtex→latex×2；batch当前允许的引擎只含PDF/Xe/Lua，因此静态选择pdflatex并显式保留EPS兼容风险，未试编译挑选。",
+          "默认APS/PRA/10pt的专用运行闭包为revtex4-2.cls、aps4-2.rtx、aps10pt4-2.rtx、revsymb4-2.sty；apsrev4-2.bst由aps4-2.rtx默认指定。ltxutil/front/grid运行代码已合并在cls中，仅额外保留原始dtx用于来源和许可。",
+          "apspra4-2.rtx未在本机解析到；类在该journal文件不存在时有内置fallback，未生成替代文件。",
+          "四个本机EPS仅193/196/194/194字节，是矩形和Test Figure等占位PostScript；按安装目录现有字节冻结，未把它们替换为随附旧PDF中的图，不声称等同上游原始插图。",
+          "Bib/EPS文件没有独立许可头，其许可依据为包级tlpdb记录和README精确枚举；权利链不确定性保留。",
+          "pdflatex处理EPS可能需要epstopdf/Ghostscript；外部工具可用性单独记录，静态依赖解析不能证明编译会成功。"
+        ],
+        "limitations": [
+          "静态扫描与kpsewhich不能证明全部传递依赖、字体、TeX执行、BibTeX结果或页数正确。",
+          "未下载上游源码比对；本机安装路径与tlpdb仅证明本地快照来源。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "README",
+            "sha256": "b047d33f9a7c79d990bcc9627baff23e2aa154fc57b2b129b7d593c8cb9c12c0",
+            "size": 8694
+          },
+          {
+            "path": "aps10pt4-2.rtx",
+            "sha256": "0cc5d7fab6ffd59ba5779f9ddfad990cb8a71438ea390277bafff1824bbcb8e4",
+            "size": 4721
+          },
+          {
+            "path": "aps4-2.rtx",
+            "sha256": "52d33501cae6dfdf339efeb2a79fda0a2780d1d39d96b61a1c6a6311da6ca05e",
+            "size": 16396
+          },
+          {
+            "path": "apsrev4-2.bst",
+            "sha256": "68e8c6680907dfe0c5a0126eb5eb917952150feca2eb6c56042fdd7f7e79aa97",
+            "size": 69609
+          },
+          {
+            "path": "apssamp.bib",
+            "sha256": "3b2c3d8cfbe4bd01270054d2aace435616535e74c8ce9484829fd1de1a8ce4b2",
+            "size": 13050
+          },
+          {
+            "path": "apssamp.tex",
+            "sha256": "9d813074afa316ce205cb7c69583b8b70ab4961084ca9626f36aff1aaa4b36ec",
+            "size": 31473
+          },
+          {
+            "path": "fig_1.eps",
+            "sha256": "c56bc8dc5307601f72b954fe59fb86417841b598604c8ac9ab6ce12f526a1551",
+            "size": 193
+          },
+          {
+            "path": "fig_2.eps",
+            "sha256": "73523639e517366bef63610847c1db39ed100df6e7ab5b5e447d29cfdbd7c0c6",
+            "size": 196
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "revsymb4-2.sty",
+            "sha256": "7614d7446d929f49917e54c8590d7ff7408572a9d2d293d209ea718540947d3e",
+            "size": 5569
+          },
+          {
+            "path": "revtex4-2.cls",
+            "sha256": "58727044fa47fff2663615774f8f24baab978944bbc55f84f8dc08ef91f67358",
+            "size": 202907
+          },
+          {
+            "path": "sources/ltxfront.dtx",
+            "sha256": "c3d5bb86d520bdc28e0567990cf2fbca3febe8a553347a4971593f11514bbf63",
+            "size": 135033
+          },
+          {
+            "path": "sources/ltxgrid.dtx",
+            "sha256": "9b54b52a02c534cd56e58d98a8450a00e96612a12c06427d714781cbf02d16a3",
+            "size": 262422
+          },
+          {
+            "path": "sources/ltxutil.dtx",
+            "sha256": "b5ac7a4dd94a23079f6a6659927e39b4638a8854e9ac3d8af5f99e63b6c1834a",
+            "size": 147305
+          },
+          {
+            "path": "sources/revtex-bst.dtx",
+            "sha256": "66377d2606c0fb6f45106b5edc5f6cf648b654fa5c3b213e6f310385ee4257ca",
+            "size": 79743
+          },
+          {
+            "path": "sources/revtex4-2.dtx",
+            "sha256": "6575bfb049e828aee4c672462e0bfd795df1b485e9d731c04cd1862069f56254",
+            "size": 291846
+          },
+          {
+            "path": "vid_1a.eps",
+            "sha256": "b2094ccb0bdd40dfa857e8ea379195b0b0d8522a50dc44b12b0484b698906d6b",
+            "size": 194
+          },
+          {
+            "path": "vid_1b.eps",
+            "sha256": "bd3144b3945b5dffa35b29bc874186e6844a79b4f4b6882b5e17a2f49277f55c",
+            "size": 194
+          }
+        ],
+        "tree_sha256": "f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74"
+      },
+      "exposure": {
+        "scope": "not_converted_or_used_for_debugging_in_this_round_before_freeze",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true,
+        "source_read_during_selection": true,
+        "first_conversion_performed": false
+      }
+    },
+    {
+      "id": "tufte-handout",
+      "document_class": "tufte-handout",
+      "language": [
+        "en"
+      ],
+      "features": [
+        "margin-notes",
+        "sidenotes",
+        "margin-figures",
+        "full-width-figures",
+        "figures",
+        "tables",
+        "booktabs",
+        "citations",
+        "bibtex",
+        "full-width-text",
+        "verbatim",
+        "custom-macros"
+      ],
+      "project_path": "corpus/holdout-v2/projects/tufte-handout",
+      "main": "sample-handout.tex",
+      "engine": "pdflatex",
+      "reference_pdf": null,
+      "source": {
+        "kind": "texlive-installed-example-snapshot",
+        "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/sample-handout.tex",
+        "texlive_version": "2026",
+        "texmfroot": "/usr/local/texlive/2026",
+        "package": "tufte-latex",
+        "revision": "77682",
+        "package_version": "3.5.2",
+        "catalogue_license": "apache2",
+        "license": "Apache-2.0 (Tufte package); LPPL-1.0-or-later (bundled plainnat.bst)",
+        "license_evidence": [
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/README.txt:87-101 (Apache License 2.0 notice and copyright)",
+          "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/Manifest.txt:1-28 (exact sample, graphics and class files)",
+          "/usr/local/texlive/2026/texmf-dist/bibtex/bst/natbib/plainnat.bst:4-14 (LPPL 1 or later notice)"
+        ],
+        "official_url": "https://ctan.org/pkg/tufte-latex",
+        "original_files": [
+          {
+            "path": "sample-handout.tex",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/sample-handout.tex",
+            "role": "main-source",
+            "sha256": "379804c5ccf507a7c028092e9dafbfa9cb9414c6c3b0ba1b05379ef7bc036711",
+            "size": 11684
+          },
+          {
+            "path": "sample-handout.bib",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/sample-handout.bib",
+            "role": "bibliography",
+            "sha256": "6abac0d3339f40a6d761b2cd3af309ea29e06ecdf62016d590d746dab9dd3220",
+            "size": 1400
+          },
+          {
+            "path": "graphics/helix.pdf",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/graphics/helix.pdf",
+            "role": "active-figure",
+            "sha256": "37afcf3c835a4cd1d18bc993446ca85b1c8080c7ece54bce4a58b702d977ce02",
+            "size": 9436
+          },
+          {
+            "path": "graphics/sine.pdf",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/graphics/sine.pdf",
+            "role": "active-figure",
+            "sha256": "36b96be94ee0c496c5a00354358c37595c406afbb325282d9c1aa1bd016bb398",
+            "size": 6069
+          },
+          {
+            "path": "graphics/hilbertcurves.pdf",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/graphics/hilbertcurves.pdf",
+            "role": "active-figure",
+            "sha256": "7f2578c8356e67e03a7625d9020b86721da3e18899db88a9251e9d7015c28c0b",
+            "size": 29629
+          },
+          {
+            "path": "graphics/helix.asy",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/graphics/helix.asy",
+            "role": "original-figure-source-not-built",
+            "sha256": "c7bb25b7a39056939648de4bc54e6e0116e20f8e6c6c9d1fa3e250ad3b5b751e",
+            "size": 550
+          },
+          {
+            "path": "graphics/sine.asy",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/graphics/sine.asy",
+            "role": "original-figure-source-not-built",
+            "sha256": "13544b3991ffa9c51c74b0c0b4dc5efaca9ef4834ffaab631ff0484ab1f24443",
+            "size": 244
+          },
+          {
+            "path": "tufte-handout.cls",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tufte-latex/tufte-handout.cls",
+            "role": "specialized-class",
+            "sha256": "6399968984d0d449aa76fa877c2373de606a87ab15df79b68f6fa5d660395cc0",
+            "size": 928
+          },
+          {
+            "path": "tufte-common.def",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tufte-latex/tufte-common.def",
+            "role": "active-specialized-style",
+            "sha256": "cc34248a4fba5b8b879050abd911d363508c6cb346bef44b6d306bb6fd63f4c6",
+            "size": 70901
+          },
+          {
+            "path": "plainnat.bst",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/natbib/plainnat.bst",
+            "role": "active-bibliography-style",
+            "sha256": "21eefa76f1c967f5074776fcef096c0f8f2b9e42347e84b62e1dbb121dcae486",
+            "size": 26816
+          },
+          {
+            "path": "README.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/README.txt",
+            "role": "package-readme-and-license-notice",
+            "sha256": "12d70e6a799363135c7552e60338009caa279f3afe2fbf899072d058bfdca35e",
+            "size": 2501
+          },
+          {
+            "path": "Manifest.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/Manifest.txt",
+            "role": "package-file-manifest",
+            "sha256": "c39b8ef0c30f70607eed7d4f7fe2a585154aa11086ca46c046f488185650bb3a",
+            "size": 531
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "installed_path": "/usr/local/texlive/2026/texmf-dist/doc/latex/base/lppl.txt",
+            "role": "license-text-for-plainnat",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          }
+        ],
+        "upstream_byte_identity_verified": false,
+        "claim_scope": "Exact bytes copied from the local installed TeX Live snapshot; no remote upstream identity claim."
+      },
+      "selection": {
+        "fixed_priority": 3,
+        "reason": "本机固定候选顺序中第3种可用完整官方示例；未读取任何本案例转换结果，未按编译或转换成功率选择。",
+        "read_during_selection": true,
+        "selection_review_only": true,
+        "size_policy": {
+          "maximum_project_bytes": 5242880,
+          "actual_project_bytes": 179729,
+          "source_unchanged": true
+        },
+        "distributed_pdf_metadata": {
+          "path": "/usr/local/texlive/2026/texmf-dist/doc/latex/tufte-latex/sample-handout.pdf",
+          "sha256": "458e6a4b51802b7dd4aa6221c1b2cb1bb38f42458b9bd782ff52e93a7a37a385",
+          "pages": 5,
+          "copied_into_project": false,
+          "used_as_reference_truth": false,
+          "purpose": "仅静态读取随附旧PDF页数以约束规模；不能预测本轮重新编译页数。"
+        }
+      },
+      "input_encoding": "utf-8",
+      "dependency_review": {
+        "method": "Static source/definition review, with comment/verbatim examples excluded for active main inputs, and kpsewhich resolution; no compilation or conversion.",
+        "all_direct_dependencies_resolved": true,
+        "direct_dependencies": [
+          {
+            "file": "tufte-handout.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tufte-latex/tufte-handout.cls",
+            "sha256": "6399968984d0d449aa76fa877c2373de606a87ab15df79b68f6fa5d660395cc0",
+            "bundled": true
+          },
+          {
+            "file": "tufte-common.def",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tufte-latex/tufte-common.def",
+            "sha256": "cc34248a4fba5b8b879050abd911d363508c6cb346bef44b6d306bb6fd63f4c6",
+            "bundled": true
+          },
+          {
+            "file": "graphicx.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "file": "amsmath.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsmath/amsmath.sty",
+            "sha256": "4c0bfd7d67ea18214810a21244f8426da40d04af5bb90ed201b85cc5e211d321",
+            "bundled": false
+          },
+          {
+            "file": "booktabs.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/booktabs/booktabs.sty",
+            "sha256": "3fe694a5406f84847143e56ba1841385364277cfe7694a9f4bc0072ca8656abc",
+            "bundled": false
+          },
+          {
+            "file": "units.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/units/units.sty",
+            "sha256": "974e1d71d7b7120f9e06bf37a5463d709ff318c060f5c83caacfaed49f536940",
+            "bundled": false
+          },
+          {
+            "file": "multicol.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/multicol.sty",
+            "sha256": "49b76c8427795967eafd63d4d576b870419003015f70ddc702c65bd2bc324f23",
+            "bundled": false
+          },
+          {
+            "file": "lipsum.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/lipsum/lipsum.sty",
+            "sha256": "1ac9e7892621c020cfb22f081821b11625eb93c7c32fa47fd3e32a31c072c9d4",
+            "bundled": false
+          },
+          {
+            "file": "fancyvrb.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/fancyvrb/fancyvrb.sty",
+            "sha256": "ed06bc4fe2942fd2d4c59277a9aa98476c08083fdae7d2db9e3a7c799244fe0e",
+            "bundled": false
+          },
+          {
+            "file": "plainnat.bst",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/bibtex/bst/natbib/plainnat.bst",
+            "sha256": "21eefa76f1c967f5074776fcef096c0f8f2b9e42347e84b62e1dbb121dcae486",
+            "bundled": true
+          }
+        ],
+        "active_external_source_asset_or_bibliography_inputs": [
+          {
+            "command": "includegraphics",
+            "argument": "helix",
+            "resolved_path": "graphics/helix.pdf",
+            "evidence": "sample-handout.tex:13,150"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "sine.pdf",
+            "resolved_path": "graphics/sine.pdf",
+            "evidence": "sample-handout.tex:13,179"
+          },
+          {
+            "command": "includegraphics",
+            "argument": "hilbertcurves.pdf",
+            "resolved_path": "graphics/hilbertcurves.pdf",
+            "evidence": "sample-handout.tex:13,186"
+          },
+          {
+            "command": "bibliography",
+            "argument": "sample-handout",
+            "resolved_path": "sample-handout.bib",
+            "evidence": "sample-handout.tex:286"
+          }
+        ],
+        "project_source_and_asset_inputs_bundled": true,
+        "specialized_class_and_style_files_bundled": true,
+        "system_dependencies_vendored": false,
+        "external_system_dependencies_static_candidates": [
+          {
+            "file": "article.cls",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls",
+            "sha256": "f9c8770a909e5b6526eb72284e457cd379b9bedbf3b508a96bd7f922d4cb24ec",
+            "bundled": false
+          },
+          {
+            "file": "graphicx.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/graphics/graphicx.sty",
+            "sha256": "90ffc59f1718ff399539023d15a5a2b14ce7d227b101c35ed64abcc7186c9338",
+            "bundled": false
+          },
+          {
+            "file": "amsmath.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/amsmath/amsmath.sty",
+            "sha256": "4c0bfd7d67ea18214810a21244f8426da40d04af5bb90ed201b85cc5e211d321",
+            "bundled": false
+          },
+          {
+            "file": "booktabs.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/booktabs/booktabs.sty",
+            "sha256": "3fe694a5406f84847143e56ba1841385364277cfe7694a9f4bc0072ca8656abc",
+            "bundled": false
+          },
+          {
+            "file": "units.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/units/units.sty",
+            "sha256": "974e1d71d7b7120f9e06bf37a5463d709ff318c060f5c83caacfaed49f536940",
+            "bundled": false
+          },
+          {
+            "file": "multicol.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/tools/multicol.sty",
+            "sha256": "49b76c8427795967eafd63d4d576b870419003015f70ddc702c65bd2bc324f23",
+            "bundled": false
+          },
+          {
+            "file": "lipsum.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/lipsum/lipsum.sty",
+            "sha256": "1ac9e7892621c020cfb22f081821b11625eb93c7c32fa47fd3e32a31c072c9d4",
+            "bundled": false
+          },
+          {
+            "file": "fancyvrb.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/fancyvrb/fancyvrb.sty",
+            "sha256": "ed06bc4fe2942fd2d4c59277a9aa98476c08083fdae7d2db9e3a7c799244fe0e",
+            "bundled": false
+          },
+          {
+            "file": "xkeyval.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xkeyval/xkeyval.sty",
+            "sha256": "efd9fb88373975a6d1c669eb343c12abb5e51a0d2eb6ca18670b944a78635999",
+            "bundled": false
+          },
+          {
+            "file": "xifthen.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xifthen/xifthen.sty",
+            "sha256": "300700cab3af032c4240a40fc002866b8e72eb421ad17e4b64980495def78532",
+            "bundled": false
+          },
+          {
+            "file": "hardwrap.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hardwrap/hardwrap.sty",
+            "sha256": "6462db73eee042fe0e0955a34c0b7c9215eba2421347d96607f1e927babaccff",
+            "bundled": false
+          },
+          {
+            "file": "ifpdf.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/iftex/ifpdf.sty",
+            "sha256": "92b2cd262dc42d529a9467c66ebf181468f262756fa150c554a10f5a99b91217",
+            "bundled": false
+          },
+          {
+            "file": "ifxetex.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/iftex/ifxetex.sty",
+            "sha256": "b4729967ca572a3fbbcdc36f0e0764a53ae0855a0b7c3e29222ca119c054bd6e",
+            "bundled": false
+          },
+          {
+            "file": "ifluatex.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/iftex/ifluatex.sty",
+            "sha256": "1f1dd9c7cc37bfc574fdf4103a4b8e476e31a5058b0214f14985d2f5f018a221",
+            "bundled": false
+          },
+          {
+            "file": "titlesec.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/titlesec/titlesec.sty",
+            "sha256": "82a440377f90231b37433ae1ab7d8b16479be7bc47f302064b53e85d70d59a39",
+            "bundled": false
+          },
+          {
+            "file": "titletoc.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/titlesec/titletoc.sty",
+            "sha256": "b5e781e97e53bc4149b0a04d15c8f64579bcf0bbf1efc2f22c66fb13790097c2",
+            "bundled": false
+          },
+          {
+            "file": "hyperref.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/hyperref/hyperref.sty",
+            "sha256": "16f517b35f656dc26b6917f2bbb31e3af0ccd734806b1ce0ba70efc3e7ffb41c",
+            "bundled": false
+          },
+          {
+            "file": "ragged2e.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/ragged2e/ragged2e.sty",
+            "sha256": "bbaa95d82bff14cd13fdead40edcdd31d7bd1e84127fe85f6b20dccff474cf4d",
+            "bundled": false
+          },
+          {
+            "file": "geometry.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/geometry/geometry.sty",
+            "sha256": "d541ce56a3f45e2462be958ec62a50404213f26b241c7d7ad3e812685d38f5d8",
+            "bundled": false
+          },
+          {
+            "file": "changepage.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/changepage/changepage.sty",
+            "sha256": "c26adc410847658bbb8ddcadfb5fee6fa71254f07df5f007d2126760d6715a02",
+            "bundled": false
+          },
+          {
+            "file": "chngpage.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/changepage/chngpage.sty",
+            "sha256": "aa3f87b58bc1ac695d29f397a988b796d2596a0c5352793a1966a02a2cc60670",
+            "bundled": false
+          },
+          {
+            "file": "paralist.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/paralist/paralist.sty",
+            "sha256": "f7bf27dae663e2ff7f7c273ae9f703b9732bf63d446a3931e26a1363ee54d099",
+            "bundled": false
+          },
+          {
+            "file": "textcase.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/textcase/textcase.sty",
+            "sha256": "7eeaec7b9ff3ce00c368f6ce6cfe80e448ee852f092dffcf5f9b50f46c169cbd",
+            "bundled": false
+          },
+          {
+            "file": "soul.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/generic/soul/soul.sty",
+            "sha256": "0bc2aecc16e0a261db88863dfc5e26b0745abf3fc02caa97fcd076f2e56bf940",
+            "bundled": false
+          },
+          {
+            "file": "letterspace.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/microtype/letterspace.sty",
+            "sha256": "b6be94d36370b0d4d9f0e6cabc7088080d489efcfbddf0e4cab3a0efd1738efd",
+            "bundled": false
+          },
+          {
+            "file": "setspace.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/setspace/setspace.sty",
+            "sha256": "40037cd787ed53ada6be53a814203a37d0c00616e2894ec34675f1817543d8f8",
+            "bundled": false
+          },
+          {
+            "file": "xcolor.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/xcolor/xcolor.sty",
+            "sha256": "478888f8e8f00345fd645b6cdd6fa7db1e9efdd6f585b25c89bb3665d9029295",
+            "bundled": false
+          },
+          {
+            "file": "natbib.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/natbib/natbib.sty",
+            "sha256": "d9b0f6ed58f5c260d2df9435b97da23ca326e3596db8ef0681bbff7a14343603",
+            "bundled": false
+          },
+          {
+            "file": "bibentry.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/natbib/bibentry.sty",
+            "sha256": "dd166f38f3952d9fb413cd96535e991765bdc1ebb41f0df8a645dd013d048c2c",
+            "bundled": false
+          },
+          {
+            "file": "optparams.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/sauerj/optparams.sty",
+            "sha256": "c062b315e31a3f076053fb06e25e3329d9bc8ec7df8bdfb0d18f0efb2761e124",
+            "bundled": false
+          },
+          {
+            "file": "placeins.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/placeins/placeins.sty",
+            "sha256": "e6c6c01e0c057e360c07238cd765117e5d415c26c2ea1cdf141b7ddfaf151b0c",
+            "bundled": false
+          },
+          {
+            "file": "mathpazo.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/psnfss/mathpazo.sty",
+            "sha256": "a0f940236fbf7deaafa74feb93c154656edc97ed3de3bcaca6d5a7a52b4ad73a",
+            "bundled": false
+          },
+          {
+            "file": "helvet.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/psnfss/helvet.sty",
+            "sha256": "a2d2cc3cf802bc0c8e6b025f911e0fb43a6ebff148abb7c4ee65bbd5c772f705",
+            "bundled": false
+          },
+          {
+            "file": "beramono.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/bera/beramono.sty",
+            "sha256": "101040f130c2e970d78752a77135f7afe682b9f6c7d35a0d4f84a4758896b84c",
+            "bundled": false
+          },
+          {
+            "file": "fontenc.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/fontenc.sty",
+            "sha256": "9ac0a88ddda40526aa1ec403c27a6325d3723c14fa9f02918011a79f93a72ef0",
+            "bundled": false
+          },
+          {
+            "file": "textcomp.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/base/textcomp.sty",
+            "sha256": "b878faa3021fa7db900a465258779c8a124936d62417d5b2eb4c3dde08fbf891",
+            "bundled": false
+          },
+          {
+            "file": "fancyhdr.sty",
+            "resolved_path": "/usr/local/texlive/2026/texmf-dist/tex/latex/fancyhdr/fancyhdr.sty",
+            "sha256": "9130c52f91087abc6d223164ffa587e207e3257fcbcd069ef09ecb5391043f14",
+            "bundled": false
+          }
+        ],
+        "external_candidates_include_conditional_branches": true,
+        "optional_local_hooks": [
+          {
+            "file": "tufte-handout-local.tex",
+            "resolved_path": null,
+            "bundled": false,
+            "required": false
+          },
+          {
+            "file": "tufte-common-local.tex",
+            "resolved_path": null,
+            "bundled": false,
+            "required": false
+          }
+        ],
+        "notes": [
+          "保留graphics/路径结构；复制三幅实际使用PDF图及本包提供的两份Asymptote生成源，但不运行Asymptote。hilbertcurves的生成源未随本机包提供，PDF资产本身完整复制。",
+          "按sample-handout.tex:286-287使用plainnat.bst，不把文中安装说明列出的未使用tufte.bst或tufte-book.cls误列为运行输入。",
+          "README给出pdflatex→bibtex→pdflatex×2。tufte-handout.cls输入tufte-common.def；两者均固定复制，普通宏包/可选字体属于发行版环境。",
+          "本机Tufte包只有README.txt:87-101中的Apache-2.0许可声明和URL，没有独立完整Apache-2.0许可证文本；本次原样复制该许可声明，明确记录这一缺失，未自行补写或换用别的项目。",
+          "主文件未启用显式date，类会使用执行日期；统一运行器的日期策略可影响生成结果。",
+          "图形与书目许可采用包级README/tlpdb/Manifest依据，未单独验证上游资产权利链。"
+        ],
+        "limitations": [
+          "静态扫描与kpsewhich不能证明全部传递依赖、字体、TeX执行、BibTeX结果或页数正确。",
+          "未下载上游源码比对；本机安装路径与tlpdb仅证明本地快照来源。"
+        ]
+      },
+      "frozen_input": {
+        "files": [
+          {
+            "path": "Manifest.txt",
+            "sha256": "c39b8ef0c30f70607eed7d4f7fe2a585154aa11086ca46c046f488185650bb3a",
+            "size": 531
+          },
+          {
+            "path": "README.txt",
+            "sha256": "12d70e6a799363135c7552e60338009caa279f3afe2fbf899072d058bfdca35e",
+            "size": 2501
+          },
+          {
+            "path": "graphics/helix.asy",
+            "sha256": "c7bb25b7a39056939648de4bc54e6e0116e20f8e6c6c9d1fa3e250ad3b5b751e",
+            "size": 550
+          },
+          {
+            "path": "graphics/helix.pdf",
+            "sha256": "37afcf3c835a4cd1d18bc993446ca85b1c8080c7ece54bce4a58b702d977ce02",
+            "size": 9436
+          },
+          {
+            "path": "graphics/hilbertcurves.pdf",
+            "sha256": "7f2578c8356e67e03a7625d9020b86721da3e18899db88a9251e9d7015c28c0b",
+            "size": 29629
+          },
+          {
+            "path": "graphics/sine.asy",
+            "sha256": "13544b3991ffa9c51c74b0c0b4dc5efaca9ef4834ffaab631ff0484ab1f24443",
+            "size": 244
+          },
+          {
+            "path": "graphics/sine.pdf",
+            "sha256": "36b96be94ee0c496c5a00354358c37595c406afbb325282d9c1aa1bd016bb398",
+            "size": 6069
+          },
+          {
+            "path": "licenses/lppl.txt",
+            "sha256": "ca3227f672053cb608959d7e1d476c7a13efea11be3f6e53758a68b650c918e8",
+            "size": 19040
+          },
+          {
+            "path": "plainnat.bst",
+            "sha256": "21eefa76f1c967f5074776fcef096c0f8f2b9e42347e84b62e1dbb121dcae486",
+            "size": 26816
+          },
+          {
+            "path": "sample-handout.bib",
+            "sha256": "6abac0d3339f40a6d761b2cd3af309ea29e06ecdf62016d590d746dab9dd3220",
+            "size": 1400
+          },
+          {
+            "path": "sample-handout.tex",
+            "sha256": "379804c5ccf507a7c028092e9dafbfa9cb9414c6c3b0ba1b05379ef7bc036711",
+            "size": 11684
+          },
+          {
+            "path": "tufte-common.def",
+            "sha256": "cc34248a4fba5b8b879050abd911d363508c6cb346bef44b6d306bb6fd63f4c6",
+            "size": 70901
+          },
+          {
+            "path": "tufte-handout.cls",
+            "sha256": "6399968984d0d449aa76fa877c2373de606a87ab15df79b68f6fa5d660395cc0",
+            "size": 928
+          }
+        ],
+        "tree_sha256": "663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764"
+      },
+      "exposure": {
+        "scope": "not_converted_or_used_for_debugging_in_this_round_before_freeze",
+        "absolute_unseen_claim": false,
+        "frozen_before_first_conversion": true,
+        "debug_modified": false,
+        "selection_review_only": true,
+        "source_read_during_selection": true,
+        "first_conversion_performed": false
+      }
+    }
+  ]
+}
