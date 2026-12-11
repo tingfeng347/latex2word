@@ -1694,25 +1694,10 @@ fn bracket_delta(node: &MNode) -> i32 {
     }
 }
 
-/// True for a leaf that ends an n-ary operand at its level: a binary `+`/`−`,
-/// a relation, punctuation, or a wide space (`\quad`).
-fn ends_operand(node: &MNode) -> bool {
-    let MNode::Lit(l) = node else {
-        return false;
-    };
-    let t = pystr::strip(&l.text);
-    if t.is_empty() {
-        // `\quad`/`\qquad` (em spaces) separate formulas; thin spaces do not
-        return l.text.contains('\u{2003}');
-    }
+pub(crate) fn is_relation(text: &str) -> bool {
     matches!(
-        t,
-        "+" | "\u{2212}"
-            | "-"
-            | "±"
-            | "∓"
-            | "="
-            | "≠"
+        text,
+        "=" | "≠"
             | "<"
             | ">"
             | "≤"
@@ -1742,20 +1727,31 @@ fn ends_operand(node: &MNode) -> bool {
             | "⊆"
             | "⊃"
             | "⊇"
-            | ","
-            | ";"
-            | ":"
             | "≔"
             | "≜"
             | "≺"
             | "≻"
             | "⪯"
             | "⪰"
-            | "∣"
-            | "|"
-            | "."
-            | "&"
     )
+}
+
+/// True for a leaf that ends an n-ary operand at its level: a binary `+`/`−`,
+/// a relation, punctuation, or a wide space (`\quad`).
+fn ends_operand(node: &MNode) -> bool {
+    let MNode::Lit(l) = node else {
+        return false;
+    };
+    let t = pystr::strip(&l.text);
+    if t.is_empty() {
+        // `\quad`/`\qquad` (em spaces) separate formulas; thin spaces do not
+        return l.text.contains('\u{2003}');
+    }
+    is_relation(t)
+        || matches!(
+            t,
+            "+" | "\u{2212}" | "-" | "±" | "∓" | "," | ";" | ":" | "∣" | "|" | "." | "&"
+        )
 }
 
 /// TeX reads `\sum_i e_i \sigma` as the sum of `e_i \sigma`: move each
