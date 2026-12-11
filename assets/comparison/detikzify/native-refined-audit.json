@@ -1,0 +1,1296 @@
+{
+  "pages": 33,
+  "tables": {
+    "output-driven": {
+      "caption_page": 6,
+      "caption_top_pt": 152.14,
+      "rows": [
+        {
+          "page": 6,
+          "top_pt": 93.99,
+          "bottom_pt": 100.94,
+          "line": "CLAUDE3 51.812 0.111 57.389 64.896 83.372 17.822 0.148 50.156 0.024 59.731 59.102 73.954 29.541 0.189"
+        },
+        {
+          "page": 6,
+          "top_pt": 102.75,
+          "bottom_pt": 109.7,
+          "line": "GPT-4V 61.975 0.286 57.178 69.741 86.215 6.714 0.612 54.126 0.024 60.298 61.98 75.687 33.203 0.15"
+        },
+        {
+          "page": 6,
+          "top_pt": 112.23,
+          "bottom_pt": 119.18,
+          "line": "DT-TL1.1B 88.03 1.168 58.815 65.538 84.161 15.747 0.207 90.597 0.502 60.202 60.585 77.947 21.851 0.454"
+        },
+        {
+          "page": 6,
+          "top_pt": 120.99,
+          "bottom_pt": 127.94,
+          "line": "DT-DS1.3B 83.771 1.336 57.661 68.659 86.079 11.536 0.572 87.446 0.541 60.112 62.756 79.097 17.334 0.642"
+        },
+        {
+          "page": 6,
+          "top_pt": 129.75,
+          "bottom_pt": 136.7,
+          "line": "DT-CL7B 88.593 1.477 56.893 72.315 87.466 8.301 0.869 91.221 0.555 59.563 65.118 79.717 12.207 0.941"
+        },
+        {
+          "page": 6,
+          "top_pt": 138.51,
+          "bottom_pt": 145.46,
+          "line": "DT-DS7b 82.366 1.815 57.227 73.01 88.323 5.951 0.965 89.299 0.69 59.693 65.198 80.207 12.207 0.965"
+        }
+      ],
+      "all_data_rows_same_page_as_caption": true
+    },
+    "time-budgeted": {
+      "caption_page": 7,
+      "caption_top_pt": 133.9,
+      "rows": [
+        {
+          "page": 7,
+          "top_pt": 93.99,
+          "bottom_pt": 100.94,
+          "line": "DT-TL1.1B 33.775 -0.011 -2.001 +8.704 +5.561 -12.146 0.128 35.975 +0.094 -0.628 +5.82 +3.026 +0.854 0.014"
+        },
+        {
+          "page": 7,
+          "top_pt": 102.75,
+          "bottom_pt": 109.7,
+          "line": "DT-DS1.3B 29.975 -0.028 -1.303 +8.464 +5.108 -8.728 0.531 32.429 +0.061 -0.504 +5.573 +2.685 +5.493 0.22"
+        },
+        {
+          "page": 7,
+          "top_pt": 111.51,
+          "bottom_pt": 118.46,
+          "line": "DT-CL7B 25.124 +0.07 -1.351 +7.797 +4.93 -4.868 0.876 26.219 +0.073 -0.468 +5.079 +2.455 +5.493 0.681"
+        },
+        {
+          "page": 7,
+          "top_pt": 120.27,
+          "bottom_pt": 127.22,
+          "line": "DT-DS7b 24.145 -0.073 -1.542 +6.974 +3.893 -0.946 0.76 26.195 +0.054 -0.696 +4.887 +2.241 +1.099 0.994"
+        }
+      ],
+      "all_data_rows_same_page_as_caption": true
+    }
+  },
+  "colored_cells": 84,
+  "color_checks": [
+    {
+      "value": "51.812",
+      "reference_rgb": [
+        246,
+        137,
+        71
+      ],
+      "export_rgb": [
+        246,
+        137,
+        71
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.111",
+      "reference_rgb": [
+        246,
+        140,
+        72
+      ],
+      "export_rgb": [
+        246,
+        140,
+        72
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "57.389",
+      "reference_rgb": [
+        192,
+        212,
+        99
+      ],
+      "export_rgb": [
+        192,
+        212,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "64.896",
+      "reference_rgb": [
+        254,
+        207,
+        98
+      ],
+      "export_rgb": [
+        254,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "83.372",
+      "reference_rgb": [
+        228,
+        218,
+        103
+      ],
+      "export_rgb": [
+        228,
+        218,
+        103
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "17.822",
+      "reference_rgb": [
+        243,
+        222,
+        104
+      ],
+      "export_rgb": [
+        243,
+        222,
+        104
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.148",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "50.156",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.024",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "59.731",
+      "reference_rgb": [
+        248,
+        160,
+        79
+      ],
+      "export_rgb": [
+        248,
+        160,
+        79
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "59.102",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "73.954",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "29.541",
+      "reference_rgb": [
+        247,
+        155,
+        78
+      ],
+      "export_rgb": [
+        247,
+        155,
+        78
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.189",
+      "reference_rgb": [
+        246,
+        140,
+        72
+      ],
+      "export_rgb": [
+        246,
+        140,
+        72
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "61.975",
+      "reference_rgb": [
+        252,
+        184,
+        89
+      ],
+      "export_rgb": [
+        252,
+        184,
+        89
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.286",
+      "reference_rgb": [
+        248,
+        157,
+        78
+      ],
+      "export_rgb": [
+        248,
+        157,
+        78
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "57.178",
+      "reference_rgb": [
+        180,
+        210,
+        99
+      ],
+      "export_rgb": [
+        180,
+        210,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "69.741",
+      "reference_rgb": [
+        209,
+        215,
+        101
+      ],
+      "export_rgb": [
+        209,
+        215,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "86.215",
+      "reference_rgb": [
+        192,
+        212,
+        99
+      ],
+      "export_rgb": [
+        192,
+        212,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "6.714",
+      "reference_rgb": [
+        169,
+        208,
+        99
+      ],
+      "export_rgb": [
+        169,
+        208,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.612",
+      "reference_rgb": [
+        242,
+        222,
+        104
+      ],
+      "export_rgb": [
+        242,
+        222,
+        104
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "54.126",
+      "reference_rgb": [
+        246,
+        148,
+        75
+      ],
+      "export_rgb": [
+        246,
+        148,
+        75
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.024",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "60.298",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "61.98",
+      "reference_rgb": [
+        249,
+        167,
+        82
+      ],
+      "export_rgb": [
+        249,
+        167,
+        82
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "75.687",
+      "reference_rgb": [
+        247,
+        152,
+        76
+      ],
+      "export_rgb": [
+        247,
+        152,
+        76
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "33.203",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.15",
+      "reference_rgb": [
+        245,
+        131,
+        69
+      ],
+      "export_rgb": [
+        245,
+        131,
+        69
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "88.03",
+      "reference_rgb": [
+        179,
+        210,
+        99
+      ],
+      "export_rgb": [
+        179,
+        210,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "1.168",
+      "reference_rgb": [
+        230,
+        219,
+        102
+      ],
+      "export_rgb": [
+        230,
+        219,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "58.815",
+      "reference_rgb": [
+        254,
+        211,
+        100
+      ],
+      "export_rgb": [
+        254,
+        211,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "65.538",
+      "reference_rgb": [
+        254,
+        217,
+        102
+      ],
+      "export_rgb": [
+        254,
+        217,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "84.161",
+      "reference_rgb": [
+        218,
+        216,
+        102
+      ],
+      "export_rgb": [
+        218,
+        216,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "15.747",
+      "reference_rgb": [
+        230,
+        219,
+        102
+      ],
+      "export_rgb": [
+        230,
+        219,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.207",
+      "reference_rgb": [
+        246,
+        143,
+        73
+      ],
+      "export_rgb": [
+        246,
+        143,
+        73
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "90.597",
+      "reference_rgb": [
+        166,
+        208,
+        98
+      ],
+      "export_rgb": [
+        166,
+        208,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.502",
+      "reference_rgb": [
+        251,
+        179,
+        87
+      ],
+      "export_rgb": [
+        251,
+        179,
+        87
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "60.202",
+      "reference_rgb": [
+        245,
+        136,
+        72
+      ],
+      "export_rgb": [
+        245,
+        136,
+        72
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "60.585",
+      "reference_rgb": [
+        247,
+        150,
+        75
+      ],
+      "export_rgb": [
+        247,
+        150,
+        75
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "77.947",
+      "reference_rgb": [
+        251,
+        182,
+        88
+      ],
+      "export_rgb": [
+        251,
+        182,
+        88
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "21.851",
+      "reference_rgb": [
+        254,
+        207,
+        98
+      ],
+      "export_rgb": [
+        254,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.454",
+      "reference_rgb": [
+        254,
+        201,
+        95
+      ],
+      "export_rgb": [
+        254,
+        201,
+        95
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "83.771",
+      "reference_rgb": [
+        198,
+        213,
+        100
+      ],
+      "export_rgb": [
+        198,
+        213,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "1.336",
+      "reference_rgb": [
+        214,
+        215,
+        102
+      ],
+      "export_rgb": [
+        214,
+        215,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "57.661",
+      "reference_rgb": [
+        207,
+        215,
+        101
+      ],
+      "export_rgb": [
+        207,
+        215,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "68.659",
+      "reference_rgb": [
+        223,
+        217,
+        102
+      ],
+      "export_rgb": [
+        223,
+        217,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "86.079",
+      "reference_rgb": [
+        194,
+        212,
+        100
+      ],
+      "export_rgb": [
+        194,
+        212,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "11.536",
+      "reference_rgb": [
+        203,
+        214,
+        100
+      ],
+      "export_rgb": [
+        203,
+        214,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.572",
+      "reference_rgb": [
+        251,
+        223,
+        104
+      ],
+      "export_rgb": [
+        251,
+        223,
+        104
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "87.446",
+      "reference_rgb": [
+        181,
+        210,
+        99
+      ],
+      "export_rgb": [
+        181,
+        210,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.541",
+      "reference_rgb": [
+        252,
+        184,
+        89
+      ],
+      "export_rgb": [
+        252,
+        184,
+        89
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "60.112",
+      "reference_rgb": [
+        246,
+        140,
+        72
+      ],
+      "export_rgb": [
+        246,
+        140,
+        72
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "62.756",
+      "reference_rgb": [
+        251,
+        179,
+        87
+      ],
+      "export_rgb": [
+        251,
+        179,
+        87
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "79.097",
+      "reference_rgb": [
+        254,
+        198,
+        94
+      ],
+      "export_rgb": [
+        254,
+        198,
+        94
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "17.334",
+      "reference_rgb": [
+        242,
+        220,
+        102
+      ],
+      "export_rgb": [
+        242,
+        220,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.642",
+      "reference_rgb": [
+        237,
+        220,
+        102
+      ],
+      "export_rgb": [
+        237,
+        220,
+        102
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "88.593",
+      "reference_rgb": [
+        176,
+        209,
+        98
+      ],
+      "export_rgb": [
+        176,
+        209,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "1.477",
+      "reference_rgb": [
+        200,
+        213,
+        101
+      ],
+      "export_rgb": [
+        200,
+        213,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "56.893",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "72.315",
+      "reference_rgb": [
+        173,
+        209,
+        99
+      ],
+      "export_rgb": [
+        173,
+        209,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "87.466",
+      "reference_rgb": [
+        175,
+        209,
+        99
+      ],
+      "export_rgb": [
+        175,
+        209,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "8.301",
+      "reference_rgb": [
+        180,
+        210,
+        99
+      ],
+      "export_rgb": [
+        180,
+        210,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.869",
+      "reference_rgb": [
+        186,
+        211,
+        99
+      ],
+      "export_rgb": [
+        186,
+        211,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "91.221",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.555",
+      "reference_rgb": [
+        252,
+        185,
+        89
+      ],
+      "export_rgb": [
+        252,
+        185,
+        89
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "59.563",
+      "reference_rgb": [
+        249,
+        169,
+        83
+      ],
+      "export_rgb": [
+        249,
+        169,
+        83
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "65.118",
+      "reference_rgb": [
+        254,
+        211,
+        100
+      ],
+      "export_rgb": [
+        254,
+        211,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "79.717",
+      "reference_rgb": [
+        254,
+        205,
+        96
+      ],
+      "export_rgb": [
+        254,
+        205,
+        96
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "12.207",
+      "reference_rgb": [
+        208,
+        214,
+        101
+      ],
+      "export_rgb": [
+        208,
+        214,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.941",
+      "reference_rgb": [
+        169,
+        208,
+        99
+      ],
+      "export_rgb": [
+        169,
+        208,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "82.366",
+      "reference_rgb": [
+        205,
+        214,
+        101
+      ],
+      "export_rgb": [
+        205,
+        214,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "1.815",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "57.227",
+      "reference_rgb": [
+        182,
+        210,
+        99
+      ],
+      "export_rgb": [
+        182,
+        210,
+        99
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "73.01",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "88.323",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "5.951",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.965",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "89.299",
+      "reference_rgb": [
+        172,
+        209,
+        98
+      ],
+      "export_rgb": [
+        172,
+        209,
+        98
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.69",
+      "reference_rgb": [
+        254,
+        199,
+        95
+      ],
+      "export_rgb": [
+        254,
+        199,
+        95
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "59.693",
+      "reference_rgb": [
+        249,
+        163,
+        81
+      ],
+      "export_rgb": [
+        249,
+        163,
+        81
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "65.198",
+      "reference_rgb": [
+        254,
+        212,
+        100
+      ],
+      "export_rgb": [
+        254,
+        212,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "80.207",
+      "reference_rgb": [
+        254,
+        211,
+        100
+      ],
+      "export_rgb": [
+        254,
+        211,
+        100
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "12.207",
+      "reference_rgb": [
+        208,
+        214,
+        101
+      ],
+      "export_rgb": [
+        208,
+        214,
+        101
+      ],
+      "channel_max_error": 0
+    },
+    {
+      "value": "0.965",
+      "reference_rgb": [
+        162,
+        207,
+        98
+      ],
+      "export_rgb": [
+        162,
+        207,
+        98
+      ],
+      "channel_max_error": 0
+    }
+  ],
+  "max_rgb_channel_error": 0,
+  "same_docx_content_payload": true,
+  "structure": {
+    "sha256": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232",
+    "top_level_paragraphs": 145,
+    "paragraphs": 981,
+    "tables": 12,
+    "positioned_single_cell_wrappers": 0,
+    "data_tables": 12,
+    "math_objects": 62,
+    "fields_simple": 0,
+    "field_begins": 89,
+    "bookmarks": 156,
+    "positioned_frames": 0
+  },
+  "wps_version": "12.1.29697",
+  "input_sha256": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232",
+  "export_sha256": "5e779f1bf60945b873e55521d8206e984aefdb4eef147940d51aa804228d3270",
+  "page_deltas": {
+    "figure 1": 0,
+    "table 1": 0,
+    "figure 2": 0,
+    "table 2": 0,
+    "table 3": 0,
+    "figure 3": 1,
+    "table 4": 12,
+    "table 5": 1,
+    "table 6": 7,
+    "figure 4": 2,
+    "table 7": 6,
+    "table 8": 4,
+    "table 9": 4,
+    "table 10": 4,
+    "table 11": 4,
+    "figure 5": -1
+  },
+  "absolute_page_error": 46,
+  "same_page_captions": 5
+}

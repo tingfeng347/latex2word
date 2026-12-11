@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "success": true,
+  "method": "native-ui-export",
+  "application": {
+    "bundle_id": "com.kingsoft.wpsoffice.mac",
+    "path": "/Applications/wpsoffice.app",
+    "version": "12.1.29697",
+    "build": "29697"
+  },
+  "input": {
+    "path": "/Users/tingfeng/code/self_project/latex2word/output/detikzify-table-fix-20261211/third/converted.docx",
+    "sha256": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232",
+    "sha256_after": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232",
+    "unchanged": true
+  },
+  "output": {
+    "path": "/Users/tingfeng/code/self_project/latex2word/output/detikzify-table-fix-20261211/third/target-export.pdf",
+    "pages": 33,
+    "bytes": 8998856,
+    "sha256": "5e779f1bf60945b873e55521d8206e984aefdb4eef147940d51aa804228d3270",
+    "producer": "macOS 版本15.8.3（版号24H241） Quartz PDFContext",
+    "creator": "WPS 文字"
+  },
+  "started_at": "2026-12-11T02:38:46.757604+00:00",
+  "stage": "complete",
+  "working_copy": {
+    "path": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.docx",
+    "sha256": "9610ca27b08bf6e5690c9397458d9b69ef883884be8f1baf6e4eac0c8e5a7232"
+  },
+  "ui_evidence": {
+    "stage": "native-success",
+    "success": true,
+    "instance_mode": "fresh",
+    "preexisting_pids": [
+      576,
+      41377,
+      53736
+    ],
+    "working_copy": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.docx",
+    "candidate_pids": [
+      60860
+    ],
+    "pid": 60860,
+    "process": {
+      "pid": 60860,
+      "bundle": "com.kingsoft.wpsoffice.mac",
+      "path": "/Applications/wpsoffice.app",
+      "executable": "/Applications/wpsoffice.app/Contents/MacOS/wpsoffice",
+      "launched_at": 1796956727.174088
+    },
+    "selected_files": [
+      "tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.docx"
+    ],
+    "expected_pages": 33,
+    "normal_pdf": 1,
+    "scanned_pdf": 0,
+    "quality": "high",
+    "quality_evidence": {
+      "attribute": "native-control-exact-rgb",
+      "value": "高清品质（文件体积大）",
+      "application_version": "12.1.29697",
+      "theme": "light",
+      "template_sha256": "54bebdd35288d7e1195c3b16dd558e2761de4aafeceb08ba716f663edb8be097",
+      "pixel_comparison": "exact",
+      "size_px": [
+        488,
+        56
+      ],
+      "report": {
+        "control": {
+          "height": 28,
+          "width": 244,
+          "x": 1106,
+          "y": 312
+        },
+        "crop": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/quality-evidence-dmge17__/quality-control.png",
+        "image": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/quality-evidence-dmge17__/export-window.png",
+        "pid": 60860,
+        "pixelScale": 2,
+        "window": {
+          "height": 650,
+          "width": 962,
+          "x": 405,
+          "y": 140
+        },
+        "windowId": 6032,
+        "windowName": "输出为PDF",
+        "windowStable": true
+      },
+      "artifacts": {
+        "image": {
+          "path": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/quality-evidence-dmge17__/export-window.png",
+          "sha256": "5fe52783fa5b5c0c43c4d9072d723f759b1ad747a87afcfdab8633409ed712bf"
+        },
+        "crop": {
+          "path": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/quality-evidence-dmge17__/quality-control.png",
+          "sha256": "54bebdd35288d7e1195c3b16dd558e2761de4aafeceb08ba716f663edb8be097"
+        }
+      },
+      "capture_report": "/var/folders/y2/0cq3b6194vsgjzpy39b8_ys00000gn/T/tex2word-wps-woc_w61u/quality-evidence-dmge17__/capture.json",
+      "capture_report_sha256": "b017b4522b1ec828b033651bf33546f6191b97de3313c86f697ea1226366192b",
+      "capture_helper_sha256": "c6e7b53cc274cbf74838087f97c89d8a0ff3fce0c020d5577136f11960d21aad",
+      "selection": "native-menu-first-item-followed-by-exact-visible-content-verification"
+    },
+    "page_range": [
+      1,
+      33
+    ],
+    "native_output": "/Users/tingfeng/code/self_project/latex2word/tmp/cua/tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.pdf",
+    "native_export_success": true,
+    "success_message": "成功输出 1 个 PDF 文档",
+    "owned_dialogs_closed": true,
+    "owned_document_closed": true,
+    "working_copy_cleanup": {
+      "status": "closed",
+      "window_title": "tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.docx",
+      "save_prompt_dismissed": false
+    },
+    "instance_cleanup": {
+      "status": "terminated",
+      "pid": 60860,
+      "exit_observed": true
+    }
+  },
+  "working_copy_cleanup": {
+    "status": "closed",
+    "window_title": "tex2word-wps-d0fb011e72df473a9a3b9f07b197b91f.docx",
+    "save_prompt_dismissed": false
+  },
+  "finished_at": "2026-12-11T02:39:21.486316+00:00",
+  "elapsed_seconds": 34.731
+}
