@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve `em` environments across paragraph and list boundaries, resolve
+  nested `\emph` against the current text shape, and retain explicit upright
+  runs through editable DOCX and LaTeX round trips.
 - Preserve complete TikZ figures that combine saved boxes and overlay nodes;
   compile their shared picture context together and crop the resulting PDF.
 - Resolve nested inputs through inherited graphics search paths before the

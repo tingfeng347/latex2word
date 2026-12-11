@@ -28,8 +28,8 @@ cargo build --release -p tex2word-cli
 
 还需要：
 
-- 项目要求的 TeX 发行版、类、宏包、字体，以及 pdflatex、xelatex 或 lualatex。参考构建可能调用 bibtex/biber；当前 runner 不会自动安装包、改源码选项或调用 makeindex/makeglossaries 等其他构建步骤。
-- 若参考编译实际请求本地 EPS 依赖，还需要 epstopdf 和 Ghostscript（gs）。runner 在三遍 TeX 编译中都可识别 epstopdf 缺失产物诊断，以 .fls 核对省略目录的来源，在 reference-build/ 内显式生成 PDF 后重试；TeX shell escape 保持关闭。原项目和未引用的 EPS 不改动，非 EPS 错误仍失败。自定义 epstopdf 输出规则、外部 EPS 和无法唯一解析的同名依赖不在这一补建路径的支持范围内。
+- 项目要求的 TeX 发行版、类、宏包、字体，以及 pdflatex、xelatex 或 lualatex。参考构建按实际生成的控制文件调用 bibtex/biber、makeindex/makeglossaries；辅助构建范围和限制见[索引和术语表的参考构建](reference-auxiliary-builds.md)。当前 runner 不会自动安装包、改源码选项或解释任意自定义构建脚本。
+- 若参考编译实际请求本地 EPS 依赖，还需要 epstopdf 和 Ghostscript（gs）。runner 在各遍 TeX 编译中都可识别 epstopdf 缺失产物诊断，以 .fls 核对省略目录的来源，在 reference-build/ 内显式生成 PDF 后重试；TeX shell escape 保持关闭。原项目和未引用的 EPS 不改动，非 EPS 错误仍失败。自定义 epstopdf 输出规则、外部 EPS 和无法唯一解析的同名依赖不在这一补建路径的支持范围内。
 - Poppler 的 pdftoppm，由 PATH、环境变量 PDFTOPPM 或参数 --pdftoppm /absolute/path/to/pdftoppm 指定。
 - 默认目标导出要求 macOS、/Applications/wpsoffice.app 中的真实 WPS，以及该 Python 进程所需的系统辅助功能权限。遇到权限缺失、未知对话框或无法验证导出时，适配器会失败；不能把其他渲染器的 PDF 标为 WPS 导出。
 
@@ -69,7 +69,7 @@ ZIP 入口使用同一组参数，例如压缩包内有 paper/main.tex：
 
 省略 main 时，仅在候选 .tex 中恰好找到一个活跃 documentclass 时自动选择；多候选或零候选要求明确指定。ZIP 保留顶层目录，不会静默改变项目根。目录/ZIP 先暂存并检查文件清单和哈希。上限为 10,000 个文件/归档条目和 512 MiB；拒绝目录符号链接、非普通文件，以及 ZIP 绝对路径、..、反斜线、盘符、重复路径和非普通条目。这是可靠暂存检查，不能据此宣称恶意 TeX 安全隔离。实现见 snapshot()/extract_zip()/prepare()/detect_main()。
 
-省略 engine 时优先读 TeX program 指令，其次按 fontspec/xeCJK/ctex 线索选择 xelatex，其余默认 pdflatex；冻结批次使用 manifest 的 main/engine。参考构建关闭 shell escape，设置受限的 TeX 文件读写策略，执行三次引擎；首轮有 .bcf 时补 biber，或 .aux 有 bibdata 时补 bibtex。最终仍有 runner 能识别的未解析引用/书目警告会失败；其他构建需求不会自动修复。
+省略 engine 时优先读 TeX program 指令，其次按 fontspec/xeCJK/ctex 线索选择 xelatex，其余默认 pdflatex；冻结批次使用 manifest 的 main/engine。参考构建关闭 shell escape，设置受限的 TeX 文件读写策略，按辅助文件状态最多执行 8 遍引擎；每遍检查 .bcf 与各 .aux 中的书目任务，以及索引和术语表输入，变化时补建并继续 TeX。目录、索引、术语表和引用状态稳定后才结束；超过上限或最终仍有 runner 能识别的未解析引用/书目警告会失败。其他构建需求不会自动修复。
 
 当前参考与转换共用 SOURCE_DATE_EPOCH=315532800、FORCE_SOURCE_DATE=1、TZ=UTC，以固定评测日为 1980-01-01。只设置 SOURCE_DATE_EPOCH 不足以固定 TeX 的 today；首轮曾有此日期口径混杂，已在 [首轮报告](blind-v1-results.md) 披露并保留历史结果。日期正控和当前脚本修正不能重写首轮成绩。
 

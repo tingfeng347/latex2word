@@ -10,7 +10,9 @@ use tex2word_ir::re::Regex;
 use tex2word_ooxml::xml::{el, preserve_space, qn, sub, Element};
 use tex2word_ooxml::xml_safe;
 
-use crate::latex_math::{self as L, MNode, MathError, MathStyle, Row, SymbolStyleContext};
+use crate::latex_math::{
+    self as L, MNode, MathBoxKind, MathError, MathStyle, Row, SymbolStyleContext,
+};
 
 // strip equation-numbering / label noise before parsing a math line
 static LABEL_RE: LazyLock<Regex> =
@@ -228,8 +230,52 @@ fn fill_row(tag: &str, row: &Row) -> Element {
 
 fn emit_single(node: &MNode) -> Element {
     match node {
-        MNode::Frac(num, den) => {
+        MNode::Bar(body, top) => {
+            let mut bar = el("m:bar", &[]);
+            let properties = sub(&mut bar, "m:barPr", &[]);
+            sub(
+                properties,
+                "m:pos",
+                &[("m:val", if *top { "top" } else { "bot" })],
+            );
+            bar.append(fill_row("m:e", body));
+            bar
+        }
+        MNode::Operator(body) => {
+            let mut operator = el("m:box", &[]);
+            let properties = sub(&mut operator, "m:boxPr", &[]);
+            sub(properties, "m:opEmu", &[("m:val", "1")]);
+            operator.append(fill_row("m:e", body));
+            operator
+        }
+        MNode::EquationArray(rows) => {
+            let mut array = el("m:eqArr", &[]);
+            for row in rows {
+                let mut argument = el("m:e", &[]);
+                for (index, cell) in row.iter().enumerate() {
+                    if index > 0 {
+                        argument.append(run("&", false, false, None, None));
+                    }
+                    for child in emit_row(cell) {
+                        argument.append(child);
+                    }
+                }
+                array.append(argument);
+            }
+            array
+        }
+        MNode::Function(name, argument) => {
+            let mut function = el("m:func", &[]);
+            function.append(fill_row("m:fName", name));
+            function.append(fill_row("m:e", argument));
+            function
+        }
+        MNode::Frac(num, den) | MNode::NoBarFrac(num, den) => {
             let mut f = el("m:f", &[]);
+            if matches!(node, MNode::NoBarFrac(..)) {
+                let properties = sub(&mut f, "m:fPr", &[]);
+                sub(properties, "m:type", &[("m:val", "noBar")]);
+            }
             f.append(fill_row("m:num", num));
             f.append(fill_row("m:den", den));
             f
@@ -328,6 +374,34 @@ fn emit_single(node: &MNode) -> Element {
             sub(pr, "m:show", &[("m:val", "0")]);
             p.append(fill_row("m:e", body));
             p
+        }
+        MNode::MathBox(body, kind) => {
+            let mut phantom = el("m:phant", &[]);
+            let properties = sub(&mut phantom, "m:phantPr", &[]);
+            let (show, zero_ascent, zero_descent, zero_width) = match kind {
+                MathBoxKind::Ordinary => (true, false, false, false),
+                MathBoxKind::HorizontalPhantom => (false, true, true, false),
+                MathBoxKind::VerticalPhantom => (false, false, false, true),
+                MathBoxKind::Smash => (true, true, true, false),
+                MathBoxKind::SmashTop => (true, true, false, false),
+                MathBoxKind::SmashBottom => (true, false, true, false),
+            };
+            sub(
+                properties,
+                "m:show",
+                &[("m:val", if show { "1" } else { "0" })],
+            );
+            for (name, enabled) in [
+                ("m:zeroAsc", zero_ascent),
+                ("m:zeroDesc", zero_descent),
+                ("m:zeroWid", zero_width),
+            ] {
+                if enabled {
+                    sub(properties, name, &[("m:val", "1")]);
+                }
+            }
+            phantom.append(fill_row("m:e", body));
+            phantom
         }
         MNode::GroupChr(body, ch, pos) => {
             let mut g = el("m:groupChr", &[]);

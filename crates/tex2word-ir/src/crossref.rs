@@ -259,11 +259,14 @@ fn rewrite_list(
                     // `\\ref` prints the bare equation number, while `\\eqref`
                     // adds parentheses in the backend. Keep that distinction
                     // after resolving the label's target type.
-                    r.ref_kind = if info.kind == "equation" {
-                        "equation_bare".into()
-                    } else {
-                        info.kind.clone()
-                    };
+                    if info.kind == "equation" {
+                        // Keep the public IR compatible with the Python
+                        // implementation. The backend needs one extra bit to
+                        // distinguish `\ref` from `\eqref`; it is carried
+                        // out-of-band on the Ref node and omitted from JSON.
+                        r.equation_bare = true;
+                    }
+                    r.ref_kind = info.kind.clone();
                 }
             }
             Inline::Link(link) => {

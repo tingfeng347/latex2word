@@ -103,6 +103,27 @@ def wait_for_stable_pdf(path, deadline):
     raise TimeoutError("Native WPS PDF did not finish writing before the deadline")
 
 
+def validate_fresh_instance(ui, application):
+    process = ui.get("process", {})
+    cleanup = ui.get("instance_cleanup", {})
+    before = ui.get("preexisting_pids")
+    pid = ui.get("pid")
+    if (ui.get("instance_mode") != "fresh"
+            or type(pid) is not int or pid <= 0
+            or not isinstance(before, list)
+            or any(type(value) is not int or value <= 0 for value in before)
+            or pid in before
+            or process.get("pid") != pid
+            or process.get("bundle") != BUNDLE_ID
+            or process.get("path") != str(application)
+            or process.get("executable") != str(application / "Contents/MacOS/wpsoffice")
+            or type(process.get("launched_at")) not in (float, int)
+            or cleanup.get("pid") != pid
+            or cleanup.get("status") not in {"terminated", "already-exited"}
+            or cleanup.get("exit_observed") is not True):
+        raise ValueError("WPS UI worker did not confirm bound fresh-instance cleanup")
+
+
 @contextmanager
 def desktop_lock():
     import fcntl
@@ -165,6 +186,8 @@ def export(args):
             state_path = working_directory / "ui-state.json"
             request = {"working_copy": str(copy), "application_path": str(application),
                        "state_path": str(state_path), "timeout": max(0.1, deadline - time.monotonic() - 1)}
+            if getattr(args, "fresh_instance", False):
+                request["fresh_instance"] = True
             write_json(request_path, request)
             receipt["stage"] = "native-ui-export"
             worker = Path(__file__).with_name("export_wps_pdf_macos.py")
@@ -184,6 +207,8 @@ def export(args):
                     or ui.get("owned_document_closed") is not True
                     or ui.get("working_copy_cleanup", {}).get("status") != "closed"):
                 raise ValueError("WPS UI worker did not confirm ordinary PDF export and UUID working-copy closure")
+            if request.get("fresh_instance"):
+                validate_fresh_instance(ui, application)
             native_pdf = Path(ui["native_output"])
             if native_pdf.name != copy.with_suffix(".pdf").name:
                 raise ValueError("Native output is not bound to the unique working copy")
@@ -249,6 +274,8 @@ def main():
     parser.add_argument("--timeout", type=float, default=120, help="Total export deadline in seconds (default: 120)")
     parser.add_argument("--report", help="JSON receipt path (default: OUTPUT.pdf.wps.json)")
     parser.add_argument("--application", default="/Applications/wpsoffice.app")
+    parser.add_argument("--fresh-instance", action="store_true",
+                        help="Launch a separate WPS process to load newly installed fonts; close it after export")
     return export(parser.parse_args())
 
 

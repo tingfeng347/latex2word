@@ -84,6 +84,7 @@ fn walk_json(value: &mut Value, path: &str, f: &mut impl FnMut(&mut Value, &str)
 /// Assign source paths before writer scheduling, including nested containers.
 /// A later table/float reorder carries this owner with the actual Figure.
 pub(crate) fn assign_source_owners(document: &mut Document) -> Result<(), String> {
+    let equation_bare = crate::roundtrip::equation_bare_ref_indices(document);
     let mut value = document.to_json();
     walk_json(&mut value, "", &mut |node, path| {
         if node.get("@type").and_then(Value::as_str) != Some("Figure") {
@@ -99,6 +100,7 @@ pub(crate) fn assign_source_owners(document: &mut Document) -> Result<(), String
         }
     });
     *document = Document::from_json(&value).map_err(|e| err(e.to_string()))?;
+    crate::roundtrip::restore_equation_bare_refs(document, &equation_bare)?;
     Ok(())
 }
 
@@ -134,6 +136,7 @@ pub(crate) fn bind_manifest(
     document: &mut Document,
     document_xml: &mut Vec<u8>,
 ) -> Result<Vec<u8>, String> {
+    let equation_bare = crate::roundtrip::equation_bare_ref_indices(document);
     let mut root = fromstring(document_xml).map_err(|e| err(e.to_string()))?;
     let had_assigned_owners = root
         .iter(Some(&qn("w:sdt")))
@@ -227,6 +230,7 @@ pub(crate) fn bind_manifest(
         }
     });
     *document = Document::from_json(&cleaned).map_err(|e| err(e.to_string()))?;
+    crate::roundtrip::restore_equation_bare_refs(document, &equation_bare)?;
     let original = crate::roundtrip::build_manifest(document);
     if bindings.is_empty() {
         if had_assigned_owners {
@@ -575,6 +579,7 @@ pub(crate) fn reconcile(docx: &[u8], document: &mut Document) -> Result<(), Stri
     if replacements.is_empty() {
         return Ok(());
     }
+    let equation_bare = crate::roundtrip::equation_bare_ref_indices(document);
     let mut value = document.to_json();
     let mut applied = BTreeSet::new();
     let mut mismatch = false;
@@ -607,6 +612,7 @@ pub(crate) fn reconcile(docx: &[u8], document: &mut Document) -> Result<(), Stri
         ));
     }
     *document = Document::from_json(&value).map_err(|e| err(e.to_string()))?;
+    crate::roundtrip::restore_equation_bare_refs(document, &equation_bare)?;
     Ok(())
 }
 
@@ -703,6 +709,7 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
         tex2word_latex::write_inline_fragment(&inlines).map_err(|error| err(error.to_string()))
     }
 
+    let equation_bare = crate::roundtrip::equation_bare_ref_indices(document);
     let mut value = document.to_json();
     let mut seen = BTreeSet::new();
     let mut mismatch = false;
@@ -784,6 +791,7 @@ pub(crate) fn recover_unbound_figures(docx: &[u8], document: &mut Document) -> R
         ));
     }
     *document = Document::from_json(&value).map_err(|e| err(e.to_string()))?;
+    crate::roundtrip::restore_equation_bare_refs(document, &equation_bare)?;
     Ok(())
 }
 

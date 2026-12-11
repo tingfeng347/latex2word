@@ -30,6 +30,265 @@ fn edit_math(source: &str, before: &str, after: &str) -> Vec<u8> {
     zip::write(&members)
 }
 
+fn replace_native_math(source: &str, body: &str, keep_manifest: bool) -> Vec<u8> {
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members: Vec<_> = archive
+        .names()
+        .iter()
+        .filter(|name| keep_manifest || **name != "word/tex2word/manifest.json")
+        .map(|name| {
+            let bytes = archive.read(name).unwrap();
+            let bytes = if *name == "word/document.xml" {
+                let xml = String::from_utf8(bytes).unwrap();
+                assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                let end = xml.find("</m:oMath>").unwrap();
+                format!("{}{}{}", &xml[..start], body, &xml[end..]).into_bytes()
+            } else {
+                bytes
+            };
+            (name.to_string(), bytes)
+        })
+        .collect();
+    zip::write(&members)
+}
+
+#[test]
+fn legacy_limit_objects_do_not_rewrite_unedited_source_math() {
+    let source = r"\documentclass{article}\begin{document}\[\lim_{h \to 0} h\]\end{document}";
+    let original = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let expected = roundtrip::to_latex(&original.docx, true).unwrap();
+    // Older converter versions encoded a function name as an n-ary glyph.
+    // A newer writer's corrected shape must not turn that into a source edit.
+    let legacy = replace_native_math(
+        source,
+        r#"<m:nary><m:naryPr><m:chr m:val="lim"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>h→0</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>h</m:t></m:r></m:e></m:nary>"#,
+        true,
+    );
+    assert_eq!(roundtrip::to_latex(&legacy, true).unwrap(), expected);
+}
+
+#[test]
+fn edits_to_legacy_limit_objects_are_still_recovered() {
+    let legacy = replace_native_math(
+        r"\documentclass{article}\begin{document}\[\lim_{h \to 0} h\]\end{document}",
+        r#"<m:nary><m:naryPr><m:chr m:val="lim"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>h→0</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>k</m:t></m:r></m:e></m:nary>"#,
+        true,
+    );
+    let latex = roundtrip::to_latex(&legacy, true).unwrap().unwrap();
+    assert!(latex.contains("}k"), "{latex}");
+    assert!(!latex.contains(r"\lim_{h \to 0} h"), "{latex}");
+}
+
+#[test]
+fn unsupported_native_math_fails_instead_of_disappearing_or_reviving_old_content() {
+    for formula in [
+        "$x+1$",
+        r"\[x+1\]",
+        r"\begin{equation}\label{eq:unknown}x+1\end{equation}",
+    ] {
+        let source = format!(
+            r"\documentclass{{article}}\begin{{document}}Left {formula} right.\end{{document}}"
+        );
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                &source,
+                "<m:unknownContent><m:r><m:t>new</m:t></m:r></m:unknownContent>",
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element")
+                    && error.0.contains("unknownContent"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_arrays_bars_and_operator_boxes_survive_structural_readback() {
+    for (body, expected) in [
+        (
+            "<m:eqArr><m:e><m:r><m:t>y=9</m:t></m:r></m:e><m:e><m:r><m:t>z=8</m:t></m:r></m:e></m:eqArr>",
+            r"\begin{gathered} y=9 \\ z=8 \end{gathered}",
+        ),
+        (
+            r#"<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:bar>"#,
+            r"\underline{y+9}",
+        ),
+        (
+            r#"<m:box><m:boxPr><m:opEmu/></m:boxPr><m:e><m:r><m:t>==</m:t></m:r></m:e></m:box>"#,
+            r"\mathop{==}",
+        ),
+    ] {
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}Before.\begin{equation}\label{eq:containers}x+1\end{equation}After.\end{document}",
+                body,
+                keep_manifest,
+            );
+            let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+            for content in [expected, "Before.", "After.", r"\label{eq:containers}"] {
+                assert!(latex.contains(content), "lost {content}: {latex}");
+            }
+            assert!(!latex.contains("x+1"), "revived old math: {latex}");
+        }
+    }
+}
+
+#[test]
+fn edited_native_prescripts_keep_isotope_numbers_and_compile_dependencies() {
+    for keep_manifest in [true, false] {
+        let edited = replace_native_math(
+            r"\documentclass{article}\begin{document}Before $x+1$ after.\end{document}",
+            "<m:sPre><m:sub><m:r><m:t>6</m:t></m:r></m:sub><m:sup><m:r><m:t>14</m:t></m:r></m:sup><m:e><m:r><m:t>C</m:t></m:r></m:e></m:sPre>",
+            keep_manifest,
+        );
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [
+            r"\prescript{14}{6}{C}",
+            r"\usepackage{mathtools}",
+            "Before",
+            "after.",
+        ] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "revived stale source: {latex}");
+    }
+}
+
+#[test]
+fn edited_native_stacks_keep_their_content_and_rule_in_both_readback_paths() {
+    for keep_manifest in [true, false] {
+        let edited = replace_native_math(
+            r"\documentclass{article}\begin{document}Before $x+1$ after.\end{document}",
+            r#"<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n+9</m:t></m:r></m:num><m:den><m:r><m:t>k+8</m:t></m:r></m:den></m:f>"#,
+            keep_manifest,
+        );
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [
+            r"\genfrac{}{}{0pt}{}{n+9}{k+8}",
+            r"\usepackage{amsmath}",
+            "Before",
+            "after.",
+        ] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "revived stale source: {latex}");
+        let converted = convert_source(&latex, ".", &ConvertOptions::default()).unwrap();
+        let archive = Archive::new(&converted.docx).unwrap();
+        let xml = String::from_utf8(archive.read("word/document.xml").unwrap()).unwrap();
+        assert!(xml.contains(r#"<m:type m:val="noBar"/>"#), "{xml}");
+        assert_eq!(converted.report.math_omml, 1);
+    }
+}
+
+#[test]
+fn unrepresented_native_fraction_types_cannot_revive_manifest_math() {
+    for kind in ["lin", "skw", "invalid"] {
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}$x+1$\end{document}",
+                &format!(
+                    r#"<m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num><m:r><m:t>9</m:t></m:r></m:num><m:den><m:r><m:t>8</m:t></m:r></m:den></m:f>"#
+                ),
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element"),
+                "{error}"
+            );
+            assert!(error.0.contains(kind), "{error}");
+        }
+    }
+}
+
+#[test]
+fn native_phantom_visibility_and_extent_edits_survive_manifest_reconciliation() {
+    for (properties, expected) in [
+        ("", r"\mathord{y+9}"),
+        ("<m:zeroAsc/>", r"\smash[t]{y+9}"),
+        ("<m:zeroDesc/>", r"\smash[b]{y+9}"),
+        (
+            r#"<m:show m:val="false"/><m:zeroAsc/><m:zeroDesc/>"#,
+            r"\hphantom{y+9}",
+        ),
+        (r#"<m:show m:val="0"/><m:zeroWid/>"#, r"\vphantom{y+9}"),
+    ] {
+        let body = format!("<m:phant><m:phantPr>{properties}</m:phantPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:phant>");
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}Before.\[\phantom{x+1}\]After.\end{document}",
+                &body,
+                keep_manifest,
+            );
+            let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+            for content in [expected, "Before.", "After."] {
+                assert!(latex.contains(content), "lost {content}: {latex}");
+            }
+            assert!(!latex.contains("x+1"), "revived stale math: {latex}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_phantom_layout_cannot_revive_manifest_math() {
+    for properties in ["<m:transp/>", "<m:zeroWid/>"] {
+        let body = format!("<m:phant><m:phantPr>{properties}</m:phantPr><m:e><m:r><m:t>y+9</m:t></m:r></m:e></m:phant>");
+        for keep_manifest in [true, false] {
+            let edited = replace_native_math(
+                r"\documentclass{article}\begin{document}$x+1$\end{document}",
+                &body,
+                keep_manifest,
+            );
+            let error = roundtrip::to_latex(&edited, true).unwrap_err();
+            assert!(
+                error.0.contains("unsupported native math element"),
+                "{error}"
+            );
+            assert!(error.0.contains("phant"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn dimension_restricted_math_boxes_use_native_objects_without_fallback() {
+    let source = r"\documentclass{article}\usepackage{amsmath}\begin{document}$\hphantom{x}$ $\vphantom{y}$ $\smash[t]{z}$ $\smash[b]{w}$\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    assert_eq!(converted.report.math_omml, 4);
+    assert_eq!(converted.report.math_raw, 0);
+    assert_eq!(converted.report.math_image, 0);
+    assert!(
+        converted.report.warnings().is_empty(),
+        "{:?}",
+        converted.report.warnings()
+    );
+    assert!(tex2word_validate::validate_docx(&converted.docx)
+        .unwrap()
+        .is_empty());
+    let archive = Archive::new(&converted.docx).unwrap();
+    let members = archive
+        .names()
+        .iter()
+        .filter(|name| **name != "word/tex2word/manifest.json")
+        .map(|name| (name.to_string(), archive.read(name).unwrap()))
+        .collect::<Vec<_>>();
+    let latex = roundtrip::to_latex(&zip::write(&members), true)
+        .unwrap()
+        .unwrap();
+    for expected in [
+        r"\hphantom{x}",
+        r"\vphantom{y}",
+        r"\smash[t]{z}",
+        r"\smash[b]{w}",
+    ] {
+        assert!(latex.contains(expected), "lost {expected}: {latex}");
+    }
+}
+
 #[test]
 fn inline_native_math_edit_is_not_revived_from_the_manifest() {
     let edited = edit_math(
@@ -44,6 +303,124 @@ fn inline_native_math_edit_is_not_revived_from_the_manifest() {
         .unwrap()
         .unwrap()
         .contains("x+1"));
+}
+
+#[test]
+fn native_function_edits_survive_with_and_without_the_manifest() {
+    // A standards-shaped OOXML edit exercises the structural reader and the
+    // manifest reconciliation path. It is not evidence of a GUI save.
+    let source = r"\documentclass{article}\begin{document}Left $x+1$ right.\end{document}";
+    let converted = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&converted.docx).unwrap();
+    for keep_manifest in [true, false] {
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .filter(|name| keep_manifest || **name != "word/tex2word/manifest.json")
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                    let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                    let end = xml.find("</m:oMath>").unwrap();
+                    let function = r#"<m:func><m:funcPr/><m:fName><m:r><m:rPr><m:nor/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x+7</m:t></m:r></m:e></m:func>"#;
+                    format!("{}{}{}", &xml[..start], function, &xml[end..]).into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let edited = zip::write(&members);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in [r"\sin x+7", "Left", "right."] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        assert!(!latex.contains("x+1"), "stale math revived: {latex}");
+    }
+}
+
+#[test]
+fn editor_explicit_roman_default_does_not_change_math_spelling() {
+    let edited = edit_math(
+        r"\documentclass{article}\begin{document}Left $\symup{x}$ right.\end{document}",
+        r#"<m:sty m:val="p"/>"#,
+        r#"<m:scr m:val="roman"/><m:sty m:val="p"/>"#,
+    );
+    assert_eq!(
+        roundtrip::to_latex(&edited, true).unwrap(),
+        roundtrip::to_latex(&edited, false).unwrap(),
+        "explicit default style is not a native formula edit"
+    );
+}
+
+#[test]
+fn native_normal_text_and_root_visibility_edits_are_applied() {
+    for (source, before, after, expected, stale) in [
+        (
+            r"\documentclass{article}\begin{document}Left $\mathrm{ab}$ right.\end{document}",
+            "<m:nor/>",
+            r#"<m:nor m:val="false"/>"#,
+            "$ab$",
+            r"\mathrm{ab}",
+        ),
+        (
+            r"\documentclass{article}\begin{document}Left $\sqrt[3]{x}$ right.\end{document}",
+            "<m:rad>",
+            r#"<m:rad><m:radPr><m:degHide m:val="true"/></m:radPr>"#,
+            r"\sqrt{x}",
+            r"\sqrt[3]{x}",
+        ),
+    ] {
+        let edited = edit_math(source, before, after);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        assert!(latex.contains(expected), "lost {expected}: {latex}");
+        assert!(!latex.contains(stale), "revived {stale}: {latex}");
+    }
+}
+
+#[test]
+fn every_active_formula_fragment_in_a_display_is_recovered() {
+    for equation in [
+        r"\[y=2\]",
+        r"\begin{equation}\label{eq:fragments}y=2\end{equation}",
+    ] {
+        let source = format!(
+            r"\documentclass{{article}}\begin{{document}}Before.{equation}After.\end{{document}}"
+        );
+        let converted = convert_source(&source, ".", &ConvertOptions::default()).unwrap();
+        let archive = Archive::new(&converted.docx).unwrap();
+        let members: Vec<_> = archive
+            .names()
+            .iter()
+            .map(|name| {
+                let bytes = archive.read(name).unwrap();
+                let bytes = if *name == "word/document.xml" {
+                    let xml = String::from_utf8(bytes).unwrap();
+                    assert_eq!(xml.matches("<m:oMath>").count(), 1);
+                    let start = xml.find("<m:oMath>").unwrap() + "<m:oMath>".len();
+                    let end = xml.find("</m:oMath>").unwrap();
+                    let fragments = r#"<m:r><m:t>y=9</m:t></m:r></m:oMath><w:del w:id="900"><m:oMath><m:r><m:t>STALE</m:t></m:r></m:oMath></w:del><w:ins w:id="901"><m:oMath><m:r><m:t>+z=8</m:t></m:r></m:oMath></w:ins><m:oMath><m:r><m:t>+t=7</m:t></m:r>"#;
+                    format!("{}{}{}", &xml[..start], fragments, &xml[end..]).into_bytes()
+                } else {
+                    bytes
+                };
+                (name.to_string(), bytes)
+            })
+            .collect();
+        let edited = zip::write(&members);
+        let latex = roundtrip::to_latex(&edited, true).unwrap().unwrap();
+        for expected in ["y=9", "+z=8", "+t=7", "Before.", "After."] {
+            assert!(latex.contains(expected), "lost {expected}: {latex}");
+        }
+        for stale in ["y=2", "STALE"] {
+            assert!(!latex.contains(stale), "revived {stale}: {latex}");
+        }
+        if equation.contains("label") {
+            assert!(latex.contains(r"\label{eq:fragments}"), "{latex}");
+        }
+    }
 }
 
 #[test]

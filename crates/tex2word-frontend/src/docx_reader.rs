@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use tex2word_ir::json::{self, Value};
 use tex2word_ir::re::Regex;
 use tex2word_ir::{pystr, *};
-use tex2word_math::omml_reader::{localname, omath_to_latex};
+use tex2word_math::omml_reader::{localname, omath_to_latex, UNSUPPORTED_ELEMENT_ERROR_PREFIX};
 use tex2word_ooxml::column_state::{COLUMN_CHANGE_SDT_PREFIX, INITIAL_COLUMNS_SDT_PREFIX};
 use tex2word_ooxml::parse::fromstring;
 use tex2word_ooxml::symbol_font::{is_symbol_glyph, SYMBOL_FONT};
@@ -112,6 +112,11 @@ impl fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 impl ReadError {
+    /// Unsupported native math must not disappear or fall back to old source.
+    pub fn is_native_math_error(&self) -> bool {
+        self.type_name == "NativeMathError"
+    }
+
     /// A native figure owner or edit that cannot safely be replaced by its manifest.
     pub fn is_native_figure_error(&self) -> bool {
         self.type_name == "NativeFigureError"
@@ -190,7 +195,16 @@ fn local(e: &Element) -> R<&str> {
 }
 
 fn omath(e: &Element) -> R<String> {
-    omath_to_latex(e).map_err(value_error)
+    omath_to_latex(e).map_err(|message| {
+        if message.starts_with(UNSUPPORTED_ELEMENT_ERROR_PREFIX) {
+            ReadError {
+                type_name: "NativeMathError".into(),
+                message,
+            }
+        } else {
+            value_error(message)
+        }
+    })
 }
 
 /// Python `int(s)`.
@@ -1957,11 +1971,10 @@ impl Reader {
     }
 
     fn math_block(&self, p: &Element) -> R<Block> {
-        let latex =
-            match active_find(p, &m("oMathPara")).and_then(|para| active_find(para, &m("oMath"))) {
-                Some(o) => omath(o)?,
-                None => String::new(),
-            };
+        let latex = match active_find(p, &m("oMathPara")) {
+            Some(para) => active_math_latex(para)?.unwrap_or_default(),
+            None => String::new(),
+        };
         Ok(Block::MathBlock(MathBlock {
             latex,
             numbered: false,
@@ -1972,14 +1985,14 @@ impl Reader {
     }
 
     fn numbered_equation(&self, p: &Element) -> R<Option<Block>> {
-        let Some(o) = active_find(p, &m("oMath")) else {
-            return Ok(None);
-        };
         if !instr_text(p).contains("SEQ Equation") {
             return Ok(None);
         }
+        let Some(latex) = active_math_latex(p)? else {
+            return Ok(None);
+        };
         Ok(Some(Block::MathBlock(MathBlock {
-            latex: omath(o)?,
+            latex,
             numbered: true,
             env: "equation".into(),
             label: self.bookmark(p),
@@ -3899,6 +3912,29 @@ fn active_find<'a>(node: &'a Element, target: &str) -> Option<&'a Element> {
         .find_map(|child| active_find(child, target))
 }
 
+/// A display paragraph may contain several OfficeMath objects after editing.
+/// Recover all active fragments in order, stopping at each math root so that
+/// nested objects are not counted again. A space keeps TeX control words in
+/// adjacent fragments separate without altering text inside either fragment.
+fn active_math_latex(node: &Element) -> R<Option<String>> {
+    if ["del", "moveFrom", "drawing", "pict", "object"]
+        .iter()
+        .any(|name| node.is(&w(name)))
+    {
+        return Ok(None);
+    }
+    if node.is(&m("oMath")) {
+        return omath(node).map(Some);
+    }
+    let mut fragments = Vec::new();
+    for child in &node.children {
+        if let Some(latex) = active_math_latex(child)? {
+            fragments.push(latex);
+        }
+    }
+    Ok((!fragments.is_empty()).then(|| fragments.join(" ")))
+}
+
 fn toc_block(p: &Element) -> Option<Block> {
     let instr = instr_text(p);
     if !pystr::split_ws(&instr).contains(&"TOC") {
@@ -3935,6 +3971,15 @@ fn styled_inline(r: &Element, mut node: Inline) -> R<Inline> {
                 kind: kind.into(),
             });
         }
+    }
+    if rpr
+        .find(&w("i"))
+        .is_some_and(|value| !toggle_on(Some(value)))
+    {
+        node = Inline::Emphasis(Emphasis {
+            inlines: vec![node],
+            kind: "upright".into(),
+        });
     }
     if rpr.find(&w("rStyle")).and_then(wval) == Some("SourceCodeChar")
         || rpr

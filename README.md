@@ -246,6 +246,9 @@ round-trip extensions. Its strict baseline is not currently green; the
 coverage figures below describe the recorded corpus, not current pass counts.
 See [development status](docs/development-status.md) for the latest local
 validation, known failures, and the boundary of the WPS evidence.
+The Rust-specific [emphasis scope repair](docs/typography-emphasis.md) also
+preserves nested upright runs; it does not establish font-family matching
+or whole-document visual acceptance.
 
 The `tex2word-goldens` crate checks a maintained regression baseline derived
 from the Python reference (CPython 3.12, pylatexenc 2.11, lxml 6 / libxml2 2.14,

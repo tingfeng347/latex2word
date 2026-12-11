@@ -71,6 +71,7 @@ fn emph_cmd(kind: &str) -> &'static str {
     match kind {
         "bold" => "textbf",
         "italic" => "emph",
+        "upright" => "textup",
         "underline" => "underline",
         "typewriter" => "texttt",
         "smallcaps" => "textsc",
@@ -213,6 +214,7 @@ pub struct LatexWriter {
     columns: i64,
     source_chapter: bool,
     source_toc: bool,
+    italic: bool,
 }
 
 enum ClassSignatureToken {
@@ -223,6 +225,29 @@ enum ClassSignatureToken {
 impl LatexWriter {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// IR shapes are absolute. Keep nested explicit italics from becoming
+    /// a second \emph, which would switch them back to upright in LaTeX.
+    fn emphasis_content<T>(
+        &mut self,
+        emphasis: &Emphasis,
+        render: impl FnOnce(&mut Self, &[Inline]) -> R<T>,
+    ) -> R<(&'static str, T)> {
+        let previous = self.italic;
+        let command = if emphasis.kind == "italic" && previous {
+            "textit"
+        } else {
+            emph_cmd(&emphasis.kind)
+        };
+        match emphasis.kind.as_str() {
+            "italic" => self.italic = true,
+            "upright" => self.italic = false,
+            _ => {}
+        }
+        let result = render(self, &emphasis.inlines);
+        self.italic = previous;
+        result.map(|content| (command, content))
     }
 
     /// Serialize a document.
@@ -338,6 +363,17 @@ impl LatexWriter {
         if let Some(a) = truthy(&doc.meta.abstract_) {
             scan(a, &mut feat);
         }
+        for inlines in doc
+            .meta
+            .title
+            .iter()
+            .chain(doc.meta.authors.iter())
+            .chain(doc.meta.date.iter())
+            .chain(doc.meta.affiliations.iter())
+            .chain(doc.meta.keywords.iter())
+        {
+            scan_inlines(inlines, &mut feat);
+        }
         let cls = if self.book { "report" } else { "article" };
         let column_option = if doc.meta.columns == 2 {
             "[twocolumn]"
@@ -390,6 +426,7 @@ impl LatexWriter {
             feat.math,
             &["\\usepackage{amsmath}", "\\usepackage{amssymb}"],
         );
+        add(feat.mathtools, &["\\usepackage{mathtools}"]);
         add(feat.graphics, &["\\usepackage{graphicx}"]);
         add(feat.tikz, &["\\usepackage{tikz}"]);
         add(
@@ -1082,11 +1119,11 @@ impl LatexWriter {
                     font.half_points as f64 / 2.0,
                     self.backmatter_inlines(&font.inlines)?
                 ),
-                Inline::Emphasis(emphasis) => format!(
-                    "\\{}{{{}}}",
-                    emph_cmd(&emphasis.kind),
-                    self.backmatter_inlines(&emphasis.inlines)?
-                ),
+                Inline::Emphasis(emphasis) => {
+                    let (command, content) =
+                        self.emphasis_content(emphasis, Self::backmatter_inlines)?;
+                    format!("\\{command}{{{content}}}")
+                }
                 Inline::Colored(color) => {
                     let mut inner = self.backmatter_inlines(&color.inlines)?;
                     if let Some(foreground) = &color.fg {
@@ -1441,14 +1478,16 @@ impl LatexWriter {
                 continue;
             }
             let (mut nested, prefix, suffix) = match inline {
-                Inline::Emphasis(emphasis) => (
-                    self.class_signature_tokens(
-                        &emphasis.inlines,
-                        underline || emphasis.kind == "underline",
-                    )?,
-                    format!("\\{}{{", emph_cmd(&emphasis.kind)),
-                    "}".to_string(),
-                ),
+                Inline::Emphasis(emphasis) => {
+                    let (command, content) =
+                        self.emphasis_content(emphasis, |writer, inlines| {
+                            writer.class_signature_tokens(
+                                inlines,
+                                underline || emphasis.kind == "underline",
+                            )
+                        })?;
+                    (content, format!("\\{command}{{"), "}".to_string())
+                }
                 Inline::FontSize(font) => (
                     self.class_signature_tokens(&font.inlines, underline)?,
                     format!(
@@ -1506,7 +1545,8 @@ impl LatexWriter {
         Ok(match node {
             Inline::Text(t) => latex_escape(&t.value),
             Inline::Emphasis(e) => {
-                format!("\\{}{{{}}}", emph_cmd(&e.kind), self.inlines(&e.inlines)?)
+                let (command, content) = self.emphasis_content(e, Self::inlines)?;
+                format!("\\{command}{{{content}}}")
             }
             Inline::Math(m) => format!("${}$", m.latex),
             Inline::Ref(r) => ref_latex(r),
@@ -1596,7 +1636,7 @@ fn ref_latex(node: &Ref) -> String {
     match (node.style.as_str(), node.ref_kind.as_str()) {
         ("abbrev", _) => format!("\\cref{{{}}}", node.key),
         ("full", _) => format!("\\Cref{{{}}}", node.key),
-        (_, "equation") => format!("\\eqref{{{}}}", node.key),
+        (_, "equation") if !node.equation_bare => format!("\\eqref{{{}}}", node.key),
         (_, "page") => format!("\\pageref{{{}}}", node.key),
         _ => format!("\\ref{{{}}}", node.key),
     }
@@ -1627,6 +1667,7 @@ struct Features {
     abstract_section: bool,
     layout_region: bool,
     math: bool,
+    mathtools: bool,
     graphics: bool,
     tikz: bool,
     subfig: bool,
@@ -1672,7 +1713,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
                 }
                 scan(&section.blocks, feat);
             }
-            Block::MathBlock(_) => feat.math = true,
+            Block::MathBlock(math) => scan_math(&math.latex, feat),
             Block::EquationGroup(group) => {
                 feat.math = true;
                 scan(&group.blocks, feat);
@@ -1684,6 +1725,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
             Block::Figure(f) => {
                 feat.graphics = true;
                 feat.tikz |= f.source.contains("\\begin{tikzpicture}");
+                scan(&f.blocks, feat);
                 if let Some(caption) = &f.caption {
                     scan_inlines(caption, feat);
                 }
@@ -1701,18 +1743,41 @@ fn scan(blocks: &[Block], feat: &mut Features) {
                 if t.rows.iter().any(|r| r.cells.iter().any(|c| c.rowspan > 1)) {
                     feat.multirow = true;
                 }
-                // the reference scans the cells' *blocks* as inlines, which
-                // matches nothing
+                if let Some(caption) = &t.caption {
+                    scan_inlines(caption, feat);
+                }
+                for cell in t.rows.iter().flat_map(|row| &row.cells) {
+                    scan(&cell.blocks, feat);
+                }
             }
-            Block::Algorithm(_) => feat.algorithm = true,
+            Block::Algorithm(algorithm) => {
+                feat.algorithm = true;
+                for line in &algorithm.lines {
+                    scan_inlines(&line.inlines, feat);
+                }
+                if let Some(caption) = &algorithm.caption {
+                    scan_inlines(caption, feat);
+                }
+            }
             Block::Theorem(t) => {
                 feat.theorem_kinds
                     .insert(theorem_env(&t.kind), t.kind.clone());
+                if let Some(title) = &t.title {
+                    scan_inlines(title, feat);
+                }
                 scan(&t.blocks, feat);
             }
-            Block::Quote(q) => scan(&q.blocks, feat),
+            Block::Quote(q) => {
+                if let Some(title) = &q.title {
+                    scan_inlines(title, feat);
+                }
+                scan(&q.blocks, feat);
+            }
             Block::ItemList(l) => {
                 for item in &l.items {
+                    if let Some(term) = &item.term {
+                        scan_inlines(term, feat);
+                    }
                     scan(&item.blocks, feat);
                 }
             }
@@ -1727,7 +1792,7 @@ fn scan(blocks: &[Block], feat: &mut Features) {
 fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
     for node in inlines {
         match node {
-            Inline::Math(_) => feat.math = true,
+            Inline::Math(math) => scan_math(&math.latex, feat),
             Inline::Link(link) => {
                 feat.links = true;
                 scan_inlines(&link.inlines, feat);
@@ -1742,13 +1807,23 @@ fn scan_inlines(inlines: &[Inline], feat: &mut Features) {
             Inline::Image(_) => feat.graphics = true,
             Inline::IndexEntry(_) => feat.index = true,
             Inline::Emphasis(e) => scan_inlines(&e.inlines, feat),
-            Inline::Footnote(f) => scan_inlines(&f.inlines, feat),
+            Inline::Footnote(f) => {
+                scan_inlines(&f.inlines, feat);
+                scan(&f.blocks, feat);
+            }
             Inline::Endnote(e) => scan_inlines(&e.inlines, feat),
             Inline::Colored(c) => scan_inlines(&c.inlines, feat),
             Inline::FontSize(f) => scan_inlines(&f.inlines, feat),
             _ => {}
         }
     }
+}
+
+fn scan_math(latex: &str, feat: &mut Features) {
+    feat.math = true;
+    feat.mathtools |= latex.match_indices("\\prescript").any(|(index, command)| {
+        !latex[index + command.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+    });
 }
 
 /// Serialize an IR document to LaTeX.

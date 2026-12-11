@@ -1,7 +1,7 @@
 """Fail-closed recognition of a native WPS quality control by exact RGB pixels.
 
 The template is an observed complete control with a reviewed visible label,
-bound to one WPS release, theme and pixel scale. Other appearances fail; an
+bound to one WPS release and pixel scale, with audited light/dark captures. Other appearances fail; an
 AXTitle, click outcome, OCR substring or similarity score never certifies it.
 """
 from __future__ import annotations
@@ -24,17 +24,23 @@ ASSETS = Path(__file__).with_name("assets") / "wps-quality"
 def exact_high_quality(path, version):
     if version != "12.1.29697":
         raise ValueError("Cannot verify selected high quality for this WPS version")
-    metadata = json.loads((ASSETS / "high-12.1.29697-dark-2x.json").read_text())
-    template = ASSETS / metadata["template"]
-    if hashlib.sha256(template.read_bytes()).hexdigest() != metadata["template_sha256"]:
-        raise ValueError("WPS selected-quality template integrity check failed")
-    with Image.open(template) as expected, Image.open(path) as actual:
-        if (actual.size != expected.size or actual.mode != expected.mode
-                or actual.convert("RGB").tobytes() != expected.convert("RGB").tobytes()):
-            raise ValueError("Cannot verify selected high quality: native control pixels differ")
-    return {"attribute": "native-control-exact-rgb", "value": HIGH,
-            "application_version": version, "template_sha256": metadata["template_sha256"],
-            "pixel_comparison": "exact", "size_px": metadata["size_px"]}
+    templates = []
+    for theme in ("dark", "light"):
+        metadata = json.loads((ASSETS / f"high-12.1.29697-{theme}-2x.json").read_text())
+        template = ASSETS / metadata["template"]
+        if hashlib.sha256(template.read_bytes()).hexdigest() != metadata["template_sha256"]:
+            raise ValueError("WPS selected-quality template integrity check failed")
+        templates.append((theme, metadata, template))
+    with Image.open(path) as actual:
+        for theme, metadata, template in templates:
+            with Image.open(template) as expected:
+                if (actual.size == expected.size and actual.mode == expected.mode
+                        and actual.convert("RGB").tobytes() == expected.convert("RGB").tobytes()):
+                    return {"attribute": "native-control-exact-rgb", "value": HIGH,
+                            "application_version": version, "theme": theme,
+                            "template_sha256": metadata["template_sha256"],
+                            "pixel_comparison": "exact", "size_px": metadata["size_px"]}
+    raise ValueError("Cannot verify selected high quality: native control pixels differ")
 
 
 def frame(node):

@@ -578,48 +578,55 @@ fn set_leading(ppr: &mut Element, size: Size) {
     spacing.set(&w("lineRule"), "atLeast");
 }
 
-/// Source-generated captions use upright text. Apply this bundled default
-/// only when a native caption actually uses it; callers retain reference-doc
+/// Source-generated captions and quotations use upright text. Apply each
+/// bundled default only when its native style is used; callers retain reference-doc
 /// ownership and apply any source-resolved role overrides afterwards.
-pub(crate) fn apply_used_caption_default(styles: &[u8], document: &[u8]) -> Vec<u8> {
-    if !document
-        .windows(b"Caption".len())
-        .any(|text| text == b"Caption")
+pub(crate) fn apply_used_upright_defaults(styles: &[u8], document: &[u8]) -> Vec<u8> {
+    let upright_styles = ["Caption", "Quote"];
+    if !upright_styles
+        .iter()
+        .any(|id| document.windows(id.len()).any(|text| text == id.as_bytes()))
     {
         return styles.to_vec();
     }
     let Ok(document) = fromstring(document) else {
         return styles.to_vec();
     };
-    if !document
-        .iter(Some(&w("pStyle")))
-        .iter()
-        .any(|style| style.get(&w("val")) == Some("Caption"))
-    {
+    let used: Vec<_> = upright_styles
+        .into_iter()
+        .filter(|id| {
+            document
+                .iter(Some(&w("pStyle")))
+                .iter()
+                .any(|style| style.get(&w("val")) == Some(*id))
+        })
+        .collect();
+    if used.is_empty() {
         return styles.to_vec();
     }
     let Ok(mut root) = fromstring(styles) else {
         return styles.to_vec();
     };
-    let Some(style) = root
-        .children
-        .iter_mut()
-        .find(|style| style.get(&w("styleId")) == Some("Caption"))
-    else {
-        return styles.to_vec();
-    };
-    let Some(properties) = style.find_mut(&w("rPr")) else {
-        return styles.to_vec();
-    };
-    if !properties
-        .children
-        .iter()
-        .any(|property| property.is(&w("i")))
-    {
-        return styles.to_vec();
+    let mut changed = false;
+    for id in used {
+        let Some(style) = root
+            .children
+            .iter_mut()
+            .find(|style| style.get(&w("styleId")) == Some(id))
+        else {
+            continue;
+        };
+        if let Some(properties) = style.find_mut(&w("rPr")) {
+            let before = properties.children.len();
+            properties.children.retain(|property| !property.is(&w("i")));
+            changed |= properties.children.len() != before;
+        }
     }
-    properties.children.retain(|property| !property.is(&w("i")));
-    serialize(&root).unwrap_or_else(|_| styles.to_vec())
+    if changed {
+        serialize(&root).unwrap_or_else(|_| styles.to_vec())
+    } else {
+        styles.to_vec()
+    }
 }
 
 /// The standard article class has fixed maketitle and caption skips. Apply

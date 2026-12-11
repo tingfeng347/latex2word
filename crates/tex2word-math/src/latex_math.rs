@@ -143,6 +143,18 @@ pub struct Nary {
     pub limloc: String,
 }
 
+/// Ordinary math boxes whose width, ascent or descent differs from their
+/// contents. Each kind has a native OMML phantom and a LaTeX equivalent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathBoxKind {
+    Ordinary,
+    HorizontalPhantom,
+    VerticalPhantom,
+    Smash,
+    SmashTop,
+    SmashBottom,
+}
+
 /// The math AST.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MNode {
@@ -150,6 +162,10 @@ pub enum MNode {
     Row(Row),
     Group(Row),
     Frac(Row, Row),
+    /// A stacked numerator and denominator without a fraction rule (m:f/noBar).
+    NoBarFrac(Row, Row),
+    /// Native function application: (function name, argument).
+    Function(Row, Row),
     Sup(Box<MNode>, Box<MNode>),
     Sub(Box<MNode>, Box<MNode>),
     SubSup(Box<MNode>, Box<MNode>, Box<MNode>),
@@ -159,6 +175,8 @@ pub enum MNode {
     Nary(Nary),
     /// (base, accent char)
     Accent(Row, String),
+    /// An overbar (`true`) or underbar (`false`).
+    Bar(Row, bool),
     /// (open, close, body)
     Fenced(String, String, Row),
     /// function/operator with a lower limit, e.g. lim_{x\to0}
@@ -169,12 +187,18 @@ pub enum MNode {
     SPre(Box<MNode>, Option<Box<MNode>>, Option<Box<MNode>>),
     /// a boxed expression (m:borderBox)
     BorderBox(Row),
+    /// An operator emulator, grouped without a visible border (m:box).
+    Operator(Row),
     /// Invisible content retaining its width and vertical extent (m:phant).
     Phantom(Row),
+    /// Visible or dimension-restricted math boxes (m:phant).
+    MathBox(Row, MathBoxKind),
     /// an over/under brace group: (body, char, pos "top"/"bot")
     GroupChr(Row, String, String),
     /// rows of cells; `aligned` renders column-justified
     Matrix(Vec<Vec<Row>>, bool),
+    /// Native equation-array rows, split at their alignment points.
+    EquationArray(Vec<Vec<Row>>),
 }
 
 /// Functions whose subscript is rendered as an underscript limit.
@@ -792,6 +816,12 @@ impl Parser {
     }
 
     fn parse_command(&mut self, name: &str) -> R<MNode> {
+        if name == "underline" {
+            return Ok(MNode::Bar(self.parse_group()?, false));
+        }
+        if name == "mathop" {
+            return Ok(MNode::Operator(self.parse_group()?));
+        }
         if let Some(acc) = S::get(S::ACCENTS, name) {
             return Ok(MNode::Accent(self.parse_group()?, acc.into()));
         }
@@ -817,7 +847,7 @@ impl Parser {
         if matches!(name, "binom" | "dbinom" | "tbinom") {
             let a = self.parse_group()?;
             let b = self.parse_group()?;
-            let inner = MNode::Matrix(vec![vec![a], vec![b]], false);
+            let inner = MNode::NoBarFrac(a, b);
             return Ok(MNode::Fenced("(".into(), ")".into(), Row(vec![inner])));
         }
         if name == "sqrt" {
@@ -903,20 +933,40 @@ impl Parser {
         if name == "phantom" {
             return Ok(MNode::Phantom(self.parse_group()?));
         }
+        if matches!(name, "hphantom" | "vphantom" | "mathord") {
+            let kind = match name {
+                "hphantom" => MathBoxKind::HorizontalPhantom,
+                "vphantom" => MathBoxKind::VerticalPhantom,
+                _ => MathBoxKind::Ordinary,
+            };
+            return Ok(MNode::MathBox(self.parse_group()?, kind));
+        }
         if name == "genfrac" {
             let open = row_text(&self.parse_group()?);
             let close = row_text(&self.parse_group()?);
-            self.parse_group()?; // rule thickness
+            let rule = row_text(&self.parse_group()?);
             self.parse_group()?; // math style
-            let frac = MNode::Frac(self.parse_group()?, self.parse_group()?);
+            let numerator = self.parse_group()?;
+            let denominator = self.parse_group()?;
+            let rule = pystr::strip(&rule);
+            let frac = if rule.is_empty() {
+                MNode::Frac(numerator, denominator)
+            } else if zero_dimension(rule) {
+                MNode::NoBarFrac(numerator, denominator)
+            } else {
+                return Err(MathError::unsupported(
+                    "\\genfrac",
+                    "nonzero or unrecognized rule thickness",
+                ));
+            };
             if open.is_empty() && close.is_empty() {
                 return Ok(frac);
             }
             return Ok(MNode::Fenced(open, close, Row(vec![frac])));
         }
         if name == "prescript" {
-            let sub = flatten(self.parse_group()?);
             let sup = flatten(self.parse_group()?);
+            let sub = flatten(self.parse_group()?);
             let base = flatten(self.parse_group()?);
             return Ok(MNode::SPre(
                 Box::new(base),
@@ -951,10 +1001,17 @@ impl Parser {
             return Ok(MNode::Fenced("(".into(), ")".into(), self.parse_group()?));
         }
         if name == "smash" {
-            if self.peek() == Tok::Char('[') {
-                self.parse_optional()?; // [t]/[b]/[tb]: vertical extent only
-            }
-            return Ok(MNode::Group(self.parse_group()?));
+            let kind = if self.peek() == Tok::Char('[') {
+                match row_text(&self.parse_optional()?).as_str() {
+                    "t" => MathBoxKind::SmashTop,
+                    "b" => MathBoxKind::SmashBottom,
+                    "tb" => MathBoxKind::Smash,
+                    option => return Err(MathError::unsupported("smash option", option)),
+                }
+            } else {
+                MathBoxKind::Smash
+            };
+            return Ok(MNode::MathBox(self.parse_group()?, kind));
         }
         if name == "idotsint" {
             return Ok(MNode::Row(Row(vec![
@@ -982,10 +1039,7 @@ impl Parser {
             text_hyphens(&mut row.0);
             return Ok(styled(row, true, name == "textbf", None));
         }
-        if matches!(
-            name,
-            "mathrm" | "operatorname" | "operatorname*" | "mathsf" | "mathtt"
-        ) {
+        if matches!(name, "mathrm" | "operatorname" | "operatorname*") {
             return Ok(styled(self.parse_group()?, true, false, None));
         }
         if matches!(name, "textit" | "textsl" | "emph") {
@@ -1005,6 +1059,11 @@ impl Parser {
         // Generic alphabets use explicit project context, or unicode-math's
         // TeX defaults. Explicit up/it variants are context-independent.
         let symbol_style = match name {
+            // These alphabets select a native math script, not normal text.
+            // Use the same structural traversal as explicit symbol styles
+            // so subscripts/fractions inherit it and inner alphabets win.
+            "mathsf" => Some((MathStyle::Plain, Some("sans-serif"), false)),
+            "mathtt" => Some((MathStyle::Plain, Some("monospace"), false)),
             "symup" => Some((MathStyle::Plain, None, false)),
             "symit" => Some((MathStyle::Italic, None, false)),
             "symbf" => Some((
@@ -1036,7 +1095,11 @@ impl Parser {
             for item in &mut row.0 {
                 apply_symbol_style(item, style, script, tex_bold);
             }
-            return Ok(MNode::Group(merge_lits(row)));
+            // Only join the letters this alphabet styled. Combining untouched
+            // operators with function names would turn `+\sin` into prose.
+            return Ok(MNode::Group(merge_lits(row, |lit| {
+                lit.math_style.is_some()
+            })));
         }
         if name == "mathbb" {
             return Ok(styled(
@@ -1067,14 +1130,7 @@ impl Parser {
         }
         if matches!(
             name,
-            "mathbin"
-                | "mathrel"
-                | "mathop"
-                | "mathord"
-                | "mathopen"
-                | "mathclose"
-                | "mathpunct"
-                | "mathinner"
+            "mathbin" | "mathrel" | "mathopen" | "mathclose" | "mathpunct" | "mathinner"
         ) {
             // math-class wrappers only affect spacing -> render their content
             return Ok(MNode::Group(self.parse_group()?));
@@ -1398,16 +1454,18 @@ fn styled(mut row: Row, upright: bool, bold: bool, script: Option<&str>) -> MNod
     for item in row.0.iter_mut() {
         apply_style(item, upright, bold, script);
     }
-    MNode::Group(merge_lits(row))
+    MNode::Group(merge_lits(row, |_| true))
 }
 
 /// Join neighbouring leaves of the same style into one run, so `\mathrm{Beta}`
 /// or an `\operatorname{rel}` is one word, not four separately spaced letters.
-fn merge_lits(row: Row) -> Row {
+fn merge_lits(row: Row, may_merge: impl Fn(&Lit) -> bool) -> Row {
     let mut out: Vec<MNode> = Vec::with_capacity(row.0.len());
     for node in row.0 {
         if let (Some(MNode::Lit(prev)), MNode::Lit(cur)) = (out.last_mut(), &node) {
-            if prev.upright == cur.upright
+            if may_merge(prev)
+                && may_merge(cur)
+                && prev.upright == cur.upright
                 && prev.bold == cur.bold
                 && prev.script == cur.script
                 && prev.math_style == cur.math_style
@@ -1429,7 +1487,9 @@ fn text_hyphens(items: &mut [MNode]) {
             MNode::Lit(l) if l.text.contains(MINUS) => {
                 l.text = l.text.replace(MINUS, "-");
             }
-            MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => text_hyphens(&mut r.0),
+            MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) | MNode::MathBox(r, _) => {
+                text_hyphens(&mut r.0)
+            }
             _ => {}
         }
     }
@@ -1448,7 +1508,12 @@ fn apply_style(node: &mut MNode, upright: bool, bold: bool, script: Option<&str>
                 l.script = Some(s.to_string());
             }
         }
-        MNode::Group(r) | MNode::Row(r) | MNode::Phantom(r) => {
+        MNode::Group(r)
+        | MNode::Row(r)
+        | MNode::Phantom(r)
+        | MNode::MathBox(r, _)
+        | MNode::Bar(r, _)
+        | MNode::Operator(r) => {
             for item in r.0.iter_mut() {
                 apply_style(item, upright, bold, script);
             }
@@ -1499,15 +1564,18 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
         | MNode::Group(r)
         | MNode::Sqrt(r)
         | MNode::Accent(r, _)
+        | MNode::Bar(r, _)
         | MNode::Fenced(_, _, r)
         | MNode::BorderBox(r)
+        | MNode::Operator(r)
         | MNode::Phantom(r)
+        | MNode::MathBox(r, _)
         | MNode::GroupChr(r, _, _) => {
             for item in &mut r.0 {
                 apply_symbol_style(item, style, script, tex_bold);
             }
         }
-        MNode::Frac(a, b) | MNode::Root(a, b) => {
+        MNode::Frac(a, b) | MNode::NoBarFrac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             for item in a.0.iter_mut().chain(b.0.iter_mut()) {
                 apply_symbol_style(item, style, script, tex_bold);
             }
@@ -1537,7 +1605,7 @@ fn apply_symbol_style(node: &mut MNode, style: MathStyle, script: Option<&str>, 
                 apply_symbol_style(item, style, script, tex_bold);
             }
         }
-        MNode::Matrix(rows, _) => {
+        MNode::Matrix(rows, _) | MNode::EquationArray(rows) => {
             for item in rows.iter_mut().flatten().flat_map(|r| &mut r.0) {
                 apply_symbol_style(item, style, script, tex_bold);
             }
@@ -1552,6 +1620,24 @@ fn flatten(mut row: Row) -> MNode {
         return row.0.pop().unwrap();
     }
     MNode::Group(row)
+}
+
+fn zero_dimension(value: &str) -> bool {
+    // A literal zero needs no unit in TeX. Recognize physical and font-relative
+    // dimensions, without treating a very small nonzero value as zero.
+    let value = value.trim().replace('−', "-");
+    let number = [
+        "pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "sp", "em", "ex",
+    ]
+    .into_iter()
+    .find_map(|unit| value.strip_suffix(unit))
+    .unwrap_or(&value)
+    .trim();
+    !number.is_empty()
+        && !number.contains(['e', 'E'])
+        && number.contains('0')
+        && number.chars().all(|c| matches!(c, '0' | '.' | '+' | '-'))
+        && number.parse::<f64>().is_ok_and(|value| value == 0.0)
 }
 
 fn row_text(row: &Row) -> String {
@@ -1722,11 +1808,14 @@ fn attach_in_children(node: &mut MNode) {
         | MNode::Group(r)
         | MNode::Sqrt(r)
         | MNode::BorderBox(r)
-        | MNode::Phantom(r) => attach_nary_bodies(r),
-        MNode::Accent(r, _) | MNode::Fenced(_, _, r) | MNode::GroupChr(r, _, _) => {
-            attach_nary_bodies(r)
-        }
-        MNode::Frac(a, b) | MNode::Root(a, b) => {
+        | MNode::Operator(r)
+        | MNode::Phantom(r)
+        | MNode::MathBox(r, _) => attach_nary_bodies(r),
+        MNode::Accent(r, _)
+        | MNode::Bar(r, _)
+        | MNode::Fenced(_, _, r)
+        | MNode::GroupChr(r, _, _) => attach_nary_bodies(r),
+        MNode::Frac(a, b) | MNode::NoBarFrac(a, b) | MNode::Root(a, b) | MNode::Function(a, b) => {
             attach_nary_bodies(a);
             attach_nary_bodies(b);
         }
@@ -1753,7 +1842,7 @@ fn attach_in_children(node: &mut MNode) {
                 one(b);
             }
         }
-        MNode::Matrix(rows, _) => {
+        MNode::Matrix(rows, _) | MNode::EquationArray(rows) => {
             for cell in rows.iter_mut().flatten() {
                 attach_nary_bodies(cell);
             }

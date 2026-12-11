@@ -17,7 +17,8 @@ from pypdf import PdfWriter
 
 from export_wps_pdf import export, inspect_pdf, sha256, validate_input
 from export_wps_pdf_macos import (Node, close_owned_working_copy,
-                                  cleanup_failed_owned_export, export_rows, one, run)
+                                  cleanup_failed_owned_export, close_owned_instance,
+                                  export_rows, one, run, select_wps_instance)
 
 
 class WpsAdapterControls(unittest.TestCase):
@@ -196,6 +197,61 @@ class WpsAdapterControls(unittest.TestCase):
         self.assertTrue(receipt["ui_evidence"]["owned_document_closed"])
         self.assertEqual(receipt["working_copy_cleanup"]["status"], "closed")
         self.assertTrue(output.is_file())
+
+    def test_fresh_export_requires_bound_process_exit_before_publishing(self):
+        source = self.docx()
+        application = self.root / "wps.app"
+        (application / "Contents").mkdir(parents=True)
+        with (application / "Contents/Info.plist").open("wb") as stream:
+            plistlib.dump({"CFBundleIdentifier": "com.kingsoft.wpsoffice.mac"}, stream)
+        for fault in (None, "missing-mode", "old-pid", "wrong-executable", "wrong-cleanup-pid",
+                      "missing-exit", "retained-process"):
+            with self.subTest(fault=fault):
+                output = self.root / f"{fault}.pdf"
+                report = self.root / f"{fault}.json"
+                args = Namespace(input=str(source), output=str(output), report=str(report),
+                                 timeout=5, application=str(application), fresh_instance=True)
+
+                def worker(command, **kwargs):
+                    request = json.loads(Path(command[-1]).read_text())
+                    self.assertTrue(request["fresh_instance"])
+                    native_pdf = Path(request["working_copy"]).with_suffix(".pdf")
+                    native_pdf.write_bytes(self.pdf().read_bytes())
+                    evidence = {
+                        "success": True, "normal_pdf": 1, "scanned_pdf": 0,
+                        "expected_pages": 1, "native_output": str(native_pdf),
+                        "owned_document_closed": True, "working_copy_cleanup": {"status": "closed"},
+                        "instance_mode": "fresh", "pid": 45652, "preexisting_pids": [24545],
+                        "process": {"pid": 45652, "bundle": "com.kingsoft.wpsoffice.mac",
+                                    "path": str(application.resolve()),
+                                    "executable": str(application.resolve() / "Contents/MacOS/wpsoffice"),
+                                    "launched_at": 123.0},
+                        "instance_cleanup": {"status": "terminated", "pid": 45652, "exit_observed": True},
+                    }
+                    if fault == "missing-mode":
+                        del evidence["instance_mode"]
+                    elif fault == "old-pid":
+                        evidence["preexisting_pids"].append(45652)
+                    elif fault == "wrong-executable":
+                        evidence["process"]["executable"] = "/other/app"
+                    elif fault == "wrong-cleanup-pid":
+                        evidence["instance_cleanup"]["pid"] = 24545
+                    elif fault == "missing-exit":
+                        del evidence["instance_cleanup"]["exit_observed"]
+                    elif fault == "retained-process":
+                        evidence["instance_cleanup"]["status"] = "failed"
+                    return Namespace(returncode=0, stdout=json.dumps(evidence), stderr="")
+
+                with patch("export_wps_pdf.sys.platform", "darwin"), \
+                        patch("export_wps_pdf.subprocess.run", side_effect=worker), \
+                        redirect_stdout(io.StringIO()):
+                    result = export(args)
+                self.assertEqual(result, 0 if fault is None else 1, report.read_text())
+                receipt = json.loads(report.read_text())
+                self.assertEqual(output.exists(), fault is None)
+                self.assertTrue(receipt["input"]["unchanged"])
+                if fault:
+                    self.assertIn("bound fresh-instance cleanup", receipt["error"])
 
     def test_flat_qt_rows_bind_ranges_to_only_their_own_filename(self):
         def n(role, title="", value=None, description="", children=None):
@@ -748,6 +804,186 @@ class WpsOwnedDocumentCleanupControls(unittest.TestCase):
 
         self.assertEqual([node.element for node in ax.pressed], [10])
         self.assertEqual(ax.snapshot(), [prompt, self.foreign])
+
+
+class WpsInstanceControls(unittest.TestCase):
+    def test_existing_mode_reuses_a_running_process_without_launching_another(self):
+        commands = []
+        def bounded(command):
+            commands.append(command)
+            return Namespace(stdout="24545\n45652\n")
+        stages = []
+        pid, identity = select_wps_instance(
+            {"application_path": "/Applications/wpsoffice.app"},
+            bounded,
+            lambda stage, **values: stages.append((stage, values)),
+        )
+        self.assertEqual(pid, 24545)
+        self.assertIsNone(identity)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(stages[0][1]["instance_mode"], "reuse")
+
+    def test_fresh_mode_opens_owned_copy_in_the_new_process(self):
+        filename = "tex2word-wps-0123456789abcdef0123456789abcdef.docx"
+        source = Path(tempfile.gettempdir()) / filename
+        pids = iter(({24545}, {24545, 45652}))
+        commands = []
+        identity = {"pid": 45652, "bundle": "com.kingsoft.wpsoffice.mac",
+                    "path": "/Applications/wpsoffice.app",
+                    "executable": "/Applications/wpsoffice.app/Contents/MacOS/wpsoffice",
+                    "launched_at": 123.0}
+        with patch("export_wps_pdf_macos.wps_pids", side_effect=lambda _: next(pids)), \
+                patch("export_wps_pdf_macos.instance_identity", return_value=identity):
+            def bounded(command):
+                commands.append(command)
+                return Namespace(stdout="")
+            stages = []
+            pid, selected = select_wps_instance(
+                {"working_copy": str(source), "application_path": "/Applications/wpsoffice.app",
+                 "fresh_instance": True},
+                bounded,
+                lambda stage, **values: stages.append((stage, values)),
+            )
+        self.assertEqual(pid, 45652)
+        self.assertEqual(selected, identity)
+        self.assertEqual(commands, [["/usr/bin/open", "-n", "-a",
+                                     "/Applications/wpsoffice.app", str(source)]])
+        self.assertEqual(stages[-1][0], "selected-fresh-instance")
+
+    def test_fresh_mode_rejects_an_unbound_filename_before_launch(self):
+        commands = []
+        with patch("export_wps_pdf_macos.wps_pids", return_value=set()):
+            with self.assertRaisesRegex(RuntimeError, "UUID working copy"):
+                select_wps_instance(
+                    {"working_copy": str(Path(tempfile.gettempdir()) / "other.docx"),
+                     "application_path": "/Applications/wpsoffice.app", "fresh_instance": True},
+                    lambda command: commands.append(command), lambda *args, **kwargs: None,
+                )
+        self.assertEqual(commands, [])
+
+    def test_fresh_cleanup_refuses_any_additional_window(self):
+        identity = {"pid": 45652, "bundle": "com.kingsoft.wpsoffice.mac",
+                    "path": "/Applications/wpsoffice.app",
+                    "executable": "/Applications/wpsoffice.app/Contents/MacOS/wpsoffice",
+                    "launched_at": 123.0}
+        ax = Namespace(snapshot=lambda: [Node(1, "AXWindow", "Home", "", None)])
+        with patch("export_wps_pdf_macos.wps_pids", return_value={45652}), \
+                patch("export_wps_pdf_macos.instance_identity") as identify:
+            with self.assertRaisesRegex(RuntimeError, "leave it running"):
+                close_owned_instance(ax, identity, lambda command: Namespace(stdout=""))
+        identify.assert_not_called()
+
+
+    @staticmethod
+    def identity():
+        return {"pid": 45652, "bundle": "com.kingsoft.wpsoffice.mac",
+                "path": "/Applications/wpsoffice.app",
+                "executable": "/Applications/wpsoffice.app/Contents/MacOS/wpsoffice",
+                "launched_at": 123.0}
+
+    def test_fresh_launch_rejects_ambiguous_new_processes(self):
+        with patch("export_wps_pdf_macos.wps_pids", side_effect=({24545}, {24545, 45652, 46348})), \
+                patch("export_wps_pdf_macos.instance_identity") as identify:
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                select_wps_instance(
+                    {"working_copy": "/tmp/tex2word-wps-0123456789abcdef0123456789abcdef.docx",
+                     "application_path": "/Applications/wpsoffice.app", "fresh_instance": True},
+                    lambda command: Namespace(stdout=""), lambda *args, **kwargs: None)
+        identify.assert_not_called()
+
+    def test_fresh_launch_rejects_a_different_application_identity(self):
+        identity = {**self.identity(), "bundle": "other.app"}
+        with patch("export_wps_pdf_macos.wps_pids", side_effect=({24545}, {24545, 45652})), \
+                patch("export_wps_pdf_macos.instance_identity", return_value=identity):
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                select_wps_instance(
+                    {"working_copy": "/tmp/tex2word-wps-0123456789abcdef0123456789abcdef.docx",
+                     "application_path": "/Applications/wpsoffice.app", "fresh_instance": True},
+                    lambda command: Namespace(stdout=""), lambda *args, **kwargs: None)
+
+    def test_fresh_cleanup_requests_only_its_exact_identity_and_observes_exit(self):
+        ax = Namespace(snapshot=lambda: [Node(1, "AXMenuBar", "", "", None)])
+        bounded = lambda command: Namespace(stdout="")
+        with patch("export_wps_pdf_macos.wps_pids", side_effect=({24545, 45652}, {24545})), \
+                patch("export_wps_pdf_macos.instance_identity",
+                      return_value={"termination_requested": True}) as identify:
+            result = close_owned_instance(ax, self.identity(), bounded)
+        identify.assert_called_once_with(45652, bounded, expected=self.identity())
+        self.assertEqual(result, {"status": "terminated", "pid": 45652, "exit_observed": True})
+
+    def test_fresh_cleanup_accepts_an_already_exited_owned_process_without_quitting_another(self):
+        with patch("export_wps_pdf_macos.wps_pids", return_value={24545}), \
+                patch("export_wps_pdf_macos.instance_identity") as identify:
+            result = close_owned_instance(None, self.identity(), None)
+        identify.assert_not_called()
+        self.assertEqual(result, {"status": "already-exited", "pid": 45652, "exit_observed": True})
+
+    def test_fresh_cleanup_refuses_incomplete_window_state(self):
+        with patch("export_wps_pdf_macos.wps_pids", return_value={45652}), \
+                patch("export_wps_pdf_macos.instance_identity") as identify:
+            with self.assertRaisesRegex(RuntimeError, "incomplete AX state"):
+                close_owned_instance(Namespace(snapshot=lambda: []), self.identity(), None)
+        identify.assert_not_called()
+
+    def test_fresh_cleanup_requires_termination_acceptance_and_exit(self):
+        ax = Namespace(snapshot=lambda: [Node(1, "AXMenuBar", "", "", None)])
+        with patch("export_wps_pdf_macos.wps_pids", return_value={45652}), \
+                patch("export_wps_pdf_macos.instance_identity", return_value={"termination_requested": False}):
+            with self.assertRaisesRegex(RuntimeError, "did not accept"):
+                close_owned_instance(ax, self.identity(), None)
+        with patch("export_wps_pdf_macos.wps_pids", side_effect=({45652}, TimeoutError("exit deadline"))), \
+                patch("export_wps_pdf_macos.instance_identity", return_value={"termination_requested": True}):
+            with self.assertRaisesRegex(TimeoutError, "exit deadline"):
+                close_owned_instance(ax, self.identity(), None)
+
+    def test_fresh_initialization_failure_records_unverified_cleanup_without_touching_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            request = {"timeout": 5, "state_path": str(Path(directory) / "state.json"), "fresh_instance": True}
+            with patch("export_wps_pdf_macos.select_wps_instance", return_value=(45652, self.identity())), \
+                    patch("export_wps_pdf_macos.Accessibility", side_effect=RuntimeError("AX unavailable")), \
+                    patch("export_wps_pdf_macos.cleanup_failed_owned_export") as cleanup:
+                with self.assertRaisesRegex(RuntimeError, "AX unavailable"):
+                    run(request)
+            state = json.loads(Path(request["state_path"]).read_text())
+        cleanup.assert_not_called()
+        self.assertFalse(state["success"])
+        self.assertEqual(state["instance_cleanup"]["status"], "not-attempted")
+
+    def test_failed_export_cleans_its_owned_instance_and_preserves_original_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = {"stage": "wait-native-success", "success": False}
+            ax = Namespace()
+            def save(stage, **values):
+                evidence.update(stage=stage, **values)
+            def fail(request, context):
+                context.update(ax=ax, source=Path(directory) / "tex2word-wps-0123456789abcdef0123456789abcdef.docx",
+                               save=save, evidence=evidence, instance=self.identity(), deadline=time.monotonic()+5)
+                raise RuntimeError("native export failed")
+            with patch("export_wps_pdf_macos._run", side_effect=fail), \
+                    patch("export_wps_pdf_macos.cleanup_failed_owned_export", return_value={"status": "closed"}), \
+                    patch("export_wps_pdf_macos.close_owned_instance",
+                          return_value={"status": "terminated", "pid": 45652, "exit_observed": True}) as close:
+                with self.assertRaisesRegex(RuntimeError, "native export failed"):
+                    run({})
+            self.assertEqual(close.call_count, 1)
+            self.assertFalse(evidence["success"])
+            self.assertEqual(evidence["failure_error"], "native export failed")
+            self.assertTrue(evidence["instance_cleanup"]["exit_observed"])
+
+    def test_successful_export_becomes_failed_when_instance_cannot_be_closed(self):
+        evidence = {"stage": "native-success", "success": True, "owned_document_closed": True}
+        def save(stage, **values):
+            evidence.update(stage=stage, **values)
+        def succeed(request, context):
+            context.update(ax=Namespace(), save=save, evidence=evidence,
+                           instance=self.identity(), deadline=time.monotonic()+5)
+            return evidence
+        with patch("export_wps_pdf_macos._run", side_effect=succeed), \
+                patch("export_wps_pdf_macos.close_owned_instance", side_effect=RuntimeError("extra window")):
+            with self.assertRaisesRegex(RuntimeError, "extra window"):
+                run({})
+        self.assertFalse(evidence["success"])
+        self.assertEqual(evidence["instance_cleanup"]["status"], "failed")
 
 
 if __name__ == "__main__":

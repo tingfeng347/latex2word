@@ -453,7 +453,7 @@ fn convert_source_with_layout(
         None => crate::typography::apply_styles(&templates::load_styles_xml(), source, base_dir),
     };
     if reference.is_none() {
-        styles_xml = crate::typography::apply_used_caption_default(&styles_xml, &document_xml);
+        styles_xml = crate::typography::apply_used_upright_defaults(&styles_xml, &document_xml);
         if let Some(layout) = layout {
             document_xml = crate::typography::apply_standard_article_title_skips(
                 &document_xml,

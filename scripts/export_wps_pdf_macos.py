@@ -543,6 +543,123 @@ def ensure_high_quality(ax, dialog, request, deadline):
     return {**evidence, "selection": "native-menu-first-item-followed-by-exact-visible-content-verification"}
 
 
+def wps_pids(bounded):
+    try:
+        output = bounded(["/usr/bin/pgrep", "-x", "wpsoffice"]).stdout
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            return set()
+        raise
+    lines = output.splitlines()
+    if any(not line.strip().isdigit() or int(line) <= 0 for line in lines):
+        raise RuntimeError("Invalid WPS process inventory")
+    return {int(line) for line in lines}
+
+
+def instance_identity(pid, bounded, expected=None):
+    # NSRunningApplication targets one PID. Launch Services' open -a can
+    # instead route a document to an older instance with stale font caches.
+    script = (
+        'ObjC.import("AppKit"); '
+        f'var a = $.NSRunningApplication.runningApplicationWithProcessIdentifier({int(pid)}); '
+        'var result = null; '
+        'if (!a.isNil()) { '
+        'result = {pid: Number(a.processIdentifier), bundle: ObjC.unwrap(a.bundleIdentifier), '
+        'path: ObjC.unwrap(a.bundleURL.path), executable: ObjC.unwrap(a.executableURL.path), '
+        'launched_at: a.launchDate.timeIntervalSince1970}; '
+    )
+    if expected is not None:
+        script += (f'var expected = {json.dumps(expected)}; '
+                   'if (Object.keys(expected).some(function(k) { return result[k] !== expected[k]; })) '
+                   '{ throw Error("Owned WPS process identity changed"); } '
+                   # JXA invokes zero-argument Objective-C selectors through
+                   # property access; calling the returned BOOL would fail.
+                   'result.termination_requested = Boolean(a.terminate); ')
+    script += '} JSON.stringify(result);'
+    return json.loads(bounded(["/usr/bin/osascript", "-l", "JavaScript", "-e", script]).stdout)
+
+
+def select_wps_instance(request, bounded, save):
+    before = wps_pids(bounded)
+    if not request.get("fresh_instance"):
+        if not before:
+            bounded(["/usr/bin/open", "-a", request["application_path"]])
+            before = wps_pids(bounded)
+        if not before:
+            raise RuntimeError("WPS did not start")
+        pid = min(before)
+        save("select-existing-instance", instance_mode="reuse", pid=pid)
+        return pid, None
+
+    source = Path(request["working_copy"])
+    if not re.fullmatch(r"tex2word-wps-[0-9a-f]{32}\.docx", source.name):
+        raise RuntimeError("Fresh WPS instance requires a UUID working copy")
+    save("launch-fresh-instance", instance_mode="fresh", preexisting_pids=sorted(before),
+         working_copy=str(source))
+    # Pass the document in this same launch. A later open -a can send it to
+    # another instance even after the new process has already been selected.
+    bounded(["/usr/bin/open", "-n", "-a", request["application_path"], str(source)])
+    while True:
+        created = wps_pids(bounded) - before
+        save("wait-fresh-instance", candidate_pids=sorted(created))
+        if len(created) > 1:
+            raise RuntimeError("Fresh WPS launch is ambiguous; no process selected")
+        if created:
+            pid = created.pop()
+            identity = instance_identity(pid, bounded)
+            application = Path(request["application_path"]).resolve()
+            if (not identity or identity.get("pid") != pid
+                    or identity.get("bundle") != "com.kingsoft.wpsoffice.mac"
+                    or identity.get("path") != str(application)
+                    or identity.get("executable") != str(application / "Contents/MacOS/wpsoffice")
+                    or not isinstance(identity.get("launched_at"), (float, int))):
+                raise RuntimeError("Fresh WPS process identity does not match the configured application")
+            save("selected-fresh-instance", pid=pid, process=identity)
+            return pid, identity
+        time.sleep(0.15)
+
+
+def close_owned_instance(ax, identity, bounded):
+    pid = identity["pid"]
+    if pid not in wps_pids(bounded):
+        return {"status": "already-exited", "pid": pid, "exit_observed": True}
+    # Never quit a process after a user has opened another document in it.
+    # Even an unknown home window or dialog is retained for inspection.
+    roots = ax.snapshot()
+    if not roots or any(root.role != "AXMenuBar" for root in roots):
+        raise RuntimeError("Owned WPS instance has windows or incomplete AX state; leave it running")
+    result = instance_identity(pid, bounded, expected=identity)
+    if not result or not result.get("termination_requested"):
+        raise RuntimeError("Owned WPS instance did not accept graceful termination")
+    while pid in wps_pids(bounded):
+        time.sleep(0.15)
+    return {"status": "terminated", "pid": pid, "exit_observed": True}
+
+
+def finish_owned_instance(context):
+    identity = context.get("instance")
+    if identity is None:
+        return
+    evidence, save = context["evidence"], context["save"]
+    ax = context["ax"]
+    ax.deadline = context["deadline"]
+
+    def bounded(command):
+        ax.check_time()
+        return subprocess.run(command, check=True, capture_output=True, text=True,
+                              timeout=max(0.1, min(5, context["deadline"] - time.monotonic())))
+
+    try:
+        if not evidence.get("owned_document_closed"):
+            raise RuntimeError("Working copy is not confirmed closed; leave the owned WPS instance running")
+        cleanup = close_owned_instance(ax, identity, bounded)
+    except Exception as error:
+        save("instance-cleanup-failed", success=False, instance_cleanup={
+            "status": "failed", "pid": identity["pid"], "error": str(error)})
+        raise
+    save(evidence["stage"], instance_cleanup=cleanup)
+
+
 def _run(request, cleanup_context):
     cleanup_deadline = time.monotonic() + request["timeout"]
     # Leave time for safe cancellation/closure even when readiness times out.
@@ -561,11 +678,19 @@ def _run(request, cleanup_context):
         return subprocess.run(command, check=True, capture_output=True, text=True, timeout=min(10, remaining))
 
     try:
-        pid = int(bounded(["/usr/bin/pgrep", "-x", "wpsoffice"]).stdout.splitlines()[0])
-    except (subprocess.CalledProcessError, IndexError):
-        bounded(["/usr/bin/open", "-a", request["application_path"]])
-        pid = int(bounded(["/usr/bin/pgrep", "-x", "wpsoffice"]).stdout.splitlines()[0])
-    ax = Accessibility(pid, deadline)
+        pid, instance = select_wps_instance(request, bounded, save)
+        ax = Accessibility(pid, deadline)
+    except Exception as error:
+        if request.get("fresh_instance"):
+            save("instance-initialization-failed", success=False,
+                 failure_stage=evidence["stage"], failure_error=str(error),
+                 instance_cleanup={"status": "not-attempted",
+                                   "reason": "Process ownership or window state could not be verified"})
+        raise
+    source = Path(request["working_copy"])
+    if instance is not None:
+        cleanup_context.update(ax=ax, source=source, save=save, evidence=evidence,
+                               deadline=cleanup_deadline, instance=instance)
 
     def wait_for(predicate, stage):
         save(stage)
@@ -581,11 +706,11 @@ def _run(request, cleanup_context):
     dialogs = [root.title for root in roots if is_blocking_dialog(root)]
     if dialogs:
         raise RuntimeError(f"WPS has an existing dialog; leave it untouched and resolve it first: {dialogs}")
-    source = Path(request["working_copy"])
     cleanup_context.update(ax=ax, source=source, save=save, evidence=evidence,
-                           deadline=cleanup_deadline)
+                           deadline=cleanup_deadline, instance=instance)
     save("open-working-copy", working_copy=str(source))
-    bounded(["/usr/bin/open", "-a", request["application_path"], str(source)])
+    if instance is None:
+        bounded(["/usr/bin/open", "-a", request["application_path"], str(source)])
     wait_for(lambda roots: any(root.title == source.name for root in roots), "wait-owned-document")
     roots = ax.snapshot()
     file_menu = one(roots, lambda node: node.role == "AXMenuBarItem" and node.title == "文件", "File menu")
@@ -701,7 +826,7 @@ def _run(request, cleanup_context):
 def run(request):
     cleanup_context = {}
     try:
-        return _run(request, cleanup_context)
+        result = _run(request, cleanup_context)
     except Exception as error:
         if cleanup_context:
             ax, source = cleanup_context["ax"], cleanup_context["source"]
@@ -721,7 +846,13 @@ def run(request):
                 save("failed-export-cleaned-up", success=False,
                      failure_stage=failure_stage, failure_error=str(error),
                      owned_document_closed=True, working_copy_cleanup=cleanup)
+            try:
+                finish_owned_instance(cleanup_context)
+            except Exception:
+                pass  # Keep the original export failure and the cleanup evidence.
         raise
+    finish_owned_instance(cleanup_context)
+    return result
 
 
 if __name__ == "__main__":
