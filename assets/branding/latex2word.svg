@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">latex2word</title>
+  <desc id="desc">A white document with a folded corner, a teal summation sign, and blue text lines</desc>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#162F59"/>
+      <stop offset="1" stop-color="#0D1935"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E6F1FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="58" fill="url(#tile)" stroke="#385478" stroke-width="2"/>
+  <path d="M82 46h68l37 37v121a14 14 0 0 1-14 14H82a14 14 0 0 1-14-14V60a14 14 0 0 1 14-14Z" fill="#08152D" transform="translate(5 6)"/>
+  <path d="M82 40h68l37 37v121a14 14 0 0 1-14 14H82a14 14 0 0 1-14-14V54a14 14 0 0 1 14-14Z" fill="url(#paper)"/>
+  <path d="M150 40v24a13 13 0 0 0 13 13h24Z" fill="#A8C9F5"/>
+  <path d="M147 89h-42l25 24-25 24h42" fill="none" stroke="#007B77" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M98 162h59M98 180h44" fill="none" stroke="#3568A6" stroke-width="8" stroke-linecap="round"/>
+</svg>
