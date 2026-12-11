@@ -3324,6 +3324,17 @@ impl<'r> DocumentWriter<'r> {
             );
             if let Some((data, width, height)) = results.into_iter().flatten().next() {
                 out.push(self.tikz_png_paragraph(&data, width, height));
+            } else if let Some((data, width, height)) = tikz::render_composed_with_verbatim_listings(
+                &block.source,
+                &self.preamble,
+                &self.base_dir,
+                self.text_width_emu,
+            ) {
+                self.report.warn(
+                    "figure",
+                    "composed TikZ figure rendered with verbatim listings after the frozen minted cache could not be used; syntax highlighting was omitted",
+                );
+                out.push(self.tikz_png_paragraph(&data, width, height));
             } else {
                 self.report.warn(
                     "figure",

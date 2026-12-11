@@ -330,6 +330,7 @@ pub fn render_figure(
             preamble,
             base_dir,
             Some(text_width_emu),
+            false,
         )]
     } else {
         extract_pictures(source)
@@ -664,7 +665,27 @@ pub(crate) fn render_composed_fallback(
     base_dir: &str,
     width_emu: i64,
 ) -> Option<(Vec<u8>, i64, i64)> {
-    render_program(source, preamble, base_dir, Some(width_emu))
+    render_program(source, preamble, base_dir, Some(width_emu), false)
+}
+
+pub(crate) fn render_composed_with_verbatim_listings(
+    source: &str,
+    preamble: &str,
+    base_dir: &str,
+    width_emu: i64,
+) -> Option<(Vec<u8>, i64, i64)> {
+    if !preamble.lines().any(|line| {
+        KEEP_PACKAGE_OPTIONS.is_match(line)
+            && line.contains("frozencache")
+            && line.contains("{minted}")
+    }) || !(source.contains("minted language") || source.contains("\\inputminted"))
+    {
+        return None;
+    }
+    // A frozen cache can belong to another minted version or to a different
+    // listing sequence in the full document. Read the actual listing source.
+    let preamble = format!("\\PassOptionsToPackage{{verbatim}}{{minted}}\n{preamble}");
+    render_program(source, &preamble, base_dir, Some(width_emu), true)
 }
 
 static UNICODE_PREAMBLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -707,7 +728,7 @@ pub fn render_picture(
     } else {
         format!("{preamble}\n{local}")
     };
-    render_program(picture, &preamble, base_dir, None)
+    render_program(picture, &preamble, base_dir, None, false)
 }
 
 fn render_program(
@@ -715,6 +736,7 @@ fn render_program(
     preamble: &str,
     base_dir: &str,
     composite_width: Option<i64>,
+    disable_shell_escape: bool,
 ) -> Option<(Vec<u8>, i64, i64)> {
     if !crate::raster::has_pdf_support() {
         return None;
@@ -745,6 +767,9 @@ fn render_program(
         let tex = dir.join("figure.tex");
         std::fs::write(&tex, doc).ok()?;
         let mut cmd = std::process::Command::new(engine);
+        if disable_shell_escape {
+            cmd.arg("-no-shell-escape");
+        }
         cmd.arg("-interaction=nonstopmode")
             .arg("-halt-on-error")
             .arg("-output-directory")
