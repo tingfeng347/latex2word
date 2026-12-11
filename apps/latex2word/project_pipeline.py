@@ -1192,6 +1192,7 @@ def main():
     parser.add_argument("input", type=Path, help="complete directory/ZIP, or frozen corpus manifest")
     parser.add_argument("--out", type=Path, help="new run directory, never reused (not used with review)")
     parser.add_argument("--main", help="main .tex relative to project root; required if ambiguous")
+    parser.add_argument("--reference-pdf", type=Path, help="use the supplied original PDF as the project comparison reference")
     parser.add_argument("--engine", choices=("pdflatex", "xelatex", "lualatex"))
     parser.add_argument("--converter", type=Path, default=ROOT / "target/debug/tex2word")
     parser.add_argument("--mode", choices=("native", "pdf-layout"), default="native")
@@ -1208,6 +1209,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=180, help="per-process timeout seconds")
     parser.add_argument("--manual-review", type=Path, help="review JSON bound to exact artifact hashes")
     args = parser.parse_args()
+    if args.reference_pdf and args.kind != "project":
+        parser.error("--reference-pdf requires project mode")
     try:
         fonts = target_font_overrides(args)
         symbols = math_symbol_overrides(args)
@@ -1239,7 +1242,12 @@ def main():
             freeze_tooling(args, identity)
             write_json(args.out / "run-provenance.json", identity)
             reviews = json.loads(args.manual_review.read_text()) if args.manual_review else {}
-            result = run_project(args.input, args.out / "result", args, manual=reviews.get("cases", {}).get("project"))
+            case = None
+            if args.reference_pdf:
+                original_pdf = args.reference_pdf.resolve()
+                case = {"reference_pdf": str(original_pdf), "reference_sha256": sha(original_pdf)}
+            result = run_project(args.input, args.out / "result", args, case=case,
+                                 manual=reviews.get("cases", {}).get("project"))
             write_json(args.out / "manual-review-template.json", {"schema_version": 1, "cases": {"project": result.get("review_template", {})}})
             results = [result]
         print(json.dumps({"documents": len(results), "machine_passed": sum(r["acceptance"]["machine_passed"] for r in results), "accepted": sum(r["acceptance"]["passed"] is True for r in results), "report_directory": str(args.out.resolve())}, ensure_ascii=False))
