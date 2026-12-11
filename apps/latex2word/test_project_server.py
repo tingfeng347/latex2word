@@ -42,6 +42,7 @@ time.sleep(0.45 if mode!='slow' else 30)
 ref=base/'reference-build/main.pdf'; ref.write_bytes(b'fixture reference')
 (base/'converted.docx').write_bytes(b'fixture docx')
 (base/'target-export.pdf').write_bytes(b'fixture candidate')
+(base/'target-searchable.pdf').write_bytes(b'fixture searchable')
 stages={key:{'status':'passed','seconds':0.01} for key in stages}
 stages['reference']['result']={'pdf':{'path':str(ref)}}
 if mode=='interrupted': stages['render']={'status':'interrupted','error':'interrupted by SIGTERM'}
@@ -115,13 +116,21 @@ class LocalProductHTTPTests(unittest.TestCase):
         self.assertFalse(done["acceptance"]["machine_passed"])
         self.assertIsNone(done["manual_review"]["minutes"])
         keys = {a["key"] for a in done["artifacts"]}
-        self.assertTrue({"docx", "reference_pdf", "target_pdf", "result", "pipeline_log"} <= keys)
+        self.assertTrue({"docx", "reference_pdf", "target_pdf", "searchable_pdf", "result", "pipeline_log"} <= keys)
         status, raw, headers = self.request("GET", "/api/jobs/" + job["id"] + "/artifacts/docx")
         self.assertEqual((status, raw), (200, b"fixture docx"))
         self.assertIn("attachment", headers["Content-Disposition"])
+        for key, expected in (("target_pdf", b"fixture candidate"), ("searchable_pdf", b"fixture searchable")):
+            status, raw, _ = self.request("GET", f"/api/jobs/{job['id']}/artifacts/{key}")
+            self.assertEqual((status, raw), (200, expected))
         status, raw, _ = self.request("GET", "/api/jobs/" + job["id"] + "/logs")
         self.assertEqual(status, 200)
         self.assertIn("fixture process started", raw.decode())
+
+    def test_upload_rejects_removed_ai_layout_option(self):
+        status, _, _ = self.request("POST", "/api/jobs?ai_layout=1", project_zip())
+        self.assertEqual(status, 400)
+        self.assertEqual(self.store.list(), [])
 
     def test_machine_pass_is_still_pending_human_review(self):
         self.mode = "machine"

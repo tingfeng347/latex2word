@@ -2,7 +2,7 @@
 """Trusted local LaTeX project/ZIP -> DOCX -> target PDF -> measured acceptance.
 
 This is a local evaluation harness, not a hostile-TeX sandbox or HTTP service.
-No automatic repair is performed. Unknown manual review never means zero repair.
+Typography adjustments are reviewed by the current agent against measured exports.
 """
 from __future__ import annotations
 
@@ -982,8 +982,11 @@ def _run_project(source, out, args, case, manual, result):
         rendered = None
         if converted:
             def render():
-                renderer, command = renderer_command(args), []
-                replacements = {"{input}": str(docx), "{output}": str(exported), "{report}": str(out / "renderer-report.json")}
+                receipt = out / "renderer-report.json"
+                renderer = renderer_command(args)
+                replacements = {"{input}": str(docx), "{output}": str(exported),
+                                "{report}": str(receipt)}
+                command = []
                 for token in renderer["argv_template"]:
                     for key, value in replacements.items():
                         token = token.replace(key, value)
@@ -993,8 +996,19 @@ def _run_project(source, out, args, case, manual, result):
                 if sha(docx) != before:
                     raise ValueError("renderer modified input DOCX")
                 pdf = pdf_info(exported)
-                evidence = validate_receipt(out / "renderer-report.json", docx, exported, not args.renderer_command)
-                return {"renderer": renderer, "process": process, "pdf": pdf, "target_evidence": evidence}
+                evidence = validate_receipt(receipt, docx, exported, not args.renderer_command)
+                rendered_pdf = {"renderer": renderer, "process": process, "pdf": pdf, "target_evidence": evidence}
+                if not args.renderer_command and rendered_pdf["target_evidence"]["verified"]:
+                    searchable = out / "target-searchable.pdf"
+                    try:
+                        from wps_math_pdf import write_searchable_copy
+
+                        recovered = write_searchable_copy(exported, searchable)
+                        if recovered:
+                            rendered_pdf["searchable_pdf"] = {**file_info(searchable), "recovered_mappings": recovered}
+                    except Exception as error:
+                        rendered_pdf["searchable_pdf_error"] = f"{type(error).__name__}: {error}"
+                return rendered_pdf
             rendered = run_stage("render", render)
         verified = None
         if reference and rendered:
@@ -1040,7 +1054,7 @@ def provenance(args):
         return subprocess.run(["git", *argv], cwd=ROOT, capture_output=True).stdout
     converter = Path(args.converter).resolve()
     versions = {}
-    for package in ("lxml", "numpy", "pdfplumber", "Pillow", "pypdf"):
+    for package in ("fonttools", "lxml", "numpy", "pdfplumber", "Pillow", "pypdf"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -1056,7 +1070,7 @@ def provenance(args):
                 tool_versions[tool] = {"path": executable, "error": str(error)}
         else:
             tool_versions[tool] = None
-    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(APP_DIR / "verify_pdf_replica.py"), "supporting_scripts": {name: file_info(APP_DIR / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (APP_DIR / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
+    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(APP_DIR / "verify_pdf_replica.py"), "supporting_scripts": {name: file_info(APP_DIR / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_math_pdf.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (APP_DIR / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
 
 
 @contextmanager

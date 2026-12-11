@@ -43,6 +43,7 @@ TERMINAL = {"completed", "failed", "interrupted"}
 ARTIFACTS = {
     "docx": ("result/converted.docx", "converted.docx"),
     "target_pdf": ("result/target-export.pdf", "target-export.pdf"),
+    "searchable_pdf": ("result/target-searchable.pdf", "target-searchable.pdf"),
     "result": ("result/result.json", "result.json"),
     "conversion_report": ("result/conversion-report.json", "conversion-report.json"),
     "acceptance_report": ("result/acceptance-report.json", "acceptance-report.json"),

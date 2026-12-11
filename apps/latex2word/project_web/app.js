@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const stages = {prepare:"项目预检",reference:"参考编译",convert:"DOCX 转换",render:"WPS 导出",verify:"差异检查",metrics:"降级统计"};
 const statusNames = {queued:"排队中",running:"正在处理",completed:"检查已完成",failed:"运行失败",interrupted:"已中断"};
 const stageNames = {not_run:"尚未执行",passed:"已执行",failed:"执行失败",skipped:"已跳过",running:"执行中",interrupted:"已中断"};
-const artifactNames = {docx:"下载 DOCX",reference_pdf:"参考 PDF",target_pdf:"WPS 导出 PDF",acceptance_report:"差异报告",conversion_report:"转换报告",metrics:"降级统计",result:"完整结果",renderer_receipt:"WPS 回执",provenance:"运行版本",review_template:"人类审阅模板",pipeline_log:"运行日志",convert_log:"转换日志",render_log:"导出日志",verify_log:"检查日志"};
+const artifactNames = {docx:"下载 DOCX",reference_pdf:"参考 PDF",target_pdf:"WPS 导出 PDF",searchable_pdf:"可搜索 PDF",acceptance_report:"差异报告",conversion_report:"转换报告",metrics:"降级统计",result:"完整结果",renderer_receipt:"WPS 回执",provenance:"运行版本",review_template:"人类审阅模板",pipeline_log:"运行日志",convert_log:"转换日志",render_log:"导出日志",verify_log:"检查日志"};
 let token = "", jobs = [], selected = null, chosenFile = null, uploading = false, requestBusy = false, maxUpload = 0;
 
 function el(tag, text, className) {
