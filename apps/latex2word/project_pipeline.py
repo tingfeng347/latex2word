@@ -2,7 +2,7 @@
 """Trusted local LaTeX project/ZIP -> DOCX -> target PDF -> measured acceptance.
 
 This is a local evaluation harness, not a hostile-TeX sandbox or HTTP service.
-No automatic repair is performed. Unknown manual review never means zero repair.
+Typography adjustments are reviewed by the current agent against measured exports.
 """
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ import zipfile
 
 import resolved_layout
 
-ROOT = Path(__file__).resolve().parents[1]
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parents[1]
 MAX_FILES, MAX_BYTES = 10000, 512 * 1024 * 1024
 STAGES = ("prepare", "reference", "convert", "render", "verify", "metrics")
 SOURCE_DATE_EPOCH = "315532800"
@@ -731,7 +732,7 @@ def renderer_command(args):
             raise ValueError("renderer command must be a JSON array of argument strings")
         label = args.renderer_label or "external-unverified"
     else:
-        command = [sys.executable, str(ROOT / "scripts/export_wps_pdf.py"), "{input}", "{output}", "--timeout", str(args.timeout), "--report", "{report}"]
+        command = [sys.executable, str(APP_DIR / "export_wps_pdf.py"), "{input}", "{output}", "--timeout", str(args.timeout), "--report", "{report}"]
         label = "wps-macos-native-ui"
     if not any("{input}" in x for x in command) or not any("{output}" in x for x in command):
         raise ValueError("renderer argv requires {input} and {output}")
@@ -932,7 +933,7 @@ def _run_project(source, out, args, case, manual, result):
             else:
                 if not ref_pdf:
                     raise ValueError("pdf-layout mode requires successful reference build")
-                command = [sys.executable, ROOT / "scripts/pdf_to_positioned_docx.py", ref_pdf, docx, "--report", report, "--layout-profile", args.layout_profile, "--work-dir", out / "pdf-layout-build"]
+                command = [sys.executable, APP_DIR / "pdf_to_positioned_docx.py", ref_pdf, docx, "--report", report, "--layout-profile", args.layout_profile, "--work-dir", out / "pdf-layout-build"]
                 if args.pdftoppm:
                     command += ["--pdftoppm", args.pdftoppm]
             env = evaluation_environment()
@@ -981,8 +982,11 @@ def _run_project(source, out, args, case, manual, result):
         rendered = None
         if converted:
             def render():
-                renderer, command = renderer_command(args), []
-                replacements = {"{input}": str(docx), "{output}": str(exported), "{report}": str(out / "renderer-report.json")}
+                receipt = out / "renderer-report.json"
+                renderer = renderer_command(args)
+                replacements = {"{input}": str(docx), "{output}": str(exported),
+                                "{report}": str(receipt)}
+                command = []
                 for token in renderer["argv_template"]:
                     for key, value in replacements.items():
                         token = token.replace(key, value)
@@ -992,13 +996,24 @@ def _run_project(source, out, args, case, manual, result):
                 if sha(docx) != before:
                     raise ValueError("renderer modified input DOCX")
                 pdf = pdf_info(exported)
-                evidence = validate_receipt(out / "renderer-report.json", docx, exported, not args.renderer_command)
-                return {"renderer": renderer, "process": process, "pdf": pdf, "target_evidence": evidence}
+                evidence = validate_receipt(receipt, docx, exported, not args.renderer_command)
+                rendered_pdf = {"renderer": renderer, "process": process, "pdf": pdf, "target_evidence": evidence}
+                if not args.renderer_command and rendered_pdf["target_evidence"]["verified"]:
+                    searchable = out / "target-searchable.pdf"
+                    try:
+                        from wps_math_pdf import write_searchable_copy
+
+                        recovered = write_searchable_copy(exported, searchable)
+                        if recovered:
+                            rendered_pdf["searchable_pdf"] = {**file_info(searchable), "recovered_mappings": recovered}
+                    except Exception as error:
+                        rendered_pdf["searchable_pdf_error"] = f"{type(error).__name__}: {error}"
+                return rendered_pdf
             rendered = run_stage("render", render)
         verified = None
         if reference and rendered:
             def verify():
-                command = [sys.executable, ROOT / "scripts/verify_pdf_replica.py", ref_pdf, docx, exported, "--work-dir", out / "comparison", "--report", out / "acceptance-report.json"]
+                command = [sys.executable, APP_DIR / "verify_pdf_replica.py", ref_pdf, docx, exported, "--work-dir", out / "comparison", "--report", out / "acceptance-report.json"]
                 if args.mode == "native":
                     command += ["--native-semantic-text"]
                 if args.pdftoppm:
@@ -1039,7 +1054,7 @@ def provenance(args):
         return subprocess.run(["git", *argv], cwd=ROOT, capture_output=True).stdout
     converter = Path(args.converter).resolve()
     versions = {}
-    for package in ("lxml", "numpy", "pdfplumber", "Pillow", "pypdf"):
+    for package in ("fonttools", "lxml", "numpy", "pdfplumber", "Pillow", "pypdf"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -1055,7 +1070,7 @@ def provenance(args):
                 tool_versions[tool] = {"path": executable, "error": str(error)}
         else:
             tool_versions[tool] = None
-    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(ROOT / "scripts/verify_pdf_replica.py"), "supporting_scripts": {name: file_info(ROOT / "scripts" / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (ROOT / "scripts" / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
+    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(APP_DIR / "verify_pdf_replica.py"), "supporting_scripts": {name: file_info(APP_DIR / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_math_pdf.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (APP_DIR / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
 
 
 @contextmanager
@@ -1177,6 +1192,7 @@ def main():
     parser.add_argument("input", type=Path, help="complete directory/ZIP, or frozen corpus manifest")
     parser.add_argument("--out", type=Path, help="new run directory, never reused (not used with review)")
     parser.add_argument("--main", help="main .tex relative to project root; required if ambiguous")
+    parser.add_argument("--reference-pdf", type=Path, help="use the supplied original PDF as the project comparison reference")
     parser.add_argument("--engine", choices=("pdflatex", "xelatex", "lualatex"))
     parser.add_argument("--converter", type=Path, default=ROOT / "target/debug/tex2word")
     parser.add_argument("--mode", choices=("native", "pdf-layout"), default="native")
@@ -1193,6 +1209,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=180, help="per-process timeout seconds")
     parser.add_argument("--manual-review", type=Path, help="review JSON bound to exact artifact hashes")
     args = parser.parse_args()
+    if args.reference_pdf and args.kind != "project":
+        parser.error("--reference-pdf requires project mode")
     try:
         fonts = target_font_overrides(args)
         symbols = math_symbol_overrides(args)
@@ -1224,7 +1242,12 @@ def main():
             freeze_tooling(args, identity)
             write_json(args.out / "run-provenance.json", identity)
             reviews = json.loads(args.manual_review.read_text()) if args.manual_review else {}
-            result = run_project(args.input, args.out / "result", args, manual=reviews.get("cases", {}).get("project"))
+            case = None
+            if args.reference_pdf:
+                original_pdf = args.reference_pdf.resolve()
+                case = {"reference_pdf": str(original_pdf), "reference_sha256": sha(original_pdf)}
+            result = run_project(args.input, args.out / "result", args, case=case,
+                                 manual=reviews.get("cases", {}).get("project"))
             write_json(args.out / "manual-review-template.json", {"schema_version": 1, "cases": {"project": result.get("review_template", {})}})
             results = [result]
         print(json.dumps({"documents": len(results), "machine_passed": sum(r["acceptance"]["machine_passed"] for r in results), "accepted": sum(r["acceptance"]["passed"] is True for r in results), "report_directory": str(args.out.resolve())}, ensure_ascii=False))

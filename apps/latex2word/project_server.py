@@ -34,14 +34,16 @@ try:
 except ImportError:  # Windows uses the same local UI but has no WPS adapter here.
     fcntl = None
 
-ROOT = Path(__file__).resolve().parents[1]
-WEB = Path(__file__).resolve().parent / "project_web"
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parents[1]
+WEB = APP_DIR / "project_web"
 STAGES = ("prepare", "reference", "convert", "render", "verify", "metrics")
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 TERMINAL = {"completed", "failed", "interrupted"}
 ARTIFACTS = {
     "docx": ("result/converted.docx", "converted.docx"),
     "target_pdf": ("result/target-export.pdf", "target-export.pdf"),
+    "searchable_pdf": ("result/target-searchable.pdf", "target-searchable.pdf"),
     "result": ("result/result.json", "result.json"),
     "conversion_report": ("result/conversion-report.json", "conversion-report.json"),
     "acceptance_report": ("result/acceptance-report.json", "acceptance-report.json"),
@@ -228,7 +230,7 @@ class JobStore:
     def command(self, job, folder):
         if self.command_factory:
             return self.command_factory(job, folder)
-        argv = [sys.executable, str(ROOT / "scripts/project_pipeline.py"), "project",
+        argv = [sys.executable, str(APP_DIR / "project_pipeline.py"), "project",
                 str(folder / "upload.zip"), "--out", str(folder / "run"),
                 "--converter", str(self.converter), "--mode", "native",
                 "--timeout", str(self.timeout)]

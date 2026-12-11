@@ -571,7 +571,7 @@ class ProjectPipelineTests(unittest.TestCase):
         with patch.object(pipeline.shutil, 'which', return_value=None):
             identity = pipeline.provenance(self.args)
         helper = identity['supporting_scripts']['docx_page_fields.py']
-        self.assertEqual(Path(helper['path']), pipeline.ROOT / 'scripts/docx_page_fields.py')
+        self.assertEqual(Path(helper['path']), pipeline.APP_DIR / 'docx_page_fields.py')
         pipeline.freeze_tooling(self.args, identity)
         pipeline.assert_frozen_tooling(self.args)
         original_sha = pipeline.sha

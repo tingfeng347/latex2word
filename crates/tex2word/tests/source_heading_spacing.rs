@@ -1,6 +1,6 @@
 //! Captured TeX glue reaches native paragraphs through the file-conversion API.
 //! The fixture was collected by the actual reference compiler; the independent
-//! collector/PDF equivalence loop lives in scripts/test_heading_layout.py.
+//! collector/PDF equivalence loop lives in apps/latex2word/test_heading_layout.py.
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tex2word::{convert_file, convert_source, ConvertOptions};

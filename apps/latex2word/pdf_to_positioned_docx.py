@@ -138,6 +138,13 @@ def fallback_reason(ch):
     if 'txexs' in ch['fontname'].lower():
         return 'extension_operator'
     if FONT_MODE == 'system':
+        # NewTX's auxiliary math italic font also contains upright relation
+        # operators. A substitute text face changes their stroke geometry
+        # and can make the two strokes of a small equals sign look like one.
+        if 'txmia' in ch['fontname'].lower() and any(
+            unicodedata.category(c) == 'Sm' for c in ch['text']
+        ):
+            return 'source_math_relation'
         if any(name in ch['fontname'].lower() for name in ('eufm','rsfs','msbm','cmex','ntxsups')):
             return 'special_math_font'
         for letter in ch['text']:
@@ -223,25 +230,30 @@ def embed_fonts(path):
     with zipfile.ZipFile(path) as z:parts={n:z.read(n) for n in z.namelist()}
     w='http://schemas.openxmlformats.org/wordprocessingml/2006/main';r='http://schemas.openxmlformats.org/officeDocument/2006/relationships';pr='http://schemas.openxmlformats.org/package/2006/relationships'
     ft=etree.fromstring(parts['word/fontTable.xml']);rels=etree.Element('{'+pr+'}Relationships',nsmap={None:pr})
+    for child in list(ft):
+        ft.remove(child)
+    serif = font_name('Times-Roman')
+    aliases = {'Courier': font_name('Courier'), 'Calibri': serif, 'Cambria': serif}
+    # WPS scans unused styles and the font table for restricted fonts.
+    for name in ('word/styles.xml', 'word/stylesWithEffects.xml'):
+        if name not in parts:
+            continue
+        styles = etree.fromstring(parts[name])
+        for fonts in styles.iter('{'+w+'}rFonts'):
+            for attribute, value in list(fonts.attrib.items()):
+                if value in aliases:
+                    fonts.set(attribute, aliases[value])
+        parts[name] = etree.tostring(styles, xml_declaration=True, encoding='UTF-8', standalone=True)
+    a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    theme = etree.fromstring(parts['word/theme/theme1.xml'])
+    for latin in theme.iter('{'+a+'}latin'):
+        if latin.get('typeface') in aliases:
+            latin.set('typeface', aliases[latin.get('typeface')])
+    parts['word/theme/theme1.xml'] = etree.tostring(theme, xml_declaration=True, encoding='UTF-8', standalone=True)
     if FONT_MODE == 'system':
-        for child in list(ft):ft.remove(child)
         for family in SYSTEM_FONT_FILES:
             font=etree.SubElement(ft,'{'+w+'}font');font.set('{'+w+'}name',family)
             etree.SubElement(font,'{'+w+'}family').set('{'+w+'}val','modern' if family=='Courier New' else 'roman' if family=='Times New Roman' else 'swiss')
-        # python-docx's starter template declares Courier/Calibri/Cambria in
-        # unused styles and theme fonts. Some desktop apps warn on those even
-        # though every visible reconstruction run has an explicit font.
-        styles=etree.fromstring(parts['word/styles.xml'])
-        aliases={'Courier':'Courier New','Calibri':'Times New Roman','Cambria':'Times New Roman'}
-        for fonts in styles.iter('{'+w+'}rFonts'):
-            for attribute,value in list(fonts.attrib.items()):
-                if value in aliases:fonts.set(attribute,aliases[value])
-        parts['word/styles.xml']=etree.tostring(styles,xml_declaration=True,encoding='UTF-8',standalone=True)
-        a='http://schemas.openxmlformats.org/drawingml/2006/main'
-        theme=etree.fromstring(parts['word/theme/theme1.xml'])
-        for latin in theme.iter('{'+a+'}latin'):
-            if latin.get('typeface') in aliases:latin.set('typeface',aliases[latin.get('typeface')])
-        parts['word/theme/theme1.xml']=etree.tostring(theme,xml_declaration=True,encoding='UTF-8',standalone=True)
     embedded = []
     for family,styles in (FONT_FILES.items() if FONT_MODE == 'embedded' else []):
         font=etree.SubElement(ft,'{'+w+'}font');font.set('{'+w+'}name',family)
@@ -264,10 +276,9 @@ def embed_fonts(path):
     parts['[Content_Types].xml']=etree.tostring(ct,xml_declaration=True,encoding='UTF-8',standalone=True)
     settings=etree.fromstring(parts['word/settings.xml'])
     if FONT_MODE == 'embedded':etree.SubElement(settings,'{'+w+'}embedTrueTypeFonts')
-    else:
-        m='http://schemas.openxmlformats.org/officeDocument/2006/math'
-        for math_font in settings.iter('{'+m+'}mathFont'):
-            math_font.set('{'+m+'}val','Times New Roman')
+    m='http://schemas.openxmlformats.org/officeDocument/2006/math'
+    for math_font in settings.iter('{'+m+'}mathFont'):
+        math_font.set('{'+m+'}val',font_name('math'))
     parts['word/settings.xml']=etree.tostring(settings,xml_declaration=True,encoding='UTF-8',standalone=True)
     stamp=build_timestamp()
     with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
@@ -400,16 +411,40 @@ def text_color(ch):
     return ''.join(f'{max(0,min(255,round(c*255))):02X}' for c in color)
 
 
-def add_native_rotations(doc,page):
-    """Use native DrawingML textbox orientation, including scaled ±90°.
+def wps_rotated_cell(doc, page, chars, size):
+    """Keep rotated labels as visible, searchable text in WPS exports."""
+    first, last = chars[0], chars[-1]
+    upwards = first['matrix'][1] > 0
+    start_y = page.height - first['matrix'][5]
+    length = abs(last['matrix'][5] - first['matrix'][5]) + last['adv'] * abs(last['matrix'][1])
+    height = max(1, round((length + max(1, size * .1)) * 20))
+    width = max(1, round(size * 20))
+    # WPS positions the baseline 0.855 em into a bottom-to-top cell.
+    left = round((first['matrix'][4] - size * (.855 if upwards else .145)) * 20)
+    top = round(start_y * 20) - height if upwards else round(start_y * 20)
+    table = doc.add_table(rows=1, cols=1)
+    table.autofit = False
+    properties = table._tbl.tblPr
+    properties.insert(0, el('w:tblpPr', horzAnchor='page', vertAnchor='page',
+                            tblpX=left, tblpY=top, leftFromText=0, rightFromText=0,
+                            topFromText=0, bottomFromText=0))
+    properties.insert(1, el('w:tblOverlap', val='overlap'))
+    properties.find(qn('w:tblW')).attrib.update({qn('w:w'): str(width), qn('w:type'): 'dxa'})
+    margins = el('w:tblCellMar')
+    for side in ('top', 'left', 'bottom', 'right'):
+        margins.append(el('w:' + side, w=0, type='dxa'))
+    properties.append(margins)
+    table.columns[0].width = Pt(width / 20)
+    row = table.rows[0]
+    row._tr.get_or_add_trPr().append(el('w:trHeight', val=height, hRule='exact'))
+    cell = row.cells[0]
+    cell.width = Pt(width / 20)
+    cell._tc.get_or_add_tcPr().append(el('w:textDirection', val='btLr' if upwards else 'tbRl'))
+    return cell.paragraphs[0]._p
 
-    Word framePr/textDirection is rendered as an unrotated narrow column by
-    WPS. A native text shape's bodyPr orientation is supported by both target
-    renderers and keeps its visible text searchable and editable.
-    """
-    wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
-    a='http://schemas.openxmlformats.org/drawingml/2006/main'
-    wps='http://schemas.microsoft.com/office/word/2010/wordprocessingShape'
+
+def add_native_rotations(doc,page):
+    """Write editable quarter-turn text in the requested renderer profile."""
     groups={}
     for ch in page.chars:
         if can_native_rotate(ch) and fallback_reason(ch) is None:
@@ -429,43 +464,13 @@ def add_native_rotations(doc,page):
         if cluster:clusters.append(cluster)
     glyphs=0;calibrated_frames=0
     for chars in clusters:
-        x=min(ch['x0'] for ch in chars);y=min(ch['top'] for ch in chars)
-        width=max(ch['x1'] for ch in chars)-x;height=max(ch['bottom'] for ch in chars)-y
-        size=round(chars[0]['codex_fontsize']*abs(chars[0]['matrix'][1])*2)/2
-        # Font half-point rounding and replacement-font advances can extend
-        # the last glyph beyond the PDF's exact advance box. Add reading-end
-        # room while keeping the first glyph's absolute anchor unchanged.
-        padding=max(1.0,size*.1)
-        if chars[0]['matrix'][1]>0:y-=padding
-        height+=padding
-        # WPS for macOS offsets larger native quarter-turn textboxes relative
-        # to portable/LibreOffice layout. Keep this explicit renderer profile
-        # separate from source coordinates, font metrics, and small labels.
-        calibration=ROTATION_CALIBRATION[LAYOUT_PROFILE]
-        if size>=calibration['min_font_size_pt']:
-            x+=calibration['x_offset_pt'];y+=calibration['y_offset_pt']
-            if calibration['x_offset_pt'] or calibration['y_offset_pt']:calibrated_frames+=1
-        p=doc.add_paragraph();p._p.get_or_add_pPr().append(el('w:spacing',before=0,after=0,line=1,lineRule='exact'))
-        drawing=OxmlElement('w:drawing');p.add_run()._r.append(drawing)
-        anchor=etree.SubElement(drawing,'{'+wp+'}anchor',nsmap={'wp':wp,'a':a,'wps':wps},distT='0',distB='0',distL='0',distR='0',simplePos='0',relativeHeight='1',behindDoc='0',locked='0',layoutInCell='1',allowOverlap='1')
-        etree.SubElement(anchor,'{'+wp+'}simplePos',x='0',y='0')
-        for tag,value in [('positionH',x),('positionV',y)]:
-            pos=etree.SubElement(anchor,'{'+wp+'}'+tag,relativeFrom='page');etree.SubElement(pos,'{'+wp+'}posOffset').text=str(round(value*12700))
-        cx=str(round(width*12700));cy=str(round(height*12700))
-        etree.SubElement(anchor,'{'+wp+'}extent',cx=cx,cy=cy)
-        etree.SubElement(anchor,'{'+wp+'}wrapNone')
-        shape_id=doc.part.next_id
-        etree.SubElement(anchor,'{'+wp+'}docPr',id=str(shape_id),name=f'Native rotated text {shape_id}')
-        etree.SubElement(anchor,'{'+wp+'}cNvGraphicFramePr')
-        graphic=etree.SubElement(anchor,'{'+a+'}graphic')
-        data=etree.SubElement(graphic,'{'+a+'}graphicData',uri=wps)
-        shape=etree.SubElement(data,'{'+wps+'}wsp');etree.SubElement(shape,'{'+wps+'}cNvSpPr',txBox='1')
-        sp=etree.SubElement(shape,'{'+wps+'}spPr');xf=etree.SubElement(sp,'{'+a+'}xfrm')
-        etree.SubElement(xf,'{'+a+'}off',x='0',y='0');etree.SubElement(xf,'{'+a+'}ext',cx=cx,cy=cy)
-        geometry=etree.SubElement(sp,'{'+a+'}prstGeom',prst='rect');etree.SubElement(geometry,'{'+a+'}avLst')
-        etree.SubElement(sp,'{'+a+'}noFill');etree.SubElement(etree.SubElement(sp,'{'+a+'}ln'),'{'+a+'}noFill')
-        textbox=etree.SubElement(shape,'{'+wps+'}txbx');content=OxmlElement('w:txbxContent');textbox.append(content)
-        tp=OxmlElement('w:p');content.append(tp);pp=OxmlElement('w:pPr');tp.append(pp)
+        size = max(.5, round(chars[0]['codex_fontsize'] * abs(chars[0]['matrix'][1]) * 2) / 2)
+        if LAYOUT_PROFILE == 'wps-mac':
+            tp = wps_rotated_cell(doc, page, chars, size)
+            calibrated_frames += 1
+        else:
+            tp = rotated_textbox(doc, chars, size)
+        pp = tp.get_or_add_pPr()
         pp.append(el('w:spacing',before=0,after=0,line=max(1,round(size*20)),lineRule='exact'))
         for i,ch in enumerate(chars):
             text,bold,italic=native_text_style(ch);family=font_name(ch['fontname'])
@@ -483,10 +488,46 @@ def add_native_rotations(doc,page):
             advance=abs(chars[i+1]['matrix'][5]-ch['matrix'][5]) if i+1<len(chars) else source_width
             rp.append(el('w:spacing',val=round((advance-normal_width)*20/max(1,len(text)))))
             t=OxmlElement('w:t');t.set('{http://www.w3.org/XML/1998/namespace}space','preserve');t.text=text;run.append(t)
-        body=etree.SubElement(shape,'{'+wps+'}bodyPr',vert='vert270' if chars[0]['matrix'][1]>0 else 'vert',wrap='none',lIns='0',tIns='0',rIns='0',bIns='0',anchor='t',anchorCtr='0')
-        etree.SubElement(body,'{'+a+'}noAutofit')
         glyphs+=len(chars)
     return len(clusters),glyphs,calibrated_frames
+
+def rotated_textbox(doc, chars, size):
+    wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
+    a='http://schemas.openxmlformats.org/drawingml/2006/main'
+    wps='http://schemas.microsoft.com/office/word/2010/wordprocessingShape'
+    x=min(ch['x0'] for ch in chars);y=min(ch['top'] for ch in chars)
+    width=max(ch['x1'] for ch in chars)-x;height=max(ch['bottom'] for ch in chars)-y
+    # Font half-point rounding and replacement-font advances can extend
+    # the last glyph beyond the PDF's exact advance box. Add reading-end
+    # room while keeping the first glyph's absolute anchor unchanged.
+    padding=max(1.0,size*.1)
+    if chars[0]['matrix'][1]>0:y-=padding
+    height+=padding
+    p=doc.add_paragraph();p._p.get_or_add_pPr().append(el('w:spacing',before=0,after=0,line=1,lineRule='exact'))
+    drawing=OxmlElement('w:drawing');p.add_run()._r.append(drawing)
+    anchor=etree.SubElement(drawing,'{'+wp+'}anchor',nsmap={'wp':wp,'a':a,'wps':wps},distT='0',distB='0',distL='0',distR='0',simplePos='0',relativeHeight='1',behindDoc='0',locked='0',layoutInCell='1',allowOverlap='1')
+    etree.SubElement(anchor,'{'+wp+'}simplePos',x='0',y='0')
+    for tag,value in [('positionH',x),('positionV',y)]:
+        pos=etree.SubElement(anchor,'{'+wp+'}'+tag,relativeFrom='page');etree.SubElement(pos,'{'+wp+'}posOffset').text=str(round(value*12700))
+    cx=str(round(width*12700));cy=str(round(height*12700))
+    etree.SubElement(anchor,'{'+wp+'}extent',cx=cx,cy=cy)
+    etree.SubElement(anchor,'{'+wp+'}wrapNone')
+    shape_id=doc.part.next_id
+    etree.SubElement(anchor,'{'+wp+'}docPr',id=str(shape_id),name=f'Native rotated text {shape_id}')
+    etree.SubElement(anchor,'{'+wp+'}cNvGraphicFramePr')
+    graphic=etree.SubElement(anchor,'{'+a+'}graphic')
+    data=etree.SubElement(graphic,'{'+a+'}graphicData',uri=wps)
+    shape=etree.SubElement(data,'{'+wps+'}wsp');etree.SubElement(shape,'{'+wps+'}cNvSpPr',txBox='1')
+    sp=etree.SubElement(shape,'{'+wps+'}spPr');xf=etree.SubElement(sp,'{'+a+'}xfrm')
+    etree.SubElement(xf,'{'+a+'}off',x='0',y='0');etree.SubElement(xf,'{'+a+'}ext',cx=cx,cy=cy)
+    geometry=etree.SubElement(sp,'{'+a+'}prstGeom',prst='rect');etree.SubElement(geometry,'{'+a+'}avLst')
+    etree.SubElement(sp,'{'+a+'}noFill');etree.SubElement(etree.SubElement(sp,'{'+a+'}ln'),'{'+a+'}noFill')
+    textbox=etree.SubElement(shape,'{'+wps+'}txbx');content=OxmlElement('w:txbxContent');textbox.append(content)
+    tp=OxmlElement('w:p');content.append(tp)
+    body=etree.SubElement(shape,'{'+wps+'}bodyPr',vert='vert270' if chars[0]['matrix'][1]>0 else 'vert',wrap='none',lIns='0',tIns='0',rIns='0',bIns='0',anchor='t',anchorCtr='0')
+    etree.SubElement(body,'{'+a+'}noAutofit')
+    return tp
+
 
 @lru_cache(maxsize=128)
 def metric_font(font,bold,italic):
@@ -502,10 +543,12 @@ def add_line(doc, chars, page, idx, offset):
         return False
     p=doc.add_paragraph()
     pp=p._p.get_or_add_pPr()
-    pp.append(el('w:framePr',w=round(min(page.width-x,width+40)*20),h=round(fs*1.6*20),hRule='atLeast',wrap='none',hAnchor='page',vAnchor='page',x=round(x*20),y=round((base-fs*.90+offset)*20)))
+    frame_x = round(x * 20)
+    pp.append(el('w:framePr',w=round(min(page.width-x,width+40)*20),h=round(fs*1.6*20),hRule='atLeast',wrap='none',hAnchor='page',vAnchor='page',x=frame_x,y=round((base-fs*.90+offset)*20)))
     pp.append(el('w:spacing',before=0,after=0,line=round(fs*1.1*20),lineRule='exact'))
     pp.append(el('w:ind',left=0,right=0,firstLine=0))
     pp.append(el('w:jc',val='left'))
+    cursor = frame_x / 20
     for i,ch in enumerate(chars):
         text,bold,italic=native_text_style(ch)
         glyph_text=text
@@ -528,8 +571,12 @@ def add_line(doc, chars, page, idx, offset):
             stretch=max(1,min(600,round((ch['x1']-ch['x0'])/glyph_width*100))) if glyph_width else 100
             rp.append(el('w:w',val=stretch))
             normalwidth*=stretch/100
-        advance=chars[i+1]['x0']-ch['x0'] if i+1<len(chars) else ch['x1']-ch['x0']
-        rp.append(el('w:spacing',val=round((advance-normalwidth)*20/len(text))))
+        # Quantize against the next absolute source position. Rounding each
+        # advance independently can drift across a long line of text.
+        next_x = chars[i+1]['x0'] if i+1<len(chars) else ch['x1']
+        spacing = round((next_x - cursor - normalwidth) * 20 / len(text))
+        rp.append(el('w:spacing',val=spacing))
+        cursor += normalwidth + spacing * len(text) / 20
         rp.append(el('w:color',val=text_color(ch)))
     return True
 

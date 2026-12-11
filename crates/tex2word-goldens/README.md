@@ -7,7 +7,7 @@ in `src/lib.rs`: inputs and expected outputs are stored under
 
 The current expected values are a maintained regression baseline, not an
 untouched Python capture. Earlier reviewed Rust snapshot updates are described
-under “Regression snapshots” in the root `CHANGELOG.md`. Some updates replaced
+under “Regression snapshots” in [`docs/CHANGELOG.md`](../../docs/CHANGELOG.md). Some updates replaced
 expected hashes without storing their corresponding payload blobs. For example,
 the expected hash
 `fa16fadebf1295773649d188935617e26675a8967c8cff84811ecdb96b796f8d` has no

@@ -1,9 +1,10 @@
-# PDF-coordinate reconstruction and verification only; the Rust core does not
-# require Python. Versions recorded from the working CPython 3.12.14 runtime
-# on 2026-11-28. Pin pdfminer.six because glyph extraction uses its render hook.
+# Project PDF reconstruction, verification, and searchable WPS export copies.
+# The Rust core does not require Python. Glyph extraction uses the pinned
+# pdfminer.six render hook.
 pdfplumber==0.11.9
 pdfminer.six==20251230
 pypdf==6.21.4
+fonttools==4.61.1
 python-docx==1.2.0
 Pillow==13.0.0
 numpy==2.3.5
