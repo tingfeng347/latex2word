@@ -2145,13 +2145,14 @@ impl Builder {
                         // makes WPS start the continuous two-column section on
                         // the next page. Keep numbered author notes with the
                         // editable first-column front matter.
-                        let acm = self.acm_sigconf.as_mut().unwrap();
-                        out.extend(acm.notes.drain(..).map(|inlines| {
-                            Block::Paragraph(Paragraph {
-                                inlines,
-                                ..Default::default()
-                            })
-                        }));
+                        if let Some(acm) = self.acm_sigconf.as_mut() {
+                            out.extend(acm.notes.drain(..).map(|inlines| {
+                                Block::Paragraph(Paragraph {
+                                    inlines,
+                                    ..Default::default()
+                                })
+                            }));
+                        }
                     }
                     self.title_done = true;
                     if self.doc_class == "thuthesis" {
