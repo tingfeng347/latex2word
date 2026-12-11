@@ -137,6 +137,6 @@
   },
   "fixture_provenance": {
     "source": "diagnostics/repair-051-layout/actual-candidate-final/evidence.json",
-    "purpose": "Captured values for converter integration regression; actual PDF noninterference is tested separately by scripts/test_heading_layout.py"
+    "purpose": "Captured values for converter integration regression; actual PDF noninterference is tested separately by apps/latex2word/test_heading_layout.py"
   }
 }

@@ -48,7 +48,7 @@ class MathSymbolPipelineTests(unittest.TestCase):
                 self.assertEqual(result["conversion_input"]["math_symbol_overrides"], {name: value})
 
     def cli(self, kind, *args):
-        return subprocess.run([sys.executable, str(pipeline.ROOT / "scripts/project_pipeline.py"),
+        return subprocess.run([sys.executable, str(pipeline.APP_DIR / "project_pipeline.py"),
                                kind, str(self.fixture.project), *args],
                               capture_output=True, text=True)
 

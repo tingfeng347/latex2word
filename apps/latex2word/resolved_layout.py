@@ -18,7 +18,7 @@ try:
     import heading_layout
 except ModuleNotFoundError:
     # Diagnostic callers also load this file by its absolute path rather
-    # than making scripts/ an import search directory.
+    # than adding this directory to the import path.
     import importlib.util
     _heading_spec = importlib.util.spec_from_file_location("heading_layout", Path(__file__).with_name("heading_layout.py"))
     heading_layout = importlib.util.module_from_spec(_heading_spec)

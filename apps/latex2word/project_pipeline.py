@@ -27,7 +27,8 @@ import zipfile
 
 import resolved_layout
 
-ROOT = Path(__file__).resolve().parents[1]
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parents[1]
 MAX_FILES, MAX_BYTES = 10000, 512 * 1024 * 1024
 STAGES = ("prepare", "reference", "convert", "render", "verify", "metrics")
 SOURCE_DATE_EPOCH = "315532800"
@@ -731,7 +732,7 @@ def renderer_command(args):
             raise ValueError("renderer command must be a JSON array of argument strings")
         label = args.renderer_label or "external-unverified"
     else:
-        command = [sys.executable, str(ROOT / "scripts/export_wps_pdf.py"), "{input}", "{output}", "--timeout", str(args.timeout), "--report", "{report}"]
+        command = [sys.executable, str(APP_DIR / "export_wps_pdf.py"), "{input}", "{output}", "--timeout", str(args.timeout), "--report", "{report}"]
         label = "wps-macos-native-ui"
     if not any("{input}" in x for x in command) or not any("{output}" in x for x in command):
         raise ValueError("renderer argv requires {input} and {output}")
@@ -932,7 +933,7 @@ def _run_project(source, out, args, case, manual, result):
             else:
                 if not ref_pdf:
                     raise ValueError("pdf-layout mode requires successful reference build")
-                command = [sys.executable, ROOT / "scripts/pdf_to_positioned_docx.py", ref_pdf, docx, "--report", report, "--layout-profile", args.layout_profile, "--work-dir", out / "pdf-layout-build"]
+                command = [sys.executable, APP_DIR / "pdf_to_positioned_docx.py", ref_pdf, docx, "--report", report, "--layout-profile", args.layout_profile, "--work-dir", out / "pdf-layout-build"]
                 if args.pdftoppm:
                     command += ["--pdftoppm", args.pdftoppm]
             env = evaluation_environment()
@@ -998,7 +999,7 @@ def _run_project(source, out, args, case, manual, result):
         verified = None
         if reference and rendered:
             def verify():
-                command = [sys.executable, ROOT / "scripts/verify_pdf_replica.py", ref_pdf, docx, exported, "--work-dir", out / "comparison", "--report", out / "acceptance-report.json"]
+                command = [sys.executable, APP_DIR / "verify_pdf_replica.py", ref_pdf, docx, exported, "--work-dir", out / "comparison", "--report", out / "acceptance-report.json"]
                 if args.mode == "native":
                     command += ["--native-semantic-text"]
                 if args.pdftoppm:
@@ -1055,7 +1056,7 @@ def provenance(args):
                 tool_versions[tool] = {"path": executable, "error": str(error)}
         else:
             tool_versions[tool] = None
-    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(ROOT / "scripts/verify_pdf_replica.py"), "supporting_scripts": {name: file_info(ROOT / "scripts" / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (ROOT / "scripts" / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
+    return {"created_at": now(), "python": sys.version, "platform": platform.platform(), "python_packages": versions, "tex_tools": tool_versions, "date_policy": {"SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH, "FORCE_SOURCE_DATE": "1", "TZ": "UTC"}, "git_head": git("rev-parse", "HEAD").decode().strip(), "git_status": git("status", "--short").decode(), "tracked_diff_sha256": hashlib.sha256(git("diff", "HEAD")).hexdigest(), "converter": file_info(converter) if converter.is_file() else {"path": str(converter), "missing": True}, "runner": file_info(Path(__file__)), "verifier": file_info(APP_DIR / "verify_pdf_replica.py"), "supporting_scripts": {name: file_info(APP_DIR / name) for name in ("blind_metrics.py", "docx_crossrefs.py", "docx_page_fields.py", "export_wps_pdf.py", "export_wps_pdf_macos.py", "resolved_layout.py", "heading_layout.py", "wps_quality_pixels.py", "wps_quality_capture.swift", "assets/wps-quality/high-12.1.29697-dark-2x.png", "assets/wps-quality/high-12.1.29697-dark-2x.json", "assets/wps-quality/high-12.1.29697-light-2x.png", "assets/wps-quality/high-12.1.29697-light-2x.json") if (APP_DIR / name).is_file()}, "renderer": renderer_command(args), "mode": args.mode, "layout_profile": args.layout_profile, "font_overrides": target_font_overrides(args), "language_override": getattr(args, "lang", None), "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair."}
 
 
 @contextmanager

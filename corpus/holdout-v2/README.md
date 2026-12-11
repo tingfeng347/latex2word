@@ -24,7 +24,7 @@ manifest.json SHA-256：
     revtex-apssamp  f5981a16553df31ae50937996687a08643cf70b447dbfc8d85e10814d1d7da74
     tufte-handout  663fd2ac8d82780a45e89a630c6ccf71ddce9c9e68227a9027f6430e224b1764
 
-树哈希遵循现有 scripts/project_pipeline.py 的路径升序规则：对每项拼接 UTF-8(path)、0x00、ASCII(file SHA-256)、0x0A，再做 SHA-256。现有 validate_manifest、snapshot 和显式主文件识别均已通过只读核验；每个副本都与 manifest 所列 installed_path 逐字节相等。selection-verification.json 保留了核验结果与旧 manifest、ledger 的保护哈希。没有调用 batch。
+树哈希遵循现有 apps/latex2word/project_pipeline.py 的路径升序规则：对每项拼接 UTF-8(path)、0x00、ASCII(file SHA-256)、0x0A，再做 SHA-256。现有 validate_manifest、snapshot 和显式主文件识别均已通过只读核验；每个副本都与 manifest 所列 installed_path 逐字节相等。selection-verification.json 保留了核验结果与旧 manifest、ledger 的保护哈希。没有调用 batch。
 
 ## 必须保留的限制
 

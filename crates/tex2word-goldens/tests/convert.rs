@@ -21,7 +21,7 @@ static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// With `T2W_GOLDEN_UPDATE=1`, cases whose IR and report still match but
 /// whose `docx` parts differ have the new part hashes written back to
 /// `out.json` (an intentional, documented divergence from the Python
-/// reference; see CHANGELOG.md). Everything else still fails the test.
+/// reference; see docs/CHANGELOG.md). Everything else still fails the test.
 fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
     let source = case.arg("source").and_then(Value::as_str)?.to_string();
     let m = materialize(case);
