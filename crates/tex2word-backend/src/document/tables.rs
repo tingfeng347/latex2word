@@ -1,5 +1,7 @@
 //! Table geometry, borders, and the vertical merge contract.
 
+mod natural;
+
 use super::{set_align, styled_paragraph, suppress_first_line_indent, DocumentWriter};
 use std::collections::HashMap;
 use tex2word_ir::{Block, Inline, Table, TableCell};
@@ -8,7 +10,30 @@ use tex2word_ooxml::xml::{el, qn, sub, Element};
 
 impl DocumentWriter<'_> {
     pub(super) fn table(&mut self, block: &Table, body: &mut Element) {
-        body.append(self.table_element(block));
+        let root = body.is(&qn("w:body"));
+        let table = self.table_element(block, root);
+        // Adjacent native tables can be imported as a single grid using the
+        // last table's width. Only separate pairs affected by our new widths.
+        if root
+            && body.children.last().is_some_and(|previous| {
+                previous.is(&qn("w:tbl"))
+                    && (has_preferred_width(previous) || has_preferred_width(&table))
+            })
+        {
+            let paragraph = sub(body, "w:p", &[]);
+            let properties = sub(paragraph, "w:pPr", &[]);
+            sub(
+                properties,
+                "w:spacing",
+                &[
+                    ("w:before", "0"),
+                    ("w:after", "0"),
+                    ("w:line", "1"),
+                    ("w:lineRule", "exact"),
+                ],
+            );
+        }
+        body.append(table);
         if let Some(caption) = &block.caption {
             let c = self.caption(
                 "Table",
@@ -37,11 +62,11 @@ impl DocumentWriter<'_> {
                 block.caption_numbered,
             ));
         }
-        content.append(self.table_element(block));
+        content.append(self.table_element(block, true));
         body.append(sdt);
     }
 
-    fn table_element(&mut self, block: &Table) -> Element {
+    fn table_element(&mut self, block: &Table, root: bool) -> Element {
         let mut tbl = el("w:tbl", &[]);
         let ncols = block
             .rows
@@ -77,7 +102,28 @@ impl DocumentWriter<'_> {
                 let col_tw = (self.text_width_emu as f64 / 635.0 / ncols.max(1) as f64) as i64;
                 widths = vec![Some(col_tw); ncols.max(0) as usize];
             } else {
-                sub(tpr, "w:tblW", &[("w:w", "0"), ("w:type", "auto")]);
+                if let Some(grid) = root
+                    .then(|| {
+                        natural::widths(block, &self.preamble, text_width_twips, cell_margin_twips)
+                    })
+                    .flatten()
+                {
+                    let total = grid.iter().sum::<i64>();
+                    sub(
+                        tpr,
+                        "w:tblW",
+                        &[("w:w", &total.to_string()), ("w:type", "dxa")],
+                    );
+                    widths = grid.into_iter().map(Some).collect();
+                } else {
+                    sub(tpr, "w:tblW", &[("w:w", "0"), ("w:type", "auto")]);
+                    // p{width} column widths -> twips (dxa); 914400 EMU = 1440 twips
+                    widths = block
+                        .colwidths
+                        .iter()
+                        .map(|w| w.filter(|w| *w != 0.0).map(|w| (w / 635.0) as i64))
+                        .collect();
+                }
                 let borders = sub(tpr, "w:tblBorders", &[]);
                 for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
                     if block.booktabs {
@@ -90,12 +136,6 @@ impl DocumentWriter<'_> {
                         );
                     }
                 }
-                // p{width} column widths -> twips (dxa); 914400 EMU = 1440 twips
-                widths = block
-                    .colwidths
-                    .iter()
-                    .map(|w| w.filter(|w| *w != 0.0).map(|w| (w / 635.0) as i64))
-                    .collect();
             }
             if let Some(alignment) = block
                 .align
@@ -309,6 +349,13 @@ impl DocumentWriter<'_> {
         self.text_width_emu = page_width;
         tr.append(tc);
     }
+}
+
+fn has_preferred_width(table: &Element) -> bool {
+    table
+        .find_path(&[&qn("w:tblPr"), &qn("w:tblW")])
+        .and_then(|w| w.get(&qn("w:type")))
+        == Some("dxa")
 }
 
 /// Set one horizontal rule on a table cell, preserving any other cell borders
