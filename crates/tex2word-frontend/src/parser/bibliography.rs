@@ -63,10 +63,12 @@ pub(crate) fn keep_formatted(
     bbl: bool,
 ) -> Option<Vec<Inline>> {
     render::formatted_inlines_text(&inlines)?;
-    normalize_formatted(&mut inlines, bbl);
-    (render::formatted_inlines_text(&inlines).as_deref()
-        == Some(render::format_reference(item).as_str()))
-    .then_some(inlines)
+    let reference = render::format_reference(item);
+    // A terminal REVTeX Stop can leave a question mark or no punctuation.
+    // Adding a period in that case would discard an otherwise exact style tree.
+    normalize_formatted(&mut inlines, bbl && reference.ends_with('.'));
+    (render::formatted_inlines_text(&inlines).as_deref() == Some(reference.as_str()))
+        .then_some(inlines)
 }
 
 /// Reuse the normal frontend's inline semantics in an isolated builder. An
@@ -410,4 +412,33 @@ pub(crate) fn resolve_scopes(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revtex_stop_keeps_emphasis_and_unsafe_markup_reports_its_key() {
+        let mut items = bbl::parse_bbl_with_formatting(
+            r"\bibitem{title}\BibitemOpen\href@noop{}{\emph{Why?}}\BibitemShut{Stop}%
+\bibitem{math}Cost $n$\BibitemShut{NoStop}%",
+        );
+        let mut builder = Builder::new(ConversionReport::default());
+        hydrate_formatted(&mut items, &mut builder);
+        let title = items.get("title").unwrap();
+        let runs = title.formatted_inlines.as_deref().unwrap();
+        assert!(runs.iter().any(|run| matches!(run, Inline::Emphasis(_))));
+        assert_eq!(
+            render::formatted_inlines_text(runs).as_deref(),
+            Some("Why?")
+        );
+        assert!(!title.csl_fields.contains_key("_formatted_latex"));
+        let math = items.get("math").unwrap();
+        assert_eq!(render::format_reference(math), "Cost n.");
+        assert!(math.formatted_inlines.is_none());
+        let warnings = builder.report.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("entry 'math'"));
+    }
 }
