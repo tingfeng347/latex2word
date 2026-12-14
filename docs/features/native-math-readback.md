@@ -35,3 +35,5 @@
 分数类型也按同一边界处理：OMML 规范中 `m:fPr/m:type` 省略或缺省值是普通横线分数，`noBar` 是无横线堆叠；当前 AST 没有可靠的线性或斜分数模型，所以 `lin`、`skw` 和未知值会报错，不把它们静默变成 `\frac`。
 
 上述 DOCX 编辑测试通过修改实际转换包中的原生 XML 模拟编辑，不冒充 Word 或 WPS 保存。已有真实 WPS 保存语料继续参与回归，来源见 [fixture 清单](../../crates/tex2word/tests/fixtures/roundtrip/README.md)。
+
+公式内的活动字符 `~` 和 `\nobreakspace` 以不换行空格写入原生 OMML，回读时还原为 `~`。在公式编辑器中输入的可见波浪号使用 `\text{\textasciitilde}` 表达，区别于空格、关系符 `\sim` 和重音 `\tilde`。见[行内与独立公式回归](../../crates/tex2word-math/tests/math_ties.rs)。

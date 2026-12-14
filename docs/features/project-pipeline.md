@@ -175,3 +175,9 @@ review 不接受 out，只导入既有运行；不重编译、不重转换、不
 ## 结果的适用范围
 
 六种类只说明结构多样性，不是代表性抽样。官方短示例/模板与真实长论文、复杂数学、宏包组合或模板定制仍有明显差别；本机 TeX Live、字体、应用和引擎版本也不代表其他系统。不能据六例或单一应用推出通用“无需人工修复”“可靠上传服务”或总体成功率。
+
+### 原生排版的检查范围
+
+完整项目转换用[实测栏宽和字体](evaluated-layout.md)控制正文。图形段落使用 `keepNext` 跟随图注，子图组用 `cantSplit` 约束单行，图注自身用 `keepLines`，后续正文可以继续重排。超出整页的对象仍可能拆分。参见[图注回归](../../crates/tex2word-backend/tests/native_figure_layout.rs)、[原生表格列宽](native-table-layout.md)、[公式回读](native-math-readback.md)和[参考文献排版](native-bibliography.md)。
+
+正式验收应同时对照同一份 DOCX 的 WPS 导出、`acceptance-report.json` 的页面差异和 `metrics.json` 的语义对象统计。页数相等或图表数量相等都不能单独证明原稿级还原。
