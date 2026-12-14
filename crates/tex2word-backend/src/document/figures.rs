@@ -55,7 +55,7 @@ impl DocumentWriter<'_> {
             // A figure SDT identifies ownership, but does not keep its paragraphs
             // on one page. Only link graphics emitted here, never arbitrary
             // body blocks (which can contain prose or explicit page requests).
-            if block.image.is_some() || (block.blocks.is_empty() && block.subfigures.is_empty()) {
+            if block.subfigures.is_empty() && (block.image.is_some() || block.blocks.is_empty()) {
                 for graphic in &mut content.children {
                     keep_with_next(graphic);
                 }
