@@ -4,39 +4,37 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::helpers::{braced_group, kv_list, strip_braces};
+use super::source::{comment_mask, environments, optional, protected, static_text, Environment};
 use crate::macros::{protect_literal_regions, restore_literal_regions};
-use crate::preprocess::strip_comments;
+use crate::parser::helpers::{braced_group, kv_list, strip_braces};
 use tex2word_ir::re::Regex;
 use tex2word_ir::{Block, Inline};
 use tex2word_latexwalker::{Node, NodeKind};
 
-pub(super) const SOURCE_MACRO: &str = "texTwoWordBackmatterSource";
-pub(super) const NATIVE_ENV: &str = "texTwoWordBackmatter";
+pub(in crate::parser) const SOURCE_MACRO: &str = "texTwoWordBackmatterSource";
+pub(in crate::parser) const NATIVE_ENV: &str = "texTwoWordBackmatter";
 const SOURCE_KEY: &str = "texTwoWordBackmatterSource=";
 
 #[derive(Clone)]
-pub(super) struct Call {
+pub(in crate::parser) struct Call {
     pub original: String,
     pub command: String,
     pub title: Result<Option<String>, String>,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct NativeSpec {
+pub(in crate::parser) struct NativeSpec {
     pub profile: &'static str,
     pub page_break_before: bool,
     pub page_break_after: bool,
 }
 
 impl Call {
-    pub(super) fn native_spec(&self) -> Option<NativeSpec> {
+    pub(in crate::parser) fn native_spec(&self) -> Option<NativeSpec> {
         let (profile, page_break_after) = match self.command.as_str() {
             "comments" => ("thuthesis-graduate-comments-zh-v1", true),
             "resolution" => ("thuthesis-graduate-resolution-zh-v1", true),
-            super::thuthesis_acknowledgements::COMMAND => {
-                (super::thuthesis_acknowledgements::PROFILE, false)
-            }
+            super::acknowledgements::COMMAND => (super::acknowledgements::PROFILE, false),
             _ => return None,
         };
         Some(NativeSpec {
@@ -47,15 +45,10 @@ impl Call {
     }
 }
 
-pub(super) struct Prepared {
+pub(in crate::parser) struct Prepared {
     pub source: String,
     pub calls: HashMap<String, Call>,
     pub native_context: bool,
-}
-
-fn protected(source: &str) -> String {
-    let (source, _) = protect_literal_regions(source);
-    strip_comments(&source)
 }
 
 fn mutation(source: &str) -> bool {
@@ -214,7 +207,7 @@ fn packages(
 }
 
 fn audit(source: &str, base_dir: &str) -> Result<bool, String> {
-    super::chapter_pagination::inspect(source, base_dir)?;
+    crate::parser::chapter_pagination::inspect(source, base_dir)?;
     let source = protected(source);
     if mutation(&source) {
         return Err("source overrides backmatter definitions, hooks, or formatting".into());
@@ -231,7 +224,7 @@ fn audit(source: &str, base_dir: &str) -> Result<bool, String> {
     }
     let class = std::fs::read_to_string(base.join("thuthesis.cls"))
         .map_err(|_| "the local backmatter class is unreadable".to_string())?;
-    if !super::thuthesis_pages::audited_class(&class) {
+    if !super::pages::audited_class(&class) {
         return Err("the local backmatter class is not the complete audited thuthesis".into());
     }
     let declaration = Regex::new(r"\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*thuthesis\s*\}");
@@ -292,33 +285,7 @@ fn default_title(base_dir: &str, command: &str) -> Result<String, String> {
         .find(&declaration)
         .ok_or_else(|| "audited backmatter title unavailable".to_string())?
         + declaration.len();
-    static_text(braced_group(&class, start).0)
-}
-
-fn static_text(value: &str) -> Result<String, String> {
-    let mut depth = 0usize;
-    let mut text = String::new();
-    for ch in value.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth = depth
-                    .checked_sub(1)
-                    .ok_or_else(|| "unbalanced backmatter title".to_string())?
-            }
-            '\\' | '#' | '$' | '&' | '^' | '_' | '~' | '%' => {
-                return Err("dynamic or nonliteral backmatter title".into())
-            }
-            c if c.is_control() && !c.is_whitespace() => {
-                return Err("control character in backmatter title".into())
-            }
-            c => text.push(c),
-        }
-    }
-    if depth != 0 {
-        return Err("unbalanced backmatter title".into());
-    }
-    Ok(text)
+    static_text("backmatter", braced_group(&class, start).0)
 }
 
 fn title(options: Option<&str>, default: &str) -> Result<String, String> {
@@ -327,73 +294,19 @@ fn title(options: Option<&str>, default: &str) -> Result<String, String> {
     };
     // Validate balance before the existing top-level comma splitter, which is
     // deliberately tolerant for general conversion.
-    static_text(options)?;
+    static_text("backmatter", options)?;
     let keys = kv_list(options);
     if keys.len() != 1 {
         return Err("multiple backmatter options are unproven".into());
     }
     match (keys[0].0.as_str(), keys[0].1.as_deref()) {
-        ("name", Some(value)) => static_text(&strip_braces(value)),
-        (_, None) => static_text(&strip_braces(&keys[0].0)),
+        ("name", Some(value)) => static_text("backmatter", &strip_braces(value)),
+        (_, None) => static_text("backmatter", &strip_braces(&keys[0].0)),
         _ => Err("unknown backmatter option".into()),
     }
 }
 
-// Keep byte offsets while ignoring comments. Literal regions were already
-// replaced by the shared literal protector before this mask is constructed.
-fn comment_mask(source: &str) -> String {
-    let mut bytes = source.as_bytes().to_vec();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        if bytes[pos] == b'\\' {
-            pos = (pos + 2).min(bytes.len());
-            continue;
-        }
-        if bytes[pos] == b'%' {
-            while pos < bytes.len() && bytes[pos] != b'\n' {
-                bytes[pos] = b' ';
-                pos += 1;
-            }
-        } else {
-            pos += 1;
-        }
-    }
-    String::from_utf8(bytes).expect("comment masking preserves UTF-8")
-}
-
-fn optional(source: &str, start: usize) -> Result<(Option<&str>, usize), String> {
-    let mut pos = start;
-    let bytes = source.as_bytes();
-    while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
-        pos += 1;
-    }
-    if bytes.get(pos) != Some(&b'[') {
-        return Ok((None, start));
-    }
-    let open = pos;
-    let mut braces = 0usize;
-    pos += 1;
-    while pos < bytes.len() {
-        match bytes[pos] {
-            b'\\' => {
-                pos = (pos + 2).min(bytes.len());
-                continue;
-            }
-            b'{' => braces += 1,
-            b'}' => {
-                braces = braces
-                    .checked_sub(1)
-                    .ok_or_else(|| "unbalanced backmatter optional argument".to_string())?
-            }
-            b']' if braces == 0 => return Ok((Some(&source[open + 1..pos]), pos + 1)),
-            _ => {}
-        }
-        pos += 1;
-    }
-    Err("unclosed backmatter optional argument".into())
-}
-
-pub(super) fn prepare(source: &str, base_dir: &str, is_thuthesis: bool) -> Prepared {
+pub(in crate::parser) fn prepare(source: &str, base_dir: &str, is_thuthesis: bool) -> Prepared {
     if !is_thuthesis {
         return Prepared {
             source: source.into(),
@@ -402,159 +315,74 @@ pub(super) fn prepare(source: &str, base_dir: &str, is_thuthesis: bool) -> Prepa
         };
     }
     let proof = audit(source, base_dir);
-    let acknowledgements = super::thuthesis_acknowledgements::inspect(source, base_dir);
+    let acknowledgements = super::acknowledgements::inspect(source, base_dir);
     let reserved = source.contains(SOURCE_MACRO) || source.contains(NATIVE_ENV);
     let (literal_source, literals) = protect_literal_regions(source);
     let mask = comment_mask(&literal_source);
     let events = Regex::new(
         r"\\(begin|end)\s*\{\s*(comments|resolution|(?:acknowledgements?|acknowledgments?|acks)\*?)\s*\}",
     );
-    let document_start = mask.find(r"\begin{document}").unwrap_or(mask.len());
     let mut calls = HashMap::new();
     let mut out = String::new();
     let mut copied = 0usize;
-    let mut pos = 0usize;
-    let mut groups = 0usize;
-    let mut conditionals = 0usize;
-    let bytes = mask.as_bytes();
-    while pos < bytes.len() {
-        match bytes[pos] {
-            b'{' => {
-                groups += 1;
-                pos += 1;
+    for Environment {
+        start,
+        open_end,
+        body_end,
+        end,
+        top_level,
+        name,
+    } in environments(&mask, &events)
+    {
+        let command = name.to_owned();
+        let parsed_option = if command == "comments" {
+            optional("backmatter", &mask, open_end)
+        } else {
+            Ok((None, open_end))
+        };
+        let body_start = parsed_option
+            .as_ref()
+            .map_or(open_end, |(_, end)| *end)
+            .min(body_end);
+        let original = restore_literal_regions(literal_source[start..end].to_string(), &literals);
+        let native_title = proof.clone().and_then(|graduate| {
+            if reserved || !top_level
+                || Regex::new(r"\\(?:string|meaning|noexpand|unexpanded|aftergroup|afterassignment|futurelet|expandafter)\s*$").is_match(&mask[..start]) {
+                return Err("nested, scoped, conditional, generated, or unclosed backmatter use is unproven".into());
             }
-            b'}' => {
-                groups = groups.saturating_sub(1);
-                pos += 1;
+            let (option, _) = parsed_option.as_ref().map_err(Clone::clone)?;
+            let option = option.map(|value| restore_literal_regions(value.to_string(), &literals));
+            if command.starts_with("ack") && command != super::acknowledgements::COMMAND {
+                return Err("this acknowledgements variant has no audited native profile; retaining the complete environment".into());
             }
-            b'\\' => {
-                let start = pos;
-                pos += 1;
-                let name_start = pos;
-                while bytes
-                    .get(pos)
-                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
-                {
-                    pos += 1;
+            if command == super::acknowledgements::COMMAND {
+                if !graduate {
+                    return Err("native acknowledgements requires a Chinese graduate thesis; other degree branches retain their complete source".into());
                 }
-                if pos == name_start {
-                    pos = (pos + 1).min(bytes.len());
-                    continue;
-                }
-                let name = &mask[name_start..pos];
-                if matches!(name, "begingroup" | "bgroup") {
-                    groups += 1;
-                }
-                if matches!(name, "endgroup" | "egroup") {
-                    groups = groups.saturating_sub(1);
-                }
-                if name.starts_with("if") && !matches!(name, "ifthenelse" | "ifdef" | "ifundef") {
-                    conditionals += 1;
-                }
-                if name == "fi" {
-                    conditionals = conditionals.saturating_sub(1);
-                }
-                if name != "begin" {
-                    continue;
-                }
-                let Some(begin) = events
-                    .search_from(&mask, start)
-                    .filter(|m| m.start() == start && m.group_str(1) == "begin")
-                else {
-                    continue;
-                };
-                let mut nesting = 1usize;
-                let mut nested = false;
-                let mut close = None;
-                for event in events.find_iter(&mask[begin.end()..]) {
-                    let offset = begin.end();
-                    // A regex match can start at the second slash of \\end.
-                    // TeX reads that pair as a line break, not an environment
-                    // boundary; only an unescaped control sequence can close.
-                    if mask[..offset + event.start()]
-                        .bytes()
-                        .rev()
-                        .take_while(|byte| *byte == b'\\')
-                        .count()
-                        % 2
-                        != 0
-                    {
-                        continue;
-                    }
-                    if event.group_str(2) != begin.group_str(2) {
-                        nested = true;
-                    }
-                    if event.group_str(1) == "begin" {
-                        nesting += 1;
-                        nested = true;
-                    } else {
-                        nesting -= 1;
-                    }
-                    if nesting == 0 {
-                        close = Some((offset + event.start(), offset + event.end()));
-                        break;
-                    }
-                }
-                let (body_end, end) = close.unwrap_or_else(|| {
-                    let end = mask[begin.end()..]
-                        .find(r"\end{document}")
-                        .map_or(mask.len(), |i| begin.end() + i);
-                    (end, end)
-                });
-                let command = begin.group_str(2).to_string();
-                let parsed_option = if command == "comments" {
-                    optional(&mask, begin.end())
-                } else {
-                    Ok((None, begin.end()))
-                };
-                let body_start = parsed_option
-                    .as_ref()
-                    .map_or(begin.end(), |(_, end)| *end)
-                    .min(body_end);
-                let original =
-                    restore_literal_regions(literal_source[start..end].to_string(), &literals);
-                let native_title = proof.clone().and_then(|graduate| {
-                    if reserved || close.is_none() || nested || groups != 0 || conditionals != 0 || start < document_start
-                        || Regex::new(r"\\(?:string|meaning|noexpand|unexpanded|aftergroup|afterassignment|futurelet|expandafter)\s*$").is_match(&mask[..start]) {
-                        return Err("nested, scoped, conditional, generated, or unclosed backmatter use is unproven".into());
-                    }
-                    let (option, _) = parsed_option.as_ref().map_err(Clone::clone)?;
-                    let option = option.map(|value| restore_literal_regions(value.to_string(), &literals));
-                    if command.starts_with("ack") && command != super::thuthesis_acknowledgements::COMMAND {
-                        return Err("this acknowledgements variant has no audited native profile; retaining the complete environment".into());
-                    }
-                    if command == super::thuthesis_acknowledgements::COMMAND {
-                        if !graduate {
-                            return Err("native acknowledgements requires a Chinese graduate thesis; other degree branches retain their complete source".into());
-                        }
-                        acknowledgements.clone()?;
-                        return Ok(Some(super::thuthesis_acknowledgements::title()));
-                    }
-                    if !graduate { return Ok(None); }
-                    title(option.as_deref(), &default_title(base_dir, &command)?).map(Some)
-                });
-                let id = calls.len().to_string();
-                out.push_str(&literal_source[copied..start]);
-                if matches!(&native_title, Ok(Some(_))) {
-                    out.push_str(&format!("\\begin{{{NATIVE_ENV}}}[{SOURCE_KEY}{id}]"));
-                    out.push_str(&literal_source[body_start..body_end]);
-                    out.push_str(&format!(r"\end{{{NATIVE_ENV}}}"));
-                } else {
-                    out.push_str(&format!("\\{SOURCE_MACRO}{{{id}}}"));
-                }
-                calls.insert(
-                    id,
-                    Call {
-                        original,
-                        command,
-                        title: native_title,
-                    },
-                );
-                copied = end;
-                pos = end;
+                acknowledgements.clone()?;
+                return Ok(Some(super::acknowledgements::title()));
             }
-            _ => pos += 1,
+            if !graduate { return Ok(None); }
+            title(option.as_deref(), &default_title(base_dir, &command)?).map(Some)
+        });
+        let id = calls.len().to_string();
+        out.push_str(&literal_source[copied..start]);
+        if matches!(&native_title, Ok(Some(_))) {
+            out.push_str(&format!("\\begin{{{NATIVE_ENV}}}[{SOURCE_KEY}{id}]"));
+            out.push_str(&literal_source[body_start..body_end]);
+            out.push_str(&format!(r"\end{{{NATIVE_ENV}}}"));
+        } else {
+            out.push_str(&format!("\\{SOURCE_MACRO}{{{id}}}"));
         }
+        calls.insert(
+            id,
+            Call {
+                original,
+                command,
+                title: native_title,
+            },
+        );
+        copied = end;
     }
     out.push_str(&literal_source[copied..]);
     Prepared {
@@ -564,14 +392,14 @@ pub(super) fn prepare(source: &str, base_dir: &str, is_thuthesis: bool) -> Prepa
     }
 }
 
-pub(super) fn source_id(options: &str) -> Option<&str> {
+pub(in crate::parser) fn source_id(options: &str) -> Option<&str> {
     options.strip_prefix(SOURCE_KEY)
 }
 
 // Reject unsupported nodes before Builder consumes them. A post-parse block
 // check alone cannot undo invisible effects such as a label being attached to
 // the preceding chapter or a rejected chapter opening a citation unit.
-pub(super) fn supported_nodes(nodes: &[Node]) -> bool {
+pub(in crate::parser) fn supported_nodes(nodes: &[Node]) -> bool {
     nodes.iter().all(|node| {
         let arguments_safe = || {
             node.nodeargd().is_none_or(|args| {
@@ -643,7 +471,7 @@ pub(super) fn supported_nodes(nodes: &[Node]) -> bool {
     })
 }
 
-pub(super) fn supported_blocks(blocks: &[Block]) -> bool {
+pub(in crate::parser) fn supported_blocks(blocks: &[Block]) -> bool {
     fn inlines(values: &[Inline]) -> bool {
         values.iter().all(|value| match value {
             Inline::Text(_) | Inline::LineBreak(_) => true,
@@ -658,7 +486,7 @@ pub(super) fn supported_blocks(blocks: &[Block]) -> bool {
         .all(|block| matches!(block, Block::Paragraph(value) if inlines(&value.inlines)))
 }
 
-pub(super) fn recheck(prepared: &mut Prepared, source: &str, base_dir: &str) {
+pub(in crate::parser) fn recheck(prepared: &mut Prepared, source: &str, base_dir: &str) {
     if !prepared.native_context {
         return;
     }
@@ -670,13 +498,11 @@ pub(super) fn recheck(prepared: &mut Prepared, source: &str, base_dir: &str) {
         }
         return;
     }
-    if !matches!(proof, Ok(true))
-        || super::thuthesis_acknowledgements::inspect(source, base_dir).is_err()
-    {
+    if !matches!(proof, Ok(true)) || super::acknowledgements::inspect(source, base_dir).is_err() {
         for call in prepared
             .calls
             .values_mut()
-            .filter(|call| call.command == super::thuthesis_acknowledgements::COMMAND)
+            .filter(|call| call.command == super::acknowledgements::COMMAND)
         {
             if matches!(call.title, Ok(Some(_))) {
                 call.title = Err("expanded or conditional source may override acknowledgements state, title, or hooks; retaining the complete original environment".into());

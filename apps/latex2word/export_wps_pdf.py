@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,28 +21,10 @@ import time
 import uuid
 import zipfile
 
+from run_files import sha256, utc_now, write_json
+
 
 BUNDLE_ID = "com.kingsoft.wpsoffice.mac"
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def timestamp():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-    os.replace(temporary, path)
 
 
 def validate_input(path):
@@ -146,7 +126,7 @@ def export(args):
     receipt = {"schema_version": 1, "status": "failed", "success": False,
                "method": "native-ui-export", "application": {"bundle_id": BUNDLE_ID},
                "input": {"path": str(source)}, "output": {"path": str(output)},
-               "started_at": timestamp(), "stage": "preflight"}
+               "started_at": utc_now(), "stage": "preflight"}
     state_path = None
     previous_alarm = None
     try:
@@ -259,7 +239,7 @@ def export(args):
             receipt["input"]["unchanged"] = receipt["input"]["sha256_after"] == receipt["input"]["sha256"]
             if not receipt["input"]["unchanged"]:
                 receipt.update(status="failed", success=False, error="Input DOCX changed during export")
-        receipt.update(finished_at=timestamp(), elapsed_seconds=round(time.monotonic() - started, 3))
+        receipt.update(finished_at=utc_now(), elapsed_seconds=round(time.monotonic() - started, 3))
         # A path-collision failure must never overwrite the DOCX or PDF.
         if report_path not in {source, output}:
             write_json(report_path, receipt)

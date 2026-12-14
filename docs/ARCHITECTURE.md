@@ -14,15 +14,15 @@ engagement (branching, commits, review), see [`CONTRIBUTING.md`](maintenance/CON
   while visual review compares rendered pages locally).
 - Optional: TeX Live + poppler for the TikZ/PDF figure paths (see
   [Acceptance tests](#acceptance-tests-and-external-tools)).
-- To re-record goldens: the Python reference checked out next to this repo
+- To re-record goldens: a separate checkout of the Python reference
   and a Python 3.12 environment with `tex2word` installed without extras (see
   [Goldens](#goldens)).
 
 ```bash
-cargo build --workspace
-cargo test  --workspace
-cargo clippy --workspace --all-targets   # must be warning-free
-cargo fmt --all --check                  # must be clean
+cargo build --workspace --locked
+cargo test --workspace --locked --no-fail-fast
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
 ```
 
 ## What this project is
@@ -54,8 +54,7 @@ That shapes how the code is written:
 
 ## Pipeline
 
-`project_server.py` queues uploaded projects and calls `project_pipeline.py`.
-The pipeline prepares the project, compiles the reference, converts it,
+The workbench prepares each project, compiles the reference, converts it,
 exports through the configured renderer, compares the results, and records
 acceptance. The native path uses the Rust CLI and the conversion stages below.
 
@@ -70,19 +69,40 @@ LaTeX ─► preprocess ─► macros ─► latexwalker ─► parser ─► IR
 `tex2word::pipeline::convert_source` is the port of `pipeline.py`;
 `tex2word::roundtrip` is `roundtrip.py`.
 
+## Local workbench
+
+Run the Python suite from the repository root. The discovery root adds the
+script directory to the import path and finds the `tests/` package.
+
+```bash
+uv sync --locked --python 3.12
+uv run --locked python -m unittest discover -s apps/latex2word -v
+```
+
+Under [`apps/latex2word/`](../apps/latex2word), `project_server.py` queues jobs
+and `project_pipeline.py` coordinates stages, provenance and acceptance. The
+[`pipeline/`](../apps/latex2word/pipeline) modules own project snapshots and
+entry-point selection (`project.py`), reference TeX builds (`reference.py`),
+derived bibliography and layout inputs (`native_input.py`), subprocess
+lifetimes and reproducible dates (`runtime.py`), and manual review against
+frozen file identities (`review.py`). `run_files.py` provides file
+identities and atomic JSON writes for the CLI, server and export tools.
+
 ## Crates
 
 | crate | Python modules | notes |
 |-------|----------------|-------|
 | `tex2word-ir` | `ir.py`, `report.py`, `transforms/crossref.py` | plus the Python-semantics helpers above |
-| `tex2word-ooxml` | lxml, libxml2, `zipfile`/zlib, `backend/ooxml.py` | `xml` (tree + serializer), `parse`, `zip`, `deflate`, `inflate` |
+| `tex2word-ooxml` | lxml, libxml2, `zipfile`/zlib, `backend/ooxml.py` | `xml` (tree + serializer), `parse`, `zip`, `deflate`, `inflate`, `native_controls` (shared Word tags and geometry) |
 | `tex2word-latexwalker` | pylatexenc `latexwalker`, `macrospec`, `latex2text` | spec tables generated from pylatexenc |
 | `tex2word-math` | `mathml/latex_math.py`, `omml.py`, `symbols.py`, `cascade.py`, `imagemath.py`, `omml_reader.py` | |
 | `tex2word-bib` | `bib/bibtex.py`, `bbl.py`, `render.py` | |
-| `tex2word-frontend` | `frontend/*` | `preprocess`, `macros`, `colors`, `siunitx`, `algorithms`, `parser`, `latexml`, `docx_reader` |
-| `tex2word-backend` | `backend/*`, `templates/*`, `bib/zotero.py` | `document` (the writer), `fields`, `package`, `reference`, `templates`, `tikz`, `images`, `raster` |
+| `tex2word-frontend` | `frontend/*` | `preprocess`, `macros`, `colors`, `siunitx`, `algorithms`, `parser` (including `parser/thuthesis/` for class-specific rules), `latexml`, `docx_reader` |
+| `tex2word-backend` | `backend/*`, `templates/*`, `bib/zotero.py` | `document.rs` coordinates the writer, `document/` handles pagination, headings, tables, figures, code images and class pages. Other modules include `fields`, `package`, `reference`, `templates`, `tikz`, `images`, `raster` |
 | `tex2word-latex` | `backend/latex_writer.py` | |
 | `tex2word-validate` | `validate.py` | |
+| `tex2word-fidelity` | — | fixed-page DOCX export, PDF adapters and source mapping |
+| `tex2word-vision` | — | deterministic image comparison of rendered pages |
 | `tex2word` | `pipeline.py`, `roundtrip.py`, `benchmark.py` | the public API, plus a `difflib` port |
 | `tex2word-cli` | `cli.py` | argparse-compatible parsing and help text |
 | `tex2word-goldens` | — | parity tests (not published) |
@@ -100,20 +120,24 @@ LaTeX ─► preprocess ─► macros ─► latexwalker ─► parser ─► IR
   round-trips and malformed-XML errors, zlib output, the reverse path over all
   recorded conversions, and the report helpers.
 
-Each test in `crates/tex2word-goldens/tests/` replays one of these and fails
-on the first difference, printing the path of the mismatch.
+The tests in `crates/tex2word-goldens/tests/` replay these recordings and
+report mismatches. Some suites aggregate results across many cases and limit
+the number of examples printed.
 
-To re-record (after the Python reference changes), with the reference checked
-out at `../yfyang86/tex2word` and its core install in a venv:
+To re-record, activate the Python reference environment and start in this
+repository. Replace `/path/to/python/reference` with the reference checkout.
+The function recorder reads `tests/` relative to its working directory.
 
 ```bash
-# cases/ and blobs/: run the Python test suite with the capture plugin,
-# from the Python repo root
-PYTHONPATH=<this repo>/tools/golden GOLDEN_OUT=<this repo>/crates/tex2word-goldens/goldens \
-  python -m pytest -p capture_plugin -q
-# the targeted recordings
+export LATEX2WORD_ROOT="$PWD"
+(
+  cd /path/to/python/reference &&
+  PYTHONPATH="$LATEX2WORD_ROOT/tools/golden" \
+    GOLDEN_OUT="$LATEX2WORD_ROOT/crates/tex2word-goldens/goldens" \
+    python -m pytest -p capture_plugin -q &&
+  python "$LATEX2WORD_ROOT/tools/golden/gen_fn_goldens.py"
+)
 python tools/golden/gen_walker_goldens.py
-python tools/golden/gen_fn_goldens.py
 SOURCE_DATE_EPOCH=1767312000 python tools/golden/gen_reverse_goldens.py
 python tools/golden/gen_report_goldens.py
 python tools/golden/gen_xml_goldens.py

@@ -308,9 +308,9 @@ fn page_section(mut section: Element, page: &PositionedPage, next_page: Option<&
     let width = points_to_twips(page.width).expect("page validated");
     let height = points_to_twips(page.height).expect("page validated");
     section.children.retain(|child| {
-        !child.is(&qn("w:pgSz"))
-            && !child.is(&qn("w:pgMar"))
-            && !(next_page.is_some() && child.is(&qn("w:type")))
+        !(child.is(&qn("w:pgSz"))
+            || child.is(&qn("w:pgMar"))
+            || next_page.is_some() && child.is(&qn("w:type")))
     });
     let insert_at = section
         .children

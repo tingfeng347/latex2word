@@ -6,7 +6,7 @@ mutations (truncations, broken tags, bad references, bad characters, dropped
 namespace declarations) of small XML parts from the goldens. A differential
 test of the Rust parser's libxml2-style messages and positions.
 
-    /home/user/py-core/bin/python tools/golden/gen_xmlerr_goldens.py
+    python tools/golden/gen_xmlerr_goldens.py
 """
 
 import json

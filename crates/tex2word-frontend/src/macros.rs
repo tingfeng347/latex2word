@@ -2342,9 +2342,9 @@ fn expand_table_scoped_macros(
     // Structural definitions using LaTeX internals only change presentation;
     // leave those commands for the parser, just as at document scope.
     merged.extend(local.into_iter().filter(|(name, mac)| {
-        !(preserve_maketitle && name == "maketitle")
-            && !contains_expl_program(&mac.body)
-            && !(PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&mac.body))
+        !(preserve_maketitle && name == "maketitle"
+            || contains_expl_program(&mac.body)
+            || PROTECTED_NAMES.contains(&name.as_str()) && AT_COMMAND_RE.is_match(&mac.body))
     }));
     if preserve_maketitle {
         merged.remove("maketitle");

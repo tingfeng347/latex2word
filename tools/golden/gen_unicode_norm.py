@@ -11,7 +11,7 @@ Tables:
   in the composition exclusions and singleton/non-starter rules).
 
 Run with the reference interpreter from the repo root:
-    /home/user/py-core/bin/python tools/golden/gen_unicode_norm.py
+    python tools/golden/gen_unicode_norm.py
 """
 
 from __future__ import annotations

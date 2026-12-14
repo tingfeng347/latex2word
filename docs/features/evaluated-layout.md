@@ -4,7 +4,7 @@
 
 ## 执行接口
 
-project_pipeline.py 的 native 路径自动传递 --resolved-layout JSON。原始三遍参考构建仍直接编译原主文件，关闭 shell escape。探针在独立 reference-build/layout-probe 目录使用本次构建的辅助状态、相同 jobname、引擎和确定性日期环境，原项目与权威 PDF 保持不变。
+project_pipeline.py 的 native 路径自动传递 --resolved-layout JSON。[参考构建](../../apps/latex2word/pipeline/reference.py)直接编译原主文件，关闭 shell escape，按辅助文件的收敛情况最多运行 8 遍。探针在独立 reference-build/layout-probe 目录使用本次构建的辅助状态、相同 jobname、引擎和确定性日期环境，原项目与权威 PDF 保持不变。
 
 探针记录 begin、标题后、外层段落、shipout、end 状态。普通正文候选必须在 document 环境、标题之外且不是 inner box。栏数来自实际 textwidth、columnwidth 和 columnsep 的等宽几何关系，不依赖模板名称或 if@twocolumn。普通正文的最常见几何模式作为当前输出模式，多模式保留快照并产生降级告警。正常字号与行距在分组内调用 normalsize 测量；段距和段首默认值来自初始 normal 状态。
 
@@ -43,10 +43,11 @@ Rust 文件转换入口验证版本、捕获点、主文件、实际依赖、完
 
 实现与验证入口：
 [采集与资源检查](../../apps/latex2word/resolved_layout.py)、
-[流水线及派生绑定](../../apps/latex2word/project_pipeline.py)、
+[流水线](../../apps/latex2word/project_pipeline.py)、
+[派生输入与布局绑定](../../apps/latex2word/pipeline/native_input.py)、
 [Rust 消费](../../crates/tex2word/src/resolved_layout.rs)、
 [优先级与合并检查](../../crates/tex2word/src/pipeline.rs)、
 [区域宽度回归](../../crates/tex2word-backend/tests/column_regions.rs)、
 [零缩进范围回归](../../crates/tex2word-backend/tests/body_indent.rs)、
 [CLI 回归](../../crates/tex2word-cli/tests/layout_options.rs)、
-[真实 TeX 与反例测试](../../apps/latex2word/test_resolved_layout.py)。
+[真实 TeX 与反例测试](../../apps/latex2word/tests/test_resolved_layout.py)。

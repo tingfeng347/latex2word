@@ -8,7 +8,7 @@ edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 authors = ["Yifan Yang <yfyang.86@hotmail.com>"]
-repository = "https://github.com/yfyang86/rstex2word"
+repository = "https://github.com/tingfeng347/latex2word"
 keywords = ["latex", "docx", "ooxml", "converter", "math"]
 categories = ["command-line-utilities", "text-processing"]
 
@@ -37,7 +37,8 @@ pdfium-render = { version = "=0.8.10", default-features = false, features = ["th
 libloading = "=0.8.9"
 tex2word = { path = "crates/tex2word", version = "2.4.0" }
 tex2word-vision = { path = "crates/tex2word-vision", version = "2.4.0" }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# 0.25.7 and later require at least Rust 1.85. Keep the workspace on Rust 1.82.
+image = { version = "=0.25.6", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [profile.release]
 opt-level = 3

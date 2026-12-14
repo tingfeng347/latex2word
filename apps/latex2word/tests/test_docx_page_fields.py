@@ -387,7 +387,7 @@ class VerifierEntryControls(unittest.TestCase):
 
     def run_verifier(self):
         report = self.root / "acceptance.json"
-        result = subprocess.run([sys.executable, str(Path(__file__).with_name("verify_pdf_replica.py")),
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "verify_pdf_replica.py"),
                                  str(self.reference), str(self.docx), str(self.candidate),
                                  "--native-semantic-text", "--pdftoppm", self.pdftoppm, "--dpi", "72",
                                  "--work-dir", str(self.root / "comparison"), "--report", str(report)],

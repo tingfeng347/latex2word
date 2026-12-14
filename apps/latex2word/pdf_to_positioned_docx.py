@@ -12,9 +12,9 @@ TeX Gyre font faces are found using --font-dir, TEX2WORD_FONT_DIR, or kpsewhich.
 """
 import argparse
 import datetime as dt
-import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import unicodedata
@@ -33,6 +33,8 @@ from pypdf.generic import ContentStream, NameObject, DictionaryObject, DecodedSt
 from PIL import ImageFont, Image, ImageFilter
 import numpy as np
 from lxml import etree
+
+from run_files import sha256, write_json
 
 POPPLER = None
 FONT_PATHS = {}
@@ -55,10 +57,6 @@ SYSTEM_FONT_FILES = {
     'Courier New': {'Regular': ('Courier New.ttf', 'cour.ttf'), 'Bold': ('Courier New Bold.ttf', 'courbd.ttf'), 'Italic': ('Courier New Italic.ttf', 'couri.ttf'), 'BoldItalic': ('Courier New Bold Italic.ttf', 'courbi.ttf')},
     'Arial': {'Regular': ('Arial.ttf', 'arial.ttf'), 'Bold': ('Arial Bold.ttf', 'arialbd.ttf'), 'Italic': ('Arial Italic.ttf', 'ariali.ttf'), 'BoldItalic': ('Arial Bold Italic.ttf', 'arialbi.ttf')},
 }
-
-
-def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def configure_tools(opts):
@@ -128,6 +126,26 @@ def can_native_rotate(ch):
             abs(a)<1e-6 and abs(d)<1e-6 and abs(b)>1e-6 and abs(c+b)<1e-6)
 
 
+def wps_small_euler_label(ch):
+    """Keep the source Latin text for small diagram labels, with measured advances.
+
+    WPS 12.1 on macOS exports non-BMP Fraktur as invalid text. Use the
+    mapped serif face only for tiny upright letters. Preserve larger Fraktur
+    and unrelated math alphabets as source glyphs.
+    """
+    return (LAYOUT_PROFILE == 'wps-mac' and FONT_MODE == 'system'
+            and ch['upright'] and re.fullmatch(r'(?:[A-Z]{6}\+)?EUFM\d+', ch['fontname'], re.I)
+            and 0.5 <= ch.get('size', 0) <= 6 and re.fullmatch('[a-zA-Z]', ch['text']) is not None)
+
+
+def wps_text_relation(ch):
+    # At text size the two strokes stay distinct in WPS. Keep the source
+    # sprite for subscripts and any other operator whose metrics are unknown.
+    return (LAYOUT_PROFILE == 'wps-mac' and FONT_MODE == 'system'
+            and ch['text'] in ('=', '≠') and ch.get('upright') and ch.get('size', 0) >= 9
+            and 'txmia' in ch['fontname'].lower())
+
+
 def fallback_reason(ch):
     if unmapped(ch):
         return 'unmapped'
@@ -144,7 +162,9 @@ def fallback_reason(ch):
         if 'txmia' in ch['fontname'].lower() and any(
             unicodedata.category(c) == 'Sm' for c in ch['text']
         ):
-            return 'source_math_relation'
+            return None if wps_text_relation(ch) else 'source_math_relation'
+        if wps_small_euler_label(ch):
+            return None
         if any(name in ch['fontname'].lower() for name in ('eufm','rsfs','msbm','cmex','ntxsups')):
             return 'special_math_font'
         for letter in ch['text']:
@@ -354,7 +374,7 @@ def add_graphic(doc,path,bounds):
     anchor=etree.Element('{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}anchor',nsmap=inline.nsmap)
     for k,v in {'distT':'0','distB':'0','distL':'0','distR':'0','simplePos':'0','relativeHeight':'0','behindDoc':'1','locked':'0','layoutInCell':'1','allowOverlap':'1'}.items():anchor.set(k,v)
     wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
-    sp=etree.SubElement(anchor,'{'+wp+'}simplePos',x='0',y='0')
+    etree.SubElement(anchor,'{'+wp+'}simplePos',x='0',y='0')
     for tag,val in [('positionH',x),('positionV',y)]:
         pos=etree.SubElement(anchor,'{'+wp+'}'+tag,relativeFrom='page')
         off=etree.SubElement(pos,'{'+wp+'}posOffset');off.text=str(round(val*12700))
@@ -387,6 +407,8 @@ def font_name(font):
 
 
 def native_text_style(ch):
+    if wps_text_relation(ch):
+        return ch['text'], False, False
     text=ch['text']
     math=mapped_family(ch['fontname'])=='TeX Gyre Termes Math'
     font=ch['fontname'].lower()
@@ -534,7 +556,7 @@ def metric_font(font,bold,italic):
     style='Regular' if font=='TeX Gyre Termes Math' else 'BoldItalic' if bold and italic else 'Bold' if bold else 'Italic' if italic else 'Regular'
     return ImageFont.truetype(str(FONT_PATHS[(font,style)]),size=1000)
 
-def add_line(doc, chars, page, idx, offset):
+def add_line(doc, chars, page, offset):
     chars=sorted(chars,key=lambda c:c['x0'])
     fs=max(round(float(ch['size'])*2)/2 for ch in chars)
     base=page.height-chars[0]['matrix'][5]
@@ -676,6 +698,11 @@ def main():
             page_report['calibrated_native_rotated_frames']=calibrated_rotation_frames
             page_report['native_rotation_instances']=[{'text':ch['text'],'font':ch['fontname'],'bbox_pt':[ch['x0'],ch['top'],ch['x1'],ch['bottom']]} for ch in page.chars if can_native_rotate(ch) and fallback_reason(ch) is None]
             page_report['native_glyphs']+=rotation_glyphs;page_report['native_text_characters']+=rotation_glyphs
+            page_report['euler_serif_substitutions'] = [
+                {'text': ch['text'], 'font': ch['fontname'], 'target': font_name(ch['fontname']),
+                 'bbox_pt': [ch['x0'], ch['top'], ch['x1'], ch['bottom']]}
+                for ch in page.chars if wps_small_euler_label(ch)
+            ]
             segments=native_segments(page)
             other_objects=page_report['graphic_fragments']+page_report['raster_glyphs']+rotation_frames
             compact=len(segments)+other_objects>450
@@ -686,7 +713,7 @@ def main():
             def emit(chars):
                 nonlocal word_count
                 if not chars:return
-                if not add_line(doc,chars,page,word_count,opts.offset):
+                if not add_line(doc, chars, page, opts.offset):
                     raise RuntimeError(f'Native text frame outside page {i+1}: {chars[0]["text"]!r}')
                 word_count+=1;page_report['native_frames']+=1
                 page_report['native_glyphs']+=len(chars)
@@ -716,8 +743,7 @@ def main():
     if any(p['native_rotated_frames'] for p in page_reports):
         report['limitations'].append('Quarter-turn text is native and editable in the DOCX. Target applications may rasterize textboxes in exported PDFs; native_rotation_instances records the affected source glyphs for separate export verification.')
     report_path=opts.report or opts.output.with_suffix('.report.json')
-    report_path.parent.mkdir(parents=True,exist_ok=True)
-    report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
+    write_json(report_path, report)
     print(json.dumps({'output':str(opts.output),'report':str(report_path),'sha256':report['output_sha256'],'pages':len(page_reports),'native_frames':word_count,'glyph_fallback_instances':glyph_report['glyph_instances']},indent=2))
 
 if __name__=='__main__':

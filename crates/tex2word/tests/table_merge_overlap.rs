@@ -114,3 +114,43 @@ fn rectangular_nested_merge_keeps_equal_native_spans_after_json_and_native_round
         );
     }
 }
+
+#[test]
+fn source_conversion_expands_only_an_unambiguous_empty_continuation() {
+    for spec in ["cc", "ccc"] {
+        let source = format!(
+            r"\begin{{document}}\begin{{tabular}}{{{spec}}}\multicolumn{{2}}{{c}}{{\multirow{{2}}{{*}}{{Heading}}}} & A \\ & Tail\end{{tabular}}\end{{document}}"
+        );
+        let result = tex2word::convert_source(&source, ".", &Default::default()).unwrap();
+        assert!(result
+            .report
+            .warnings()
+            .iter()
+            .any(|w| w.construct == "table-merge"));
+        let native = read_docx(&result.docx, None).unwrap();
+        for doc in [&native, &result.document] {
+            let cells = &table(doc).rows[1].cells;
+            assert_eq!(cells.len(), 2);
+            assert_eq!(cells[0].colspan, 2);
+            assert!(
+                matches!(&cells[1].blocks[0], Block::Paragraph(p) if matches!(&p.inlines[0], tex2word_ir::Inline::Text(t) if t.value == "Tail"))
+            );
+        }
+        let latex = tex2word::roundtrip::to_latex(&result.docx, true)
+            .unwrap()
+            .unwrap();
+        assert!(
+            latex.contains("Heading") && latex.contains("Tail"),
+            "{latex}"
+        );
+    }
+    for tail in ["Body & Tail", " & Body & Tail", r"\cellcolor{red} & Tail"] {
+        let source = format!(
+            r"\begin{{document}}\begin{{tabular}}{{ccc}}\multicolumn{{2}}{{c}}{{\multirow{{2}}{{*}}{{Heading}}}} & A \\ {tail}\end{{tabular}}\end{{document}}"
+        );
+        assert!(
+            tex2word::convert_source(&source, ".", &Default::default()).is_err(),
+            "{tail}"
+        );
+    }
+}

@@ -39,6 +39,7 @@
     "xml_tables": []
   },
   "21494e0ef5f52dc0": {
+    "leading_abstract": true,
     "ir_paths": [
       "blocks/10/rows/0/rule_above",
       "blocks/10/rows/0/rule_below",
@@ -210,6 +211,7 @@
     "xml_tables": []
   },
   "6e2fede3948f0515": {
+    "leading_abstract": true,
     "ir_paths": [
       "blocks/10/rows/0/rule_above",
       "blocks/10/rows/0/rule_below",
@@ -456,6 +458,7 @@
     ]
   },
   "e60ac8ae6df933b3": {
+    "leading_abstract": true,
     "ir_paths": [
       "blocks/10/rows/0/rule_above",
       "blocks/10/rows/0/rule_below",

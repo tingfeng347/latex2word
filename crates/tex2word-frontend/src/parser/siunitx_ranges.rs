@@ -154,7 +154,7 @@ fn audit(source: &str, expanded: &str, base_dir: &str, class: &str) -> Result<()
         let path = Path::new(base_dir).join("thuthesis.cls");
         let class =
             std::fs::read_to_string(path).map_err(|_| "local thuthesis definitions unavailable")?;
-        if !super::thuthesis_pages::audited_class(&class) {
+        if !super::thuthesis::pages::audited_class(&class) {
             return Err("thuthesis language hook differs from the complete audited class".into());
         }
         if [

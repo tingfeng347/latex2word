@@ -50,6 +50,15 @@ class PositionedLineTests(unittest.TestCase):
             self.assertIsNone(layout.fallback_reason({**glyph, "text": "x"}))
             self.assertIsNone(layout.fallback_reason({**glyph, "fontname": "Times"}))
 
+    def test_wps_text_size_newtx_relations_are_native_and_upright(self):
+        with patch.multiple(layout, FONT_MODE="system", LAYOUT_PROFILE="wps-mac"):
+            for relation in ["=", "≠"]:
+                glyph = dict(fontname="ABCDEF+txmiaX", text=relation, upright=True, size=9.96)
+                self.assertIsNone(layout.fallback_reason(glyph))
+                self.assertEqual(layout.native_text_style(glyph), (relation, False, False))
+                self.assertEqual(layout.fallback_reason({**glyph, "size": 7.27}), "source_math_relation")
+                self.assertEqual(layout.fallback_reason({**glyph, "text": "≈"}), "source_math_relation")
+
     def test_rounding_does_not_accumulate_across_a_long_line(self):
         chars = []
         for index in range(100):
@@ -67,7 +76,7 @@ class PositionedLineTests(unittest.TestCase):
             patch.object(layout, "metric_font", return_value=font),
             patch.object(layout, "text_color", return_value="000000"),
         ):
-            self.assertTrue(layout.add_line(document, chars, page, 0, 0))
+            self.assertTrue(layout.add_line(document, chars, page, 0))
 
         paragraph = document.paragraphs[0]
         frame = paragraph._p.pPr.find(qn("w:framePr"))
@@ -76,3 +85,23 @@ class PositionedLineTests(unittest.TestCase):
             self.assertAlmostEqual(position, char["x0"], delta=0.02501)
             spacing = run._r.rPr.find(qn("w:spacing"))
             position += 5 + int(spacing.get(qn("w:val"))) / 20
+
+
+class DiagramLabelTests(unittest.TestCase):
+    def test_tiny_euler_labels_are_visible_text_only_for_wps_system_fonts(self):
+        glyph = dict(fontname="ABCDEF+EUFM10", text="g", upright=True, size=5.15,
+                     matrix=(1, 0, 0, 1, 12, 80), x0=12, x1=15)
+        with patch.multiple(layout, FONT_MODE="system", LAYOUT_PROFILE="wps-mac"):
+            self.assertIsNone(layout.fallback_reason(glyph))
+            for change in [dict(text="+"), dict(fontname="ABCDEF+MSBM10"),
+                           dict(size=10), dict(text="ß"), dict(fontname="FakeEUFM10")]:
+                self.assertEqual(layout.fallback_reason({**glyph, **change}), "special_math_font")
+            self.assertEqual(layout.fallback_reason({**glyph, "text": "(cid:2)"}), "unmapped")
+            page = SimpleNamespace(chars=[glyph], height=100, width=200)
+            document = Document()
+            with patch.object(layout, "metric_font", return_value=SimpleNamespace(getlength=lambda _: 500)):
+                self.assertTrue(layout.add_line(document, layout.native_segments(page)[0], page, 0))
+            self.assertEqual(document.paragraphs[0].text, "g")
+            self.assertNotIn("w:vanish", document.paragraphs[0]._p.xml)
+        with patch.multiple(layout, FONT_MODE="system", LAYOUT_PROFILE="portable"):
+            self.assertEqual(layout.fallback_reason(glyph), "special_math_font")

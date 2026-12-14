@@ -2,14 +2,12 @@
 constants of the reference backend (numbering.xml, OPC package boilerplate,
 running-head templates), copied mechanically so they stay byte-identical.
 
-    /home/user/py-core/bin/python tools/golden/gen_backend_data.py
+    python tools/golden/gen_backend_data.py
 """
 
 import os
-import sys
 
-sys.path.insert(0, "/home/user/yfyang86/tex2word/src")
-from tex2word.backend import numbering, package, runninghead  # noqa: E402
+from tex2word.backend import numbering, package, runninghead
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                    "crates", "tex2word-backend", "src", "data.rs")

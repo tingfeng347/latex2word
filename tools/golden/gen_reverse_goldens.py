@@ -6,7 +6,7 @@ JSON), ``to_latex`` (reconcile on/off) and ``write_latex(read_docx(...))``
 (the foreign-document path) to ``goldens/reverse.jsonl``. The Rust test runs
 its own (byte-identical) conversion and compares.
 
-    /home/user/py-core/bin/python tools/golden/gen_reverse_goldens.py
+    python tools/golden/gen_reverse_goldens.py
 """
 
 import hashlib

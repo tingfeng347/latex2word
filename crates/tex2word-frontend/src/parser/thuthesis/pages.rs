@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use super::helpers::{braced_group, kv_list, read_bracket, strip_braces};
-use crate::macros::protect_literal_regions;
+use super::source::protected;
+use crate::parser::helpers::{braced_group, kv_list, read_bracket, strip_braces};
 use crate::preprocess::strip_comments;
 use tex2word_ir::re::Regex;
 use tex2word_ir::{Block, ClassPage, Emphasis, FontSize, Inline, Paragraph};
@@ -29,16 +29,11 @@ impl Pages {
     }
 }
 
-fn protected(source: &str) -> String {
-    let (source, _) = protect_literal_regions(source);
-    strip_comments(&source)
-}
-
 pub(crate) fn source_has_pages(source: &str) -> bool {
     Regex::new(r"\\(?:copyrightpage|statement)(?:[^A-Za-z@]|$)").is_match(&protected(source))
 }
 
-pub(super) fn audited_class(source: &str) -> bool {
+pub(in crate::parser) fn audited_class(source: &str) -> bool {
     // FNV-1a/128 plus the byte count identify the exact audited local input;
     // this is a compatibility fingerprint, not a security/authentication API.
     let fingerprint = source

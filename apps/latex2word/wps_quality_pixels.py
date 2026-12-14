@@ -6,7 +6,6 @@ AXTitle, click outcome, OCR substring or similarity score never certifies it.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -15,6 +14,8 @@ import subprocess
 import tempfile
 
 from PIL import Image
+
+from run_files import sha256
 
 
 HIGH = "高清品质（文件体积大）"
@@ -28,7 +29,7 @@ def exact_high_quality(path, version):
     for theme in ("dark", "light"):
         metadata = json.loads((ASSETS / f"high-12.1.29697-{theme}-2x.json").read_text())
         template = ASSETS / metadata["template"]
-        if hashlib.sha256(template.read_bytes()).hexdigest() != metadata["template_sha256"]:
+        if sha256(template) != metadata["template_sha256"]:
             raise ValueError("WPS selected-quality template integrity check failed")
         templates.append((theme, metadata, template))
     with Image.open(path) as actual:
@@ -78,10 +79,10 @@ def capture_quality(ax, dialog, quality, parent, timeout):
         path = Path(request[key])
         if report.get(key) != str(path) or path.is_symlink() or not path.is_file():
             raise ValueError("Missing fresh native WPS quality evidence")
-        artifacts[key] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        artifacts[key] = {"path": str(path), "sha256": sha256(path)}
     return {"report": report, "artifacts": artifacts,
-            "capture_report": str(report_path), "capture_report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
-            "capture_helper_sha256": hashlib.sha256(helper.read_bytes()).hexdigest()}
+            "capture_report": str(report_path), "capture_report_sha256": sha256(report_path),
+            "capture_helper_sha256": sha256(helper)}
 
 
 def verify_native_quality(ax, dialog, quality, parent, timeout, application):

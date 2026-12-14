@@ -15,13 +15,7 @@ mod frontmatter;
 mod glossary;
 mod helpers;
 mod siunitx_ranges;
-mod thuthesis_abstract;
-mod thuthesis_acknowledgements;
-mod thuthesis_backmatter;
-mod thuthesis_committee;
-mod thuthesis_committee_tables;
-mod thuthesis_cover;
-mod thuthesis_pages;
+mod thuthesis;
 pub mod title_style;
 
 use std::io;
@@ -1203,8 +1197,8 @@ fn known_commands() -> std::collections::HashSet<String> {
         .chain([
             "sisetup",
             crate::heading_layout::MARKER,
-            thuthesis_committee::SOURCE_MACRO,
-            thuthesis_backmatter::SOURCE_MACRO,
+            thuthesis::committee::SOURCE_MACRO,
+            thuthesis::backmatter::SOURCE_MACRO,
             crate::conditionals::CONDITIONAL_SOURCE_MACRO,
         ])
         .map(str::to_string)
@@ -1212,13 +1206,13 @@ fn known_commands() -> std::collections::HashSet<String> {
 }
 
 fn veto_unproven_committee_audit(
-    committee: &mut thuthesis_committee::Prepared,
+    committee: &mut thuthesis::committee::Prepared,
     audit_source: &str,
     base_dir: &str,
     is_thuthesis: bool,
 ) {
     if committee.native_context
-        && !thuthesis_committee::prepare(audit_source, base_dir, is_thuthesis).native_context
+        && !thuthesis::committee::prepare(audit_source, base_dir, is_thuthesis).native_context
     {
         committee.native_context = false;
         for call in committee.calls.values_mut() {
@@ -1300,25 +1294,25 @@ pub fn parse_document_with_heading_owners(
     let mut abstract_semantics = DOCCLASS_RE
         .search(&preprocessed)
         .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
-        .map(|_| thuthesis_abstract::inspect(&audit_preprocessed, base_dir));
+        .map(|_| thuthesis::abstracts::inspect(&audit_preprocessed, base_dir));
     let mut class_pages = DOCCLASS_RE
         .search(&preprocessed)
         .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
-        .map(|_| thuthesis_pages::inspect(&audit_preprocessed, base_dir));
+        .map(|_| thuthesis::pages::inspect(&audit_preprocessed, base_dir));
     let mut covers = DOCCLASS_RE
         .search(&preprocessed)
         .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
-        .map(|_| thuthesis_cover::inspect(&audit_preprocessed, base_dir));
+        .map(|_| thuthesis::cover::inspect(&audit_preprocessed, base_dir));
     let mut chapter_semantics = chapter_pagination::inspect(&audit_preprocessed, base_dir);
     let mut chapter_heading_style =
         chapter_pagination::inspect_heading_style(&audit_preprocessed, base_dir);
     let mut contents_semantics = abstract_semantics
         .as_ref()
-        .map(|_| thuthesis_abstract::inspect_contents(&audit_preprocessed, base_dir));
+        .map(|_| thuthesis::abstracts::inspect_contents(&audit_preprocessed, base_dir));
     let mut list_semantics = DOCCLASS_RE
         .search(&preprocessed)
         .filter(|m| pystr::strip(m.group_str(1)) == "thuthesis")
-        .map(|_| thuthesis_abstract::inspect_lists(&audit_preprocessed, base_dir));
+        .map(|_| thuthesis::abstracts::inspect_lists(&audit_preprocessed, base_dir));
     let mut known = known_commands();
     if DOCCLASS_RE
         .search(&preprocessed)
@@ -1336,11 +1330,11 @@ pub fn parse_document_with_heading_owners(
     if is_thuthesis {
         known.insert("thusetup".into());
     }
-    let mut backmatter = thuthesis_backmatter::prepare(&preprocessed, base_dir, is_thuthesis);
+    let mut backmatter = thuthesis::backmatter::prepare(&preprocessed, base_dir, is_thuthesis);
     if audit_preprocessed != preprocessed {
-        thuthesis_backmatter::recheck(&mut backmatter, &audit_preprocessed, base_dir);
+        thuthesis::backmatter::recheck(&mut backmatter, &audit_preprocessed, base_dir);
     }
-    let mut committee = thuthesis_committee::prepare(&backmatter.source, base_dir, is_thuthesis);
+    let mut committee = thuthesis::committee::prepare(&backmatter.source, base_dir, is_thuthesis);
     if audit_preprocessed != preprocessed {
         veto_unproven_committee_audit(&mut committee, &audit_preprocessed, base_dir, is_thuthesis);
     }
@@ -1370,21 +1364,21 @@ pub fn parse_document_with_heading_owners(
     );
     let audit_expanded =
         crate::conditionals::restore_conditional_sources(&expanded, &conditional_sources);
-    thuthesis_backmatter::recheck(&mut backmatter, &audit_expanded, base_dir);
+    thuthesis::backmatter::recheck(&mut backmatter, &audit_expanded, base_dir);
     if audit_expanded != expanded {
         // Expansion may have generated another source island. These checks
         // can only veto an earlier proof, never establish one from both arms.
         abstract_semantics = abstract_semantics.map(|proof| {
-            proof.and_then(|()| thuthesis_abstract::inspect(&audit_expanded, base_dir))
+            proof.and_then(|()| thuthesis::abstracts::inspect(&audit_expanded, base_dir))
         });
         class_pages = class_pages.map(|proof| {
             proof.and_then(|pages| {
-                thuthesis_pages::inspect(&audit_expanded, base_dir).map(|_| pages)
+                thuthesis::pages::inspect(&audit_expanded, base_dir).map(|_| pages)
             })
         });
         covers = covers.map(|proof| {
             proof.and_then(|cover| {
-                thuthesis_cover::inspect(&audit_expanded, base_dir).map(|_| cover)
+                thuthesis::cover::inspect(&audit_expanded, base_dir).map(|_| cover)
             })
         });
         chapter_semantics = chapter_semantics.and_then(|parity| {
@@ -1394,10 +1388,10 @@ pub fn parse_document_with_heading_owners(
             chapter_pagination::inspect_heading_style(&audit_expanded, base_dir).map(|_| style)
         });
         contents_semantics = contents_semantics.map(|proof| {
-            proof.and_then(|()| thuthesis_abstract::inspect_contents(&audit_expanded, base_dir))
+            proof.and_then(|()| thuthesis::abstracts::inspect_contents(&audit_expanded, base_dir))
         });
         list_semantics = list_semantics.map(|proof| {
-            proof.and_then(|()| thuthesis_abstract::inspect_lists(&audit_expanded, base_dir))
+            proof.and_then(|()| thuthesis::abstracts::inspect_lists(&audit_expanded, base_dir))
         });
     }
     let expanded =
@@ -1421,7 +1415,7 @@ pub fn parse_document_with_heading_owners(
         ctx.add_context_category(
             "audited-thuthesis-backmatter",
             [],
-            [EnvironmentSpec::new(thuthesis_backmatter::NATIVE_ENV, "[")],
+            [EnvironmentSpec::new(thuthesis::backmatter::NATIVE_ENV, "[")],
             [],
             true,
         );
@@ -1502,7 +1496,7 @@ pub fn parse_document_with_heading_owners(
         match proof {
             Ok(pages) => builder.thuthesis_pages = Some(pages),
             Err(reason) => {
-                if thuthesis_pages::source_has_pages(&preprocessed) {
+                if thuthesis::pages::source_has_pages(&preprocessed) {
                     builder.report.warn(
                         "thuthesis-class-page",
                         format!("{reason}; class-generated pages remain unproven"),
@@ -1533,7 +1527,7 @@ pub fn parse_document_with_heading_owners(
     }
     if let Some(proof) = contents_semantics {
         let proof = proof.and_then(|()| {
-            if thuthesis_abstract::expanded_contents_override(&expanded) {
+            if thuthesis::abstracts::expanded_contents_override(&expanded) {
                 Err(
                     "macro-generated survey/translation may locally change contents to a section"
                         .to_string(),
@@ -1546,7 +1540,7 @@ pub fn parse_document_with_heading_owners(
         let warning = proof
             .err()
             .map(|reason| format!("{reason}; preserving contents without guessing pagination"));
-        if thuthesis_abstract::source_has_contents(&preprocessed) {
+        if thuthesis::abstracts::source_has_contents(&preprocessed) {
             if let Some(warning) = warning {
                 builder.report.warn("toc-pagination", warning);
             }
@@ -1559,8 +1553,8 @@ pub fn parse_document_with_heading_owners(
         let warning = proof.err().map(|reason| {
             format!("{reason}; preserving figure/table lists without guessing pagination")
         });
-        if thuthesis_abstract::source_has_lists(&preprocessed)
-            || thuthesis_abstract::source_has_lists(&expanded)
+        if thuthesis::abstracts::source_has_lists(&preprocessed)
+            || thuthesis::abstracts::source_has_lists(&expanded)
         {
             if let Some(warning) = warning {
                 builder.report.warn("toc-pagination", warning);
@@ -1571,7 +1565,7 @@ pub fn parse_document_with_heading_owners(
     }
     if let Some(proof) = abstract_semantics {
         let proof = proof.and_then(|()| {
-            if thuthesis_abstract::expanded_translation(&expanded) {
+            if thuthesis::abstracts::expanded_translation(&expanded) {
                 Err(
                     "macro-generated translation may locally change abstract to a section"
                         .to_string(),

@@ -15,7 +15,8 @@ import zipfile
 
 from pypdf import PdfWriter
 
-from export_wps_pdf import export, inspect_pdf, sha256, validate_input
+from export_wps_pdf import export, inspect_pdf, validate_input
+from run_files import sha256
 from export_wps_pdf_macos import (Node, close_owned_working_copy,
                                   cleanup_failed_owned_export, close_owned_instance,
                                   export_rows, one, run, select_wps_instance)

@@ -10,14 +10,14 @@
 
 已在 macOS 15.8.3、WPS 12.1.29697 build 29697 的中文界面验证。应用 bundle 为 `com.kingsoft.wpsoffice.mac`，默认路径为 `/Applications/wpsoffice.app`。这些值来自本机应用 `Contents/Info.plist` 与实际运行回执。其他版本、英文界面、Windows 和 Linux 的兼容性未验证；此适配器只支持 macOS，并在控件不匹配时失败。
 
-需要图形登录会话、已安装的 WPS、Python 3，以及 `pypdf`。仓库 PDF 工具依赖清单 `apps/latex2word/requirements-pdf-replica.txt` 包含 `pypdf`。运行终端或其宿主还需要已有的 macOS 辅助功能权限。适配器只检查权限，不自行申请或修改权限。
+需要图形登录会话、已安装的 WPS、Python 3.12 或更高版本以及 `pypdf`。在仓库根目录运行 `uv sync --locked --python 3.12`，按[项目清单](../../pyproject.toml)和[锁定版本](../../uv.lock)安装依赖。运行终端或其宿主还需要已有的 macOS 辅助功能权限。适配器只检查权限，不自行申请或修改权限。
 
 WPS 必须没有等待处理的现有弹窗，PDF 输出设置应为“高清品质（文件体积大）”，输出位置应为本地目录，完成提示应处于启用状态。脚本会验证并必要时切回普通“PDF”，拒绝“扫描型 PDF”。不识别的对话框、质量设置或控件不会被盲点。执行期间不要操作 WPS；多个适配器进程会通过本机文件锁互斥，但该锁不能阻止真实用户的同时操作。
 
 ## 调用
 
 ```sh
-python3 apps/latex2word/export_wps_pdf.py input.docx output.pdf \
+uv run --locked python apps/latex2word/export_wps_pdf.py input.docx output.pdf \
   --timeout 120 \
   --report renderer.json
 ```
@@ -28,7 +28,7 @@ python3 apps/latex2word/export_wps_pdf.py input.docx output.pdf \
 
 ```sh
 tex2word render \
-  --command 'python3 apps/latex2word/export_wps_pdf.py {input} {output} --timeout 120 --report renderer.json' \
+  --command 'uv run --locked python apps/latex2word/export_wps_pdf.py {input} {output} --timeout 120 --report renderer.json' \
   input.docx output.pdf
 ```
 
@@ -114,7 +114,7 @@ CLI 会将 `{output}` 替换成它自己的唯一暂存 PDF 路径。适配器�
 ## 不操作 GUI 的回归测试
 
 ```sh
-python3 -m unittest discover -s apps/latex2word -p test_export_wps_pdf.py -v
+uv run --locked python -m unittest discover -s apps/latex2word -p 'test_export_wps_pdf.py' -v
 ```
 
 控制测试覆盖旧输出拒绝、非 PDF 拒绝、PDF 新鲜度、WPS/其他 renderer 的元数据、页数不符、DOCX 包错误、报告与源路径冲突、Qt 平铺导出行的文件名/范围绑定、重复控件歧义、worker 超时后的失败回执，以及只关闭本次 UUID 窗口、保留其他文档、拒绝身份歧义/未知弹窗、仅对明确绑定的 UUID 保存提示选择“不保存”。测试不会打开或操作 WPS；最近一次真实流程结果见[开发状态](../maintenance/development-status.md)。

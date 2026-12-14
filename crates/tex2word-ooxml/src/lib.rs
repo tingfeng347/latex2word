@@ -10,6 +10,7 @@
 pub mod column_state;
 pub mod deflate;
 pub mod inflate;
+pub mod native_controls;
 pub mod parse;
 pub mod symbol_font;
 pub mod xml;

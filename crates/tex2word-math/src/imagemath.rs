@@ -9,25 +9,7 @@ use crate::cascade::ImageMathRenderer;
 
 pub const DEFAULT_DPI: u32 = 200;
 
-/// `shutil.which(name)`.
-pub fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    m.is_file() && m.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    m.is_file()
-                }
-            })
-        })
-}
+pub use tex2word_ir::pyos::which;
 
 /// A scratch directory removed on drop (`tempfile.TemporaryDirectory`).
 struct TempDir(PathBuf);

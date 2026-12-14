@@ -23,15 +23,18 @@ golden tests and how behavior changes flow from the Python reference.
 
 ## Before you commit
 
-CI enforces these on stable and on the MSRV (1.82):
+CI checks formatting on stable. The workspace build, Clippy and tests run on
+stable and the minimum supported Rust version (1.82).
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets   # warning-free
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked --no-fail-fast
 ```
 
-Cover regressions at the entry point affected by the change. For Python compatibility changes, check the recorded golden behavior.
+For workbench changes, also run the [Python tests](../ARCHITECTURE.md#local-workbench)
+from the repository root. Cover regressions at the entry point affected by the
+change. For Python compatibility changes, check the recorded golden behavior.
 
 ## Commits & branches
 

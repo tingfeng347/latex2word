@@ -16,13 +16,22 @@ import shutil
 
 try:
     import heading_layout
-except ModuleNotFoundError:
-    # Diagnostic callers also load this file by its absolute path rather
-    # than adding this directory to the import path.
+    import run_files
+except ModuleNotFoundError as error:
+    # Standalone diagnostic probes can load this file by absolute path without
+    # putting the workbench on sys.path. Keep their import context untouched.
+    if error.name not in {"heading_layout", "run_files"}:
+        raise
     import importlib.util
-    _heading_spec = importlib.util.spec_from_file_location("heading_layout", Path(__file__).with_name("heading_layout.py"))
-    heading_layout = importlib.util.module_from_spec(_heading_spec)
-    _heading_spec.loader.exec_module(heading_layout)
+
+    def _sibling(name):
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    heading_layout = _sibling("heading_layout")
+    run_files = _sibling("run_files")
 
 
 AUX_SUFFIXES = frozenset((".aux", ".bbl", ".bcf", ".out", ".toc", ".lof", ".lot",
@@ -47,15 +56,6 @@ LIMITATIONS = [
 ]
 
 
-def _sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def _identity(path):
-    path = Path(path)
-    return {"path": str(path), "sha256": _sha(path), "bytes": path.stat().st_size}
-
-
 def project_files(project):
     """Bind the complete lookup namespace, including files not read this run.
 
@@ -70,7 +70,7 @@ def project_files(project):
         if path.is_symlink():
             raise ValueError(f"symlink in resolved-layout project inventory: {path}")
         if path.is_file():
-            result.append({"path": path.relative_to(project).as_posix(), "sha256": _sha(path)})
+            result.append({"path": path.relative_to(project).as_posix(), "sha256": run_files.sha256(path)})
         elif not path.is_dir():
             raise ValueError(f"nonregular resolved-layout project inventory entry: {path}")
     return result
@@ -542,7 +542,7 @@ def _inputs(project, main, build, recorder_paths):
             path = (path if path.is_absolute() else main.parent / path).resolve()
             if path.is_relative_to(project) and not path.is_relative_to(build) and path.is_file():
                 files.add(path)
-    return [{"path": path.relative_to(project).as_posix(), "sha256": _sha(path)}
+    return [{"path": path.relative_to(project).as_posix(), "sha256": run_files.sha256(path)}
             for path in sorted(files)]
 
 
@@ -551,7 +551,7 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
     project, main, build = Path(project).resolve(), Path(main).resolve(), Path(build).resolve()
     probe = build / "layout-probe"
     receipt = {"status": "unavailable", "limitations": LIMITATIONS,
-               "reference_pdf": _identity(build / (main.stem + ".pdf"))}
+               "reference_pdf": run_files.file_info(build / (main.stem + ".pdf"))}
     try:
         if build.is_relative_to(project):
             raise ValueError("resolved-layout build must be outside the source project inventory")
@@ -588,7 +588,7 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
         headings = {"status": "unavailable", "reason": "heading capture did not complete"}
         try:
             original = main.read_bytes().decode("utf-8")
-            owners = heading_layout.source_owners(original, main.relative_to(project).as_posix(), _sha(main))
+            owners = heading_layout.source_owners(original, main.relative_to(project).as_posix(), run_files.sha256(main))
             heading_probe = probe / "heading-layout"
             heading_probe.mkdir()
             for path in probe.rglob("*"):
@@ -624,7 +624,7 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
         sidecar = build / "resolved-layout.json"
         metadata = {"schema_version": 1, "kind": "tex-resolved-layout", "capture": selected["capture"],
                     "engine": engine, "source": {"main_relative": main.relative_to(project).as_posix(),
-                    "main_sha256": _sha(main), "project_files": inventory, "inputs": _inputs(project, main, build,
+                    "main_sha256": run_files.sha256(main), "project_files": inventory, "inputs": _inputs(project, main, build,
                         (build / (main.stem + ".fls"), probe / (main.stem + ".fls")))},
                     "layout": physical_layout, "paper_binding": paper_binding,
                     "selection": selection, "snapshots": snapshots,
@@ -633,12 +633,12 @@ def collect(project, main, build, engine, executable, timeout, environment, run_
                     "reference_pdf_sha256": receipt["reference_pdf"]["sha256"]}
         if project_files(project) != inventory:
             raise ValueError("source project inventory changed during the resolved-layout probe")
-        sidecar.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        run_files.write_json(sidecar, metadata)
         receipt.update({"status": "collected", "capture": selected["capture"], "selection": selection,
-                        "metadata": _identity(sidecar), "raw": _identity(raw),
-                        "wrapper": _identity(wrapper)})
+                        "metadata": run_files.file_info(sidecar), "raw": run_files.file_info(raw),
+                        "wrapper": run_files.file_info(wrapper)})
     except (OSError, ValueError, RuntimeError) as error:
         receipt["error"] = f"{type(error).__name__}: {error}"
-    if _sha(build / (main.stem + ".pdf")) != receipt["reference_pdf"]["sha256"]:
+    if run_files.sha256(build / (main.stem + ".pdf")) != receipt["reference_pdf"]["sha256"]:
         raise ValueError("resolved-layout probe changed the authoritative reference PDF")
     return receipt

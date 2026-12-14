@@ -4,10 +4,11 @@
 
 ## 启动
 
-在仓库根目录使用已安装项目依赖的 Python 运行：
+在仓库根目录同步 Python 依赖、构建并启动工作台。
 
 ~~~bash
-cargo build -p tex2word-cli
+uv sync --locked --python 3.12
+cargo build --locked -p tex2word-cli
 uv run --locked python apps/latex2word/project_server.py --port 8765
 ~~~
 
@@ -75,7 +76,7 @@ run/            project_pipeline.py 的原始输出
 ## 测试边界
 
 ~~~bash
-python -m unittest discover -s apps/latex2word -p 'test_project_server.py' -v
+uv run --locked python -m unittest discover -s apps/latex2word -p 'test_project_server.py' -v
 ~~~
 
 HTTP 集成测试通过注入的子进程固定输出验证真实上传、队列、持久化、阶段状态、失败分支和精确下载；它不假装完成 TeX 转换或 WPS 验收。实际转换与 CUA 检查必须另用真实项目和目标应用执行。

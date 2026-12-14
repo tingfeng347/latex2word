@@ -4,7 +4,7 @@ Writes ``{"sha": <blob>, "out": sha256(compressed)}`` rows to
 ``goldens/deflate.jsonl`` -- a differential test of the Rust zlib port over
 text, XML and binary inputs of every size in the goldens.
 
-    /home/user/py-core/bin/python tools/golden/gen_deflate_goldens.py
+    python tools/golden/gen_deflate_goldens.py
 """
 
 import hashlib

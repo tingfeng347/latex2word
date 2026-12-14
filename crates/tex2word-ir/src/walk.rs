@@ -21,6 +21,7 @@ pub enum NodeRef<'a> {
 
 /// What a traversal does at each stop.
 trait Visit {
+    fn table(&mut self, _table: &mut Table) {}
     /// Every list of inline nodes, before its elements are descended into
     /// (so items can be replaced in place). Empty lists are skipped, as
     /// Python yields only lists that hold a node.
@@ -87,6 +88,7 @@ fn blocks<V: Visit>(list: &mut [Block], v: &mut V) {
                 }
             }
             Block::Table(t) => {
+                v.table(t);
                 opt_inlines(&mut t.caption, v); // caption first: above the tabular
                 for row in t.rows.iter_mut() {
                     v.node(NodeRef::Other);
@@ -195,4 +197,17 @@ pub fn for_each_node(list: &[Block], f: impl FnMut(NodeRef<'_>)) {
 pub fn meta_for_each_node(m: &DocumentMeta, f: impl FnMut(NodeRef<'_>)) {
     let mut owned = m.clone();
     meta(&mut owned, &mut Nodes(f));
+}
+
+/// Visit source tables, including those in metadata, notes and nested cells.
+pub fn tables_mut(document: &mut Document, f: impl FnMut(&mut Table)) {
+    struct Tables<F>(F);
+    impl<F: FnMut(&mut Table)> Visit for Tables<F> {
+        fn table(&mut self, table: &mut Table) {
+            (self.0)(table);
+        }
+    }
+    let mut visitor = Tables(f);
+    meta(&mut document.meta, &mut visitor);
+    blocks(&mut document.blocks, &mut visitor);
 }

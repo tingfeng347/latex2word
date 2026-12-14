@@ -1,6 +1,6 @@
 # 索引和术语表的参考构建
 
-完整项目的参考 PDF 必须包含实际要求的辅助构建产物。仅 TeX 引擎退出成功，不能证明索引或术语表已生成。相关实现位于 [project_pipeline.py](../../apps/latex2word/project_pipeline.py) 的 `reference_index_jobs`、`compile_reference` 和 `reference_aux_state`，回归位于 [test_reference_indexes.py](../../apps/latex2word/test_reference_indexes.py)。
+完整项目的参考 PDF 必须包含实际要求的辅助构建产物。仅 TeX 引擎退出成功，不能证明索引或术语表已生成。相关实现位于 [pipeline/reference.py](../../apps/latex2word/pipeline/reference.py) 的 `reference_index_jobs`、`compile_reference` 和 `reference_aux_state`，回归位于 [test_reference_indexes.py](../../apps/latex2word/tests/test_reference_indexes.py)。
 
 ## 当前支持
 
@@ -18,7 +18,7 @@
 实际 TeX 回归检查索引排序后的条目、三类术语表内容进入 PDF、源项目哈希不变、观察副本不改变 PDF，以及工具缺失与拒收条目会明确失败。运行：
 
 ~~~sh
-PYTHONPATH=apps/latex2word .venv-project-pipeline/bin/python -m unittest -v test_reference_indexes
+uv run --locked python -m unittest discover -s apps/latex2word -p 'test_reference_indexes.py' -v
 ~~~
 
 依赖真实 `pdflatex`、`makeindex`、`makeglossaries` 和测试所用宏包；未安装的工具对应测试会跳过，不能计为通过。

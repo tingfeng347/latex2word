@@ -9,13 +9,13 @@ use std::ops::Range;
 
 use tex2word_ir::json::{self, DumpOptions, Value};
 use tex2word_ir::{Document, FromJson, Inline, ToJson};
+use tex2word_ooxml::native_controls::NATIVE_FIGURE_PREFIX as OWNER;
 use tex2word_ooxml::parse::fromstring;
 use tex2word_ooxml::xml::{el, qn, serialize, Element};
 use tex2word_ooxml::zip::Archive;
 
 const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
-const OWNER: &str = "tex2word:native-figure:1:";
 const FIELD: &str = "native_drawings";
 const EMU_BP: f64 = 12700.0;
 
@@ -1179,21 +1179,21 @@ fn text_shape(shape: &Element, transform: Transform, props: &Element) -> Result<
             .into_iter()
             .map(Element::itertext)
             .collect();
-        if let Some((old_style, old_text)) = chunks
+        if let Some((_, old_text)) = chunks
             .last_mut()
             .filter(|(old_style, _)| old_style == &style)
         {
-            let _ = old_style;
             old_text.push_str(&text);
         } else {
             chunks.push((style, text));
         }
     }
     let size = first_size.ok_or_else(|| err("empty native label"))?;
-    let text = chunks
-        .into_iter()
-        .map(|(style, text)| format!("{{{style} {}}}", escape_text(&text)))
-        .collect::<String>();
+    use std::fmt::Write;
+    let mut text = String::new();
+    for (style, raw) in chunks {
+        write!(text, "{{{style} {}}}", escape_text(&raw)).expect("writing to String is infallible");
+    }
     Ok(format!(
         "\\node[anchor=base west,inner sep=0pt,outer sep=0pt] at {} {{{text}}};",
         transform.point(0.0, size * 0.82 * EMU_BP)
@@ -1339,7 +1339,7 @@ fn validate_decoded_tree(node: &Element) -> Result<(), String> {
             || attr.local.clone(),
             |ns| format!("{{{ns}}}{}", attr.local),
         );
-        if !attributes.iter().any(|known| {
+        let known_attribute = attributes.iter().any(|known| {
             if *known == "xml:space" {
                 key == format!("{{{}}}space", tex2word_ooxml::xml::XML_NS)
             } else if known.contains(':') {
@@ -1347,11 +1347,12 @@ fn validate_decoded_tree(node: &Element) -> Result<(), String> {
             } else {
                 *known == key
             }
-        }) && !(node.ns.as_deref() == Some(W)
+        });
+        let paragraph_id = node.ns.as_deref() == Some(W)
             && node.local == "p"
             && attr.ns.as_deref() == Some(W14)
-            && matches!(attr.local.as_str(), "paraId" | "textId"))
-        {
+            && matches!(attr.local.as_str(), "paraId" | "textId");
+        if !known_attribute && !paragraph_id {
             return Err(err(format!(
                 "unsupported {} attribute {}",
                 node.local, attr.local

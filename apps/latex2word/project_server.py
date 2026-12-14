@@ -7,9 +7,7 @@ not an untrusted-TeX sandbox and must not be exposed as a public upload service.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -29,15 +27,15 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 import zipfile
 
+from pipeline import APP_DIR, ROOT, STAGES
+from run_files import utc_now, write_json
+
 try:
     import fcntl
 except ImportError:  # Windows uses the same local UI but has no WPS adapter here.
     fcntl = None
 
-APP_DIR = Path(__file__).resolve().parent
-ROOT = APP_DIR.parents[1]
 WEB = APP_DIR / "project_web"
-STAGES = ("prepare", "reference", "convert", "render", "verify", "metrics")
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 TERMINAL = {"completed", "failed", "interrupted"}
 ARTIFACTS = {
@@ -57,22 +55,11 @@ ARTIFACTS = {
 }
 
 
-def utc_now():
-    return datetime.now(timezone.utc).isoformat()
-
-
 def read_json(path):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-
-
-def write_json(path, data):
-    path = Path(path)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
 
 
 def safe_file(root, path):

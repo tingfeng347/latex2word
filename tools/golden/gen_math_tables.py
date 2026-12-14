@@ -7,14 +7,12 @@ amsmath, base symbols) live between ``EXTENSIONS begin`` / ``EXTENSIONS end``
 markers in the emitted file; this script preserves them verbatim, so editing
 those sections in ``symbols.rs`` survives a regeneration.
 
-    /home/user/py-core/bin/python tools/golden/gen_math_tables.py
+    python tools/golden/gen_math_tables.py
 """
 
 import os
-import sys
 
-sys.path.insert(0, "/home/user/yfyang86/tex2word/src")
-from tex2word.mathml import symbols as S  # noqa: E402
+from tex2word.mathml import symbols as S
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                    "crates", "tex2word-math", "src", "symbols.rs")

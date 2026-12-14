@@ -1,6 +1,7 @@
 //! The reverse path against the Python reference: `read_docx`, `to_latex`,
 //! `recover_ir` and `write_latex` on every recorded call.
 
+use tex2word_goldens::fork::Expectations;
 use tex2word_goldens::{blob, json_diff, load_all, Case};
 use tex2word_ir::json::Value;
 use tex2word_ir::{Document, FromJson, ToJson};
@@ -37,7 +38,8 @@ fn check_all(api: &str, f: impl Fn(&Case) -> Option<String>) {
 }
 
 #[test]
-fn read_docx_matches_python() {
+fn read_docx_matches_baseline() {
+    let expectations = Expectations::load("reverse");
     check_all("read_docx", |case| {
         let label_map: Option<Vec<(String, String)>> =
             case.arg("label_map").and_then(Value::as_object).map(|o| {
@@ -46,14 +48,19 @@ fn read_docx_matches_python() {
                     .collect()
             });
         match tex2word_frontend::docx_reader::read_docx(&docx(case), label_map.as_deref()) {
-            Ok(doc) => json_diff(want_ir(case)?, &doc.to_json(), "ir"),
+            Ok(doc) => {
+                let mut expected =
+                    Value::Object(vec![("read_docx".into(), want_ir(case).unwrap().clone())]);
+                expectations.apply(&case.id, &mut expected);
+                json_diff(expected.get("read_docx").unwrap(), &doc.to_json(), "ir")
+            }
             Err(e) => Some(format!("error: {e}")),
         }
     });
 }
 
 #[test]
-fn recover_ir_matches_python() {
+fn recover_ir_matches_baseline() {
     check_all("recover_ir", |case| {
         match tex2word::roundtrip::recover_ir(&docx(case)) {
             Ok(Some(doc)) => json_diff(want_ir(case)?, &doc.to_json(), "ir"),
@@ -64,13 +71,19 @@ fn recover_ir_matches_python() {
 }
 
 #[test]
-fn to_latex_matches_python() {
+fn to_latex_matches_baseline() {
+    let expectations = Expectations::load("reverse");
     check_all("to_latex", |case| {
         let reconcile = case
             .arg("reconcile")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        let want = case.out.get("value").and_then(Value::as_str);
+        let mut expected = Value::Object(vec![(
+            "to_latex".into(),
+            case.out.get("value").unwrap().clone(),
+        )]);
+        expectations.apply(&case.id, &mut expected);
+        let want = expected.get("to_latex").and_then(Value::as_str);
         match tex2word::roundtrip::to_latex(&docx(case), reconcile) {
             Ok(got) if got.as_deref() == want => None,
             got => Some(format!("\nwant {want:?}\n got {got:?}")),
@@ -79,7 +92,7 @@ fn to_latex_matches_python() {
 }
 
 #[test]
-fn write_latex_matches_python() {
+fn write_latex_matches_baseline() {
     check_all("write_latex", |case| {
         let doc = Document::from_json(case.arg("doc")?.get("@ir")?).unwrap();
         let want = case.out.get("value").and_then(Value::as_str);

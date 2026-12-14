@@ -14,7 +14,6 @@ use tex2word_ooxml::xml::{el, preserve_space, sub, text_el, Element};
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
-const WPG_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const EMU_PER_BP: f64 = 12_700.0;
 
 /// xelatex/lualatex first: they honour fontspec/xeCJK for CJK node text.
@@ -87,32 +86,7 @@ static LOCAL_DEF: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// `shutil.which(name)`: an executable file of that name on `PATH`.
-pub fn which(name: &str) -> Option<String> {
-    if std::env::var_os("TEX2WORD_NO_EXTERNAL_TOOLS").is_some() {
-        return None;
-    }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let cand = dir.join(name);
-        if let Ok(meta) = std::fs::metadata(&cand) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
-                    return Some(cand.to_string_lossy().into_owned());
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                if meta.is_file() {
-                    return Some(cand.to_string_lossy().into_owned());
-                }
-            }
-        }
-    }
-    None
-}
+pub use crate::tools::which;
 
 /// First available TeX engine on PATH (xelatex preferred).
 pub fn find_engine() -> Option<&'static str> {
@@ -1224,7 +1198,7 @@ fn svg_to_drawing(root: &Element) -> Result<NativeTikzFigure, String> {
     let frame = sub(inline, "wp:cNvGraphicFramePr", &[]);
     sub(frame, "a:graphicFrameLocks", &[("noChangeAspect", "1")]);
     let graphic = sub(inline, "a:graphic", &[]);
-    let data = sub(graphic, "a:graphicData", &[("uri", WPG_URI)]);
+    let data = sub(graphic, "a:graphicData", &[("uri", WPG_NS)]);
     data.nsdefs.extend([
         (Some("wpg".into()), WPG_NS.into()),
         (Some("wps".into()), WPS_NS.into()),
@@ -1344,10 +1318,10 @@ fn svg_style(node: &Element, root: &Element) -> Result<SvgStyle, String> {
             let key = attribute.local.as_str();
             if property(key) {
                 values.insert(key.into(), attribute.value.clone());
-            } else if !matches!(key, "id" | "class" | "style" | "transform")
-                && !(node.local == "path" && key == "d")
-                && !(node.local == "text" && matches!(key, "x" | "y"))
-            {
+            } else if !matches!(
+                (node.local.as_str(), key),
+                (_, "id" | "class" | "style" | "transform") | ("path", "d") | ("text", "x" | "y")
+            ) {
                 return Err(format!("unsupported SVG {} attribute {key}", node.local));
             }
         } else if !(attribute.ns.as_deref() == Some("http://www.w3.org/XML/1998/namespace")

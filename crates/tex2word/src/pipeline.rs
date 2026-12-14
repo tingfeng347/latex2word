@@ -163,6 +163,66 @@ pub fn convert_source(
     convert_source_with_layout(source, base_dir, opts, None)
 }
 
+/// Some tabular sources reserve one blank per *cell* rather than per column
+/// under a multicolumn multirow. Only expand an unstyled blank when the two
+/// rows have matching cells on both sides and just one possible owner. Never
+/// move or discard a nonempty cell in a full-width row. The writer still
+/// validates every rectangle, including hand-built and recovered IR.
+fn expand_short_continuations(table: &mut tex2word_ir::Table, report: &mut ConversionReport) {
+    for row in 1..table.rows.len() {
+        let (before, after) = table.rows.split_at_mut(row);
+        let previous = &before[row - 1].cells;
+        let cells = &mut after[0].cells;
+        if previous.len() != cells.len()
+            || cells
+                .iter()
+                .any(|cell| cell.colspan != 1 || cell.rowspan != 1)
+        {
+            continue;
+        }
+        let mut spans = previous
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.rowspan > 1 || c.colspan > 1);
+        let Some((index, owner)) = spans.next() else {
+            continue;
+        };
+        if spans.next().is_some()
+            || !(2..=63).contains(&owner.colspan)
+            || owner.rowspan != 2
+            || index + 1 == cells.len()
+            || cells[index + 1].blocks.is_empty()
+            || !(table.colspec.len()..=63).contains(&(cells.len() - 1 + owner.colspan as usize))
+        {
+            continue;
+        }
+        let placeholder = &mut cells[index];
+        if !placeholder.blocks.is_empty()
+            || placeholder.shade.is_some()
+            || placeholder.border_bottom
+            || placeholder.vertical_align.is_some()
+        {
+            continue;
+        }
+        let columns = cells.len() - 1 + owner.colspan as usize;
+        cells[index].colspan = owner.colspan;
+        // A short preamble otherwise produces an extra alignment tab on re-export.
+        if columns > table.colspec.len() {
+            table
+                .colspec
+                .resize(columns, previous.last().unwrap().align.clone());
+            table.colwidths.resize(columns, None);
+        }
+        report.warn(
+            "table-merge",
+            format!(
+                "expanded empty continuation at row {}, column {} to {} columns to retain the following cells",
+                row + 1, index + 1, owner.colspan
+            ),
+        );
+    }
+}
+
 fn convert_source_with_layout(
     source: &str,
     base_dir: &str,
@@ -193,6 +253,11 @@ fn convert_source_with_layout(
     } else {
         tex2word_frontend::parser::parse_document(source, base_dir, opts.csl.as_deref())?
     };
+    if opts.frontend != "latexml" {
+        tex2word_ir::walk::tables_mut(&mut doc, |table| {
+            expand_short_continuations(table, &mut report)
+        });
+    }
     let symbol_styles = crate::explicit_math_symbol_styles(opts, &mut report)?;
     // Visible writer output (including TOC titles) must see the same explicit
     // language as the package styles and round-trip manifest.

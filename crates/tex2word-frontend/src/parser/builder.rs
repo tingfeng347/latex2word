@@ -215,12 +215,12 @@ pub(crate) struct Builder {
     pub(crate) article_columns: i64,
     pub(crate) thuthesis_abstract_semantics: bool,
     pub(crate) thuthesis_abstract_warning: Option<String>,
-    pub(crate) thuthesis_pages: Option<super::thuthesis_pages::Pages>,
+    pub(crate) thuthesis_pages: Option<super::thuthesis::pages::Pages>,
     pub(crate) thuthesis_pages_warning: Option<String>,
-    pub(super) thuthesis_cover: Option<super::thuthesis_cover::CoverData>,
+    pub(super) thuthesis_cover: Option<super::thuthesis::cover::CoverData>,
     pub(super) thuthesis_cover_warning: Option<String>,
-    pub(super) thuthesis_committee_calls: HashMap<String, super::thuthesis_committee::Call>,
-    pub(super) thuthesis_backmatter_calls: HashMap<String, super::thuthesis_backmatter::Call>,
+    pub(super) thuthesis_committee_calls: HashMap<String, super::thuthesis::committee::Call>,
+    pub(super) thuthesis_backmatter_calls: HashMap<String, super::thuthesis::backmatter::Call>,
     in_thuthesis_committee: bool,
     pub(crate) chapter_page_break_before: bool,
     pub(crate) chapter_pagination_warning: Option<String>,
@@ -912,7 +912,7 @@ impl Builder {
             }));
             return;
         }
-        if self.doc_class == "thuthesis" && name == super::thuthesis_committee::SOURCE_MACRO {
+        if self.doc_class == "thuthesis" && name == super::thuthesis::committee::SOURCE_MACRO {
             let (latex, reason) = self.committee_raw(node);
             self.report.warn("committee", reason.clone());
             out.push(Inline::RawInline(RawInline {
@@ -922,7 +922,7 @@ impl Builder {
             }));
             return;
         }
-        if self.doc_class == "thuthesis" && name == super::thuthesis_backmatter::SOURCE_MACRO {
+        if self.doc_class == "thuthesis" && name == super::thuthesis::backmatter::SOURCE_MACRO {
             if let Some((latex, reason)) = self.backmatter_raw(node) {
                 self.report.warn("thuthesis-backmatter", reason.clone());
                 out.push(Inline::RawInline(RawInline {
@@ -1956,7 +1956,8 @@ impl Builder {
                     out.push(Block::RawPassthrough(RawPassthrough { latex, reason }));
                     continue;
                 }
-                if self.doc_class == "thuthesis" && name == super::thuthesis_committee::SOURCE_MACRO
+                if self.doc_class == "thuthesis"
+                    && name == super::thuthesis::committee::SOURCE_MACRO
                 {
                     flush(inline_buf, scope_marks, paragraph_start, out);
                     let (latex, reason) = self.committee_raw(node);
@@ -1965,7 +1966,7 @@ impl Builder {
                     continue;
                 }
                 if self.doc_class == "thuthesis"
-                    && name == super::thuthesis_backmatter::SOURCE_MACRO
+                    && name == super::thuthesis::backmatter::SOURCE_MACRO
                 {
                     flush(inline_buf, scope_marks, paragraph_start, out);
                     if let Some((latex, reason)) = self.backmatter_raw(node) {
@@ -2158,7 +2159,7 @@ impl Builder {
                     if self.doc_class == "thuthesis" {
                         flush(inline_buf, scope_marks, paragraph_start, out);
                         let print_parity = self.thuthesis_cover.as_ref().is_some_and(
-                            super::thuthesis_cover::CoverData::print_parity_unimplemented,
+                            super::thuthesis::cover::CoverData::print_parity_unimplemented,
                         );
                         let pages = self
                             .thuthesis_cover
@@ -2802,7 +2803,7 @@ impl Builder {
 
     fn backmatter(&mut self, node: &Node, out: &mut Vec<Block>) {
         let options = optional_group(node).map(latex_of).unwrap_or_default();
-        let call = super::thuthesis_backmatter::source_id(&options)
+        let call = super::thuthesis::backmatter::source_id(&options)
             .and_then(|id| self.thuthesis_backmatter_calls.get(id))
             .cloned();
         let Some(call) = call else {
@@ -2841,7 +2842,7 @@ impl Builder {
         if self.appendix_bibunits {
             self.active_bib_scope = None;
         }
-        if !super::thuthesis_backmatter::supported_nodes(node.nodelist().unwrap_or(&[])) {
+        if !super::thuthesis::backmatter::supported_nodes(node.nodelist().unwrap_or(&[])) {
             let reason = "backmatter body contains unsupported nodes or state changes";
             self.report.warn("thuthesis-backmatter", reason);
             out.push(Block::RawPassthrough(RawPassthrough {
@@ -2852,7 +2853,7 @@ impl Builder {
         }
         let warnings = self.report.warnings().len();
         let blocks = self.blocks(node.nodelist().unwrap_or(&[]));
-        if !super::thuthesis_backmatter::supported_blocks(&blocks)
+        if !super::thuthesis::backmatter::supported_blocks(&blocks)
             || self.report.warnings().len() != warnings
         {
             let reason = "backmatter body contains unsupported or unproven native constructs";
@@ -2864,7 +2865,7 @@ impl Builder {
             return;
         }
         self.report.warn("thuthesis-backmatter-pagination", "audited backmatter page boundaries retained; TeX float-queue flushing is not reproduced");
-        if call.command == super::thuthesis_acknowledgements::COMMAND {
+        if call.command == super::thuthesis::acknowledgements::COMMAND {
             self.report.warn("thuthesis-acknowledgements-spacing", "the audited title gap is editable EM SPACE; exact TeX quad width in WPS remains unverified");
         }
         out.push(Block::ClassPage(tex2word_ir::ClassPage {
@@ -2888,7 +2889,7 @@ impl Builder {
 
     fn committee(&mut self, node: &Node, out: &mut Vec<Block>) {
         let options = optional_group(node).map(latex_of).unwrap_or_default();
-        let call = super::thuthesis_committee::source_id(&options)
+        let call = super::thuthesis::committee::source_id(&options)
             .and_then(|id| self.thuthesis_committee_calls.get(id))
             .cloned();
         let Some(call) = call else {
@@ -2918,8 +2919,8 @@ impl Builder {
         let mut blocks = self.blocks(node.nodelist().unwrap_or(&[]));
         self.in_thuthesis_committee = was_committee;
         let checked =
-            super::thuthesis_committee_tables::apply(&call.body, &mut blocks).and_then(|_| {
-                if super::thuthesis_committee::supported_blocks(&blocks)
+            super::thuthesis::committee_tables::apply(&call.body, &mut blocks).and_then(|_| {
+                if super::thuthesis::committee::supported_blocks(&blocks)
                     && self.report.warnings().len() == warnings
                 {
                     Ok(())
@@ -2967,7 +2968,7 @@ impl Builder {
             self.committee(node, out);
             return;
         }
-        if node.environmentname() == Some(super::thuthesis_backmatter::NATIVE_ENV)
+        if node.environmentname() == Some(super::thuthesis::backmatter::NATIVE_ENV)
             && self.doc_class == "thuthesis"
         {
             self.backmatter(node, out);

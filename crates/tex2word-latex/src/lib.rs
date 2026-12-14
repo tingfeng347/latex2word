@@ -252,12 +252,6 @@ impl LatexWriter {
 
     /// Serialize a document.
     pub fn write(&mut self, doc: &Document) -> R<String> {
-        if !matches!(doc.meta.columns, 1 | 2) {
-            return Err(LatexError(format!(
-                "LaTeX export supports only one or two body columns, not {}",
-                doc.meta.columns
-            )));
-        }
         // The supported adapter is a body-level widetext region. Count using
         // the shared walk as well as at the root so regions hidden in a table,
         // list, note, abstract or another region cannot silently disappear.
@@ -298,6 +292,14 @@ impl LatexWriter {
         };
         walk::for_each_node(&doc.blocks, &mut count);
         walk::meta_for_each_node(&doc.meta, &mut count);
+        let multicol =
+            (3..=8).contains(&doc.meta.columns) && column_changes == 0 && region_count == 0;
+        if !matches!(doc.meta.columns, 1 | 2) && !multicol {
+            return Err(LatexError(format!(
+                "LaTeX export supports one or two columns with layout changes or 3–8 fixed columns, not {} in this layout",
+                doc.meta.columns
+            )));
+        }
         if column_changes != supported_column_changes {
             return Err(LatexError(
                 "persistent column declarations can be exported only at document body level".into(),
@@ -333,7 +335,16 @@ impl LatexWriter {
             }
         }
         let body = body_parts.join("\n\n");
-        let preamble = self.preamble(doc);
+        let mut preamble = self.preamble(doc);
+        let body = if multicol {
+            preamble.push_str("\n\\usepackage{multicol}");
+            format!(
+                "\\begin{{multicols}}{{{}}}\n{body}\n\\end{{multicols}}",
+                doc.meta.columns
+            )
+        } else {
+            body
+        };
         let top_table = top_table_index.and_then(|index| match &doc.blocks[index] {
             Block::Table(table) => Some(table),
             _ => None,

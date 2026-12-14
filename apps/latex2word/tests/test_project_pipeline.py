@@ -1,5 +1,4 @@
 """Failure/accounting controls for the complete-project evaluation boundary."""
-from argparse import Namespace
 import copy
 import json
 import os
@@ -9,34 +8,22 @@ import stat
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
+import tomllib
 import unittest
 from unittest.mock import patch
 import warnings
 import zipfile
 import xml.etree.ElementTree as ET
 
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader
 
 import project_pipeline as pipeline
+from pipeline import native_input, project
+from .pipeline_support import PipelineTestCase
 
 
-class ProjectPipelineTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.project = self.root / "source"
-        self.project.mkdir()
-        (self.project / "main.tex").write_text(r"\documentclass{article}\begin{document}A\end{document}")
-        self.converter = self.root / "converter"
-        self.converter.write_bytes(b"frozen converter")
-        self.args = Namespace(mode="native", main=None, engine=None, timeout=3,
-                              converter=self.converter, renderer_command=None,
-                              renderer_label=None, pdftoppm=None, layout_profile="portable",
-                              manual_review=None)
-
+class ProjectPipelineTests(PipelineTestCase):
     def archive(self, entries):
         path = self.root / "input.zip"
         with warnings.catch_warnings():
@@ -45,11 +32,6 @@ class ProjectPipelineTests(unittest.TestCase):
                 for name, content in entries:
                     archive.writestr(name, content)
         return path
-
-    def pdf(self, path):
-        writer = PdfWriter()
-        writer.add_blank_page(612, 792)
-        writer.write(path)
 
     def identities(self):
         return {"input_tree_sha256": "a", "docx_sha256": "b",
@@ -81,7 +63,7 @@ class ProjectPipelineTests(unittest.TestCase):
                 archive = self.archive([("good.txt", "good"), (unsafe, "bad")])
                 destination = self.root / "staged"
                 with self.assertRaises(ValueError):
-                    pipeline.extract_zip(archive, destination)
+                    project.extract_zip(archive, destination)
                 self.assertFalse(destination.exists())
 
     def test_zip_duplicate_symlink_and_file_directory_conflict_rejected(self):
@@ -92,17 +74,17 @@ class ProjectPipelineTests(unittest.TestCase):
                         [('a', 'file'), ('a/b', 'nested')]):
             archive = self.archive(entries)
             with self.assertRaises(ValueError):
-                pipeline.extract_zip(archive, self.root / "staged")
+                project.extract_zip(archive, self.root / "staged")
             self.assertFalse((self.root / "staged").exists())
 
     def test_multi_main_does_not_guess_and_explicit_main_stays_inside(self):
         (self.project / "other.tex").write_text(r"\documentclass{book}")
         with self.assertRaisesRegex(ValueError, "specify --main"):
-            pipeline.detect_main(self.project)
-        self.assertEqual(pipeline.detect_main(self.project, "other.tex").name, "other.tex")
+            project.detect_main(self.project)
+        self.assertEqual(project.detect_main(self.project, "other.tex").name, "other.tex")
         (self.root / "outside.tex").write_text("outside")
         with self.assertRaises(ValueError):
-            pipeline.detect_main(self.project, "../outside.tex")
+            project.detect_main(self.project, "../outside.tex")
 
     def test_main_discovery_accepts_legacy_includes_and_unicode_bom(self):
         main = self.project / "main.tex"
@@ -112,12 +94,12 @@ class ProjectPipelineTests(unittest.TestCase):
                     r"]{inputenc}\begin{document}" + phrase + r"\end{document}")
             main.write_bytes(text.encode(encoding))
             (self.project / "chapter.tex").write_bytes(phrase.encode(encoding))
-            self.assertEqual(pipeline.detect_main(self.project), main.resolve())
+            self.assertEqual(project.detect_main(self.project), main.resolve())
             self.assertEqual(pipeline.choose_engine(main), "pdflatex")
         text = r"\documentclass{article}\begin{document}中文\end{document}"
         main.write_bytes(text.encode("utf-16"))
-        self.assertEqual(pipeline.read_tex(main), text)
-        self.assertEqual(pipeline.detect_main(self.project), main.resolve())
+        self.assertEqual(project.read_tex(main), text)
+        self.assertEqual(project.detect_main(self.project), main.resolve())
 
     def test_changed_frozen_input_is_rejected(self):
         frozen = pipeline.snapshot(self.project)
@@ -232,8 +214,8 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertFalse(pipeline.validate_receipt(receipt, docx, exported, True)['verified'])
         good = {'schema_version': 1, 'status': 'passed', 'method': 'native-ui-export',
                 'application': {'bundle_id': 'com.kingsoft.wpsoffice.mac', 'version': '12'},
-                'input': {'sha256': pipeline.sha(docx)},
-                'output': {'sha256': pipeline.sha(exported), 'pages': 1}}
+                'input': {'sha256': pipeline.sha256(docx)},
+                'output': {'sha256': pipeline.sha256(exported), 'pages': 1}}
         receipt.write_text(json.dumps(good))
         self.assertTrue(pipeline.validate_receipt(receipt, docx, exported, True)['verified'])
         for key in ('input', 'output'):
@@ -277,6 +259,44 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertEqual(results[0]['manual_review']['status'], 'unreviewed')
         self.assertIn('changed since evaluation', results[0]['manual_review_error'])
 
+    def test_review_import_binds_success_and_repair_decisions_to_original_files(self):
+        result, _ = self.simulated_run(run_name='result')
+        reviews = self.root / 'reviews.json'
+        inputs = result['review_template']['inputs']
+        self.assertTrue(all(inputs.values()))
+        for repair in (True, False):
+            review = self.review(inputs=inputs, repair_needed=repair)
+            pipeline.write_json(reviews, {'cases': {'project': review}})
+            imported, = pipeline.adjudicate(self.root, reviews)
+            self.assertIs(imported['acceptance']['passed'], not repair)
+            self.assertEqual(imported['review_import']['source'], pipeline.file_info(reviews.resolve()))
+        (self.root / 'result/converted.docx').write_bytes(b'changed after review')
+        changed, = pipeline.adjudicate(self.root, reviews)
+        self.assertIsNone(changed['acceptance']['passed'])
+        self.assertIn('changed since evaluation', changed['manual_review_error'])
+
+    def test_batch_records_the_exact_manifest_it_parsed_even_if_source_changes(self):
+        manifest_path = self.root / 'manifest.json'
+        original = json.dumps(self.manifest(), separators=(',', ':')).encode()
+        manifest_path.write_bytes(original)
+        expected_hash = pipeline.sha256(manifest_path)
+        out = self.root / 'batch'
+
+        def change_manifest(_args):
+            # Tool discovery runs after parsing and can take several seconds.
+            manifest_path.write_text('{}', encoding='utf-8')
+            return {'converter': pipeline.file_info(self.converter)}
+
+        with (patch.object(pipeline, 'ROOT', self.root),
+              patch.object(pipeline, 'provenance', side_effect=change_manifest),
+              patch.object(pipeline, 'run_project', side_effect=RuntimeError('test stop'))):
+            pipeline.batch(manifest_path, out, self.args)
+        self.assertEqual((out / 'frozen-manifest.json').read_bytes(), original)
+        ledger = json.loads((self.root / 'corpus/exposure-ledger.json').read_text())
+        report = json.loads((out / 'batch-report.json').read_text())
+        self.assertEqual(ledger['events'][0]['manifest_sha256'], expected_hash)
+        self.assertEqual(report['manifest_sha256'], expected_hash)
+
     def test_batch_records_exception_and_global_ledger_survives_id_change(self):
         (self.root / 'corpus').mkdir()
         manifest = self.manifest()
@@ -309,70 +329,6 @@ class ProjectPipelineTests(unittest.TestCase):
             pipeline.renderer_command(self.args)
         self.args.renderer_command = json.dumps(['app', '{input}', '{output}', '{report}'])
         self.assertEqual(pipeline.renderer_command(self.args)['argv_template'][0], 'app')
-
-    def simulated_run(self, *, report_broken=False, receipt=True, reference_failed=False,
-                      generated_bbl=None, confirm_bbl=True, evaluated_layout=False,
-                      confirm_layout=True, tamper_layout=False):
-        """Exercise actual stage orchestration with controlled tool-boundary outputs."""
-        commands = []
-
-        def reference(project, main, build, engine, timeout):
-            if reference_failed:
-                raise RuntimeError('reference compilation failed')
-            build.mkdir()
-            path = build / 'main.pdf'
-            self.pdf(path)
-            if generated_bbl is not None:
-                (build / 'main.bbl').write_text(generated_bbl)
-            result = {'pdf': pipeline.pdf_info(path)}
-            if evaluated_layout:
-                metadata = build / 'resolved-layout.json'
-                pipeline.write_json(metadata, {'schema_version': 1, 'source': {
-                    'main_relative': main.relative_to(project).as_posix(), 'main_sha256': pipeline.sha(main),
-                    'project_files': pipeline.resolved_layout.project_files(project),
-                    'inputs': [{'path': main.relative_to(project).as_posix(), 'sha256': pipeline.sha(main)}]}})
-                result['resolved_layout'] = {'status': 'collected', 'metadata': pipeline.file_info(metadata)}
-                if tamper_layout:
-                    metadata.write_text('{"schema_version": 999}')
-            return result
-
-        def process(argv, cwd, log, timeout, env=None, allowed=(0,)):
-            argv = list(map(str, argv))
-            commands.append(argv)
-            out = Path(log).parent
-            if argv[0] == str(self.converter):
-                self.assertEqual(env['SOURCE_DATE_EPOCH'], '315532800')
-                self.assertEqual(env['FORCE_SOURCE_DATE'], '1')
-                self.assertEqual(env['TZ'], 'UTC')
-                with zipfile.ZipFile(out / 'converted.docx', 'w') as archive:
-                    archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>A</w:t></w:r></w:p><w:sectPr/></w:body></w:document>')
-                entries = ([{'severity': 'info', 'construct': r'\bibliography',
-                             'message': 'used the .bbl (formatted .bst output)'}]
-                           if generated_bbl and confirm_bbl else [])
-                if evaluated_layout and confirm_layout:
-                    entries.append({'severity': 'info', 'construct': 'resolved-layout',
-                                    'message': 'used validated TeX layout from test-boundary fixture'})
-                content = '{broken' if report_broken else json.dumps({'coverage': {'math_total': 0, 'math_omml': 0, 'math_image': 0, 'math_raw': 0}, 'entries': entries})
-                (out / 'conversion-report.json').write_text(content)
-            elif argv[1].endswith('export_wps_pdf.py'):
-                self.pdf(out / 'target-export.pdf')
-                if receipt:
-                    pipeline.write_json(out / 'renderer-report.json', {
-                        'schema_version': 1, 'status': 'passed', 'method': 'native-ui-export',
-                        'application': {'bundle_id': 'com.kingsoft.wpsoffice.mac', 'version': '12'},
-                        'input': {'sha256': pipeline.sha(out / 'converted.docx')},
-                        'output': {'sha256': pipeline.sha(out / 'target-export.pdf'), 'pages': 1}})
-            elif argv[1].endswith('verify_pdf_replica.py'):
-                self.assertIn('--native-semantic-text', argv)
-                pipeline.write_json(out / 'acceptance-report.json', {'passed': True, 'checks': {}, 'mean_ink_f1': 1.0})
-            else:
-                raise AssertionError(argv)
-            return {'exit_code': 0}
-
-        with patch.object(pipeline, 'compile_reference', side_effect=reference), patch.object(pipeline, 'run_process', side_effect=process):
-            result = pipeline.run_project(self.project, self.root / 'simulated', self.args)
-        self.assertTrue((self.root / 'simulated/result.json').is_file())
-        return result, commands
 
     def test_complete_machine_run_still_requires_manual_review(self):
         result, _ = self.simulated_run()
@@ -462,7 +418,7 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertEqual((derived / 'other.bbl').read_text(), 'not beside main')
         self.assertEqual((derived / 'paper/.hidden.bbl').read_text(), 'stale .hidden.bbl')
         self.assertFalse((derived / 'paper/stale.bbl').exists())
-        self.assertEqual(pipeline.sha(selected.with_suffix('.bbl')), pipeline.sha(build / 'paper.bbl'))
+        self.assertEqual(pipeline.sha256(selected.with_suffix('.bbl')), pipeline.sha256(build / 'paper.bbl'))
         self.assertEqual(record['tree'], pipeline.snapshot(derived))
         self.assertEqual(record['source_tree_sha256'], before['tree_sha256'])
         excluded = record['bibliography']['excluded_bbls']
@@ -557,7 +513,7 @@ class ProjectPipelineTests(unittest.TestCase):
                 path = self.root / 'unsupported.bbl'
                 path.write_text(content)
                 with self.assertRaisesRegex(ValueError, 'unsupported or empty .bbl'):
-                    pipeline.inspect_bbl(path)
+                    native_input.inspect_bbl(path)
 
     def test_changed_converter_is_rejected_before_conversion(self):
         self.args.converter_sha256 = '0' * 64
@@ -567,6 +523,18 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertEqual(commands, [])
         self.assertFalse(result['acceptance']['machine_passed'])
 
+    def test_all_conversion_scripts_are_in_the_frozen_run(self):
+        with patch.object(pipeline.shutil, 'which', return_value=None):
+            identity = pipeline.provenance(self.args)
+        expected = {p for p in pipeline.APP_DIR.glob('*.py') if p.name != 'project_server.py'}
+        expected.update((pipeline.APP_DIR / 'pipeline').rglob('*.py'))
+        project = tomllib.loads((pipeline.ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        self.assertEqual({dep.split('==')[0] for dep in project['project']['dependencies']},
+                         set(identity['python_packages']))
+        pipeline.freeze_tooling(self.args, identity)
+        frozen = {Path(item['path']) for item in self.args.frozen_tooling}
+        self.assertEqual(expected, {path for path in frozen if path.suffix == '.py'})
+
     def test_page_field_helper_is_frozen_with_the_evaluation_scripts(self):
         with patch.object(pipeline.shutil, 'which', return_value=None):
             identity = pipeline.provenance(self.args)
@@ -574,8 +542,8 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertEqual(Path(helper['path']), pipeline.APP_DIR / 'docx_page_fields.py')
         pipeline.freeze_tooling(self.args, identity)
         pipeline.assert_frozen_tooling(self.args)
-        original_sha = pipeline.sha
-        with patch.object(pipeline, 'sha', side_effect=lambda path:
+        original_sha = pipeline.sha256
+        with patch.object(pipeline, 'sha256', side_effect=lambda path:
                           '0' * 64 if Path(path) == Path(helper['path']) else original_sha(path)):
             result = pipeline.run_project(self.project, self.root / 'changed-page-helper', self.args)
         self.assertIn('docx_page_fields.py', result['pipeline_error'])
@@ -595,7 +563,8 @@ class ProjectPipelineTests(unittest.TestCase):
     def test_heading_and_native_quality_inputs_cannot_change_after_freeze(self):
         with patch.object(pipeline.shutil, 'which', return_value=None):
             identity = pipeline.provenance(self.args)
-        required = ('heading_layout.py', 'wps_quality_pixels.py', 'wps_quality_capture.swift',
+        required = ('pdf_to_positioned_docx.py', 'pipeline/reference.py', 'run_files.py',
+                    'heading_layout.py', 'wps_quality_pixels.py', 'wps_quality_capture.swift',
                     'assets/wps-quality/high-12.1.29697-dark-2x.png',
                     'assets/wps-quality/high-12.1.29697-dark-2x.json',
                     'assets/wps-quality/high-12.1.29697-light-2x.png',
@@ -605,8 +574,8 @@ class ProjectPipelineTests(unittest.TestCase):
                 helper = identity['supporting_scripts'][name]
                 pipeline.freeze_tooling(self.args, identity)
                 pipeline.assert_frozen_tooling(self.args)
-                original_sha = pipeline.sha
-                with patch.object(pipeline, 'sha', side_effect=lambda path:
+                original_sha = pipeline.sha256
+                with patch.object(pipeline, 'sha256', side_effect=lambda path:
                                   '0' * 64 if Path(path) == Path(helper['path']) else original_sha(path)):
                     with self.assertRaisesRegex(ValueError, 'evaluation script changed'):
                         pipeline.assert_frozen_tooling(self.args)
@@ -644,7 +613,7 @@ class ProjectPipelineTests(unittest.TestCase):
         outputs = result['bibliography_outputs']
         self.assertEqual({item['relative_path'] for item in outputs}, {'main.bbl', 'bu1.bbl'})
         self.assertTrue(all(item['relative_path'] == str(Path(item['aux_relative_path']).with_suffix('.bbl'))
-                            and item['source']['sha256'] == pipeline.sha(build / item['relative_path'])
+                            and item['source']['sha256'] == pipeline.sha256(build / item['relative_path'])
                             for item in outputs))
         self.assertIn(r'\citation{indirect2026}', (build / 'main.aux').read_text())
         self.assertGreaterEqual(sum(command['argv'][0].endswith('bibtex')
@@ -684,7 +653,7 @@ class ProjectPipelineTests(unittest.TestCase):
         self.assertTrue(input_record['source_unchanged_after_conversion'])
         self.assertTrue(input_record['bibliography']['converter_confirmed'])
         self.assertEqual(input_record['bibliography']['source']['sha256'],
-                         pipeline.sha(out / 'reference-build/main.bbl'))
+                         pipeline.sha256(out / 'reference-build/main.bbl'))
 
 
 if __name__ == '__main__':

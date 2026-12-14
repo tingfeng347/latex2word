@@ -8,6 +8,7 @@ mod booktabs;
 
 use tex2word::{convert_source, ConvertOptions};
 use tex2word_goldens::convert_options;
+use tex2word_goldens::fork::Expectations;
 use tex2word_goldens::{blob, json_diff, load_all, materialize, sha256_hex, Case};
 use tex2word_ir::json::{self, Value};
 use tex2word_ir::ToJson;
@@ -22,11 +23,11 @@ static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// whose `docx` parts differ have the new part hashes written back to
 /// `out.json` (an intentional, documented divergence from the Python
 /// reference; see docs/CHANGELOG.md). Everything else still fails the test.
-fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
-    let source = case.arg("source").and_then(Value::as_str)?.to_string();
+fn check(case: &Case, original_ir: &Value, dump: Option<&std::path::Path>) -> Option<String> {
+    let source = case.arg("source").and_then(Value::as_str).expect("source");
     let m = materialize(case);
     let opts = convert_options(case, &m);
-    let r = match convert_source(&source, &m.base_dir, &opts) {
+    let r = match convert_source(source, &m.base_dir, &opts) {
         Ok(r) => r,
         Err(e) => return Some(format!("error: {e}")),
     };
@@ -35,7 +36,7 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
             .unwrap();
     let reviewed = booktabs::for_case(&case.id);
     let got_ir = if let Some(spec) = &reviewed {
-        match booktabs::ir(spec, case.out.get("ir").unwrap(), &got_ir) {
+        match booktabs::ir(spec, original_ir, &got_ir) {
             Ok(ir) => ir,
             Err(error) => return Some(format!("booktabs deviation: {error}")),
         }
@@ -76,7 +77,7 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
         let data = archive.read(name).unwrap();
         let want_sha = parts.get(name).and_then(Value::as_str).unwrap();
         let comparable = if let Some(spec) = &reviewed {
-            match booktabs::part(spec, case.out.get("ir").unwrap(), name, &data) {
+            match booktabs::part(spec, original_ir, name, &data) {
                 Ok(data) => data,
                 Err(error) => return Some(format!("{name}: booktabs deviation: {error}")),
             }
@@ -140,17 +141,18 @@ fn check(case: &Case, dump: Option<&std::path::Path>) -> Option<String> {
 }
 
 #[test]
-fn convert_source_matches_python() {
+fn convert_source_matches_baseline() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     // the goldens were recorded with the Python core install: no TeX engine,
     // no PDF rasteriser. Pin that even on machines that have the tools.
     std::env::set_var("TEX2WORD_NO_EXTERNAL_TOOLS", "1");
     let dump = std::env::var_os("T2W_GOLDEN_DUMP").map(std::path::PathBuf::from);
     let only = std::env::var("T2W_GOLDEN_CASE").ok();
+    let expectations = Expectations::load("convert");
     let mut failures = Vec::new();
     let mut n = 0;
     let mut reviewed = 0;
-    for case in load_all().into_iter().filter(|c| c.api == "convert_source") {
+    for mut case in load_all().into_iter().filter(|c| c.api == "convert_source") {
         if only.as_deref().is_some_and(|id| id != case.id) {
             continue;
         }
@@ -167,7 +169,9 @@ fn convert_source_matches_python() {
             "1767312000"
         };
         std::env::set_var("SOURCE_DATE_EPOCH", epoch);
-        if let Some(d) = check(&case, dump.as_deref()) {
+        let original_ir = case.out.get("ir").unwrap().clone();
+        expectations.apply(&case.id, &mut case.out);
+        if let Some(d) = check(&case, &original_ir, dump.as_deref()) {
             failures.push(format!("{} {:?}: {d}", case.id, case.tests().first()));
         }
     }
@@ -176,7 +180,7 @@ fn convert_source_matches_python() {
         "compared {n} conversions: {} direct, {reviewed} with reviewed booktabs normalization",
         n - reviewed
     );
-    assert!(n > 0);
+    assert_eq!(n, if only.is_some() { 1 } else { 496 });
     assert!(
         failures.is_empty(),
         "{} of {n} cases differ:\n{}",

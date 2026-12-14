@@ -6,24 +6,29 @@
 #[path = "support/booktabs.rs"]
 mod booktabs;
 
+use tex2word_goldens::fork::Expectations;
 use tex2word_goldens::{json_diff, load, load_all, materialize, root, Case};
 use tex2word_ir::json::{self, Value};
 use tex2word_ir::ToJson;
 
 /// Run `parse_document` for a case and diff the IR and report against the
 /// expected values; `None` when they match.
-fn check(case: &Case, want_ir: &Value, want_report: &Value) -> Option<String> {
-    let source = case.arg("source").and_then(Value::as_str)?.to_string();
+fn check(case: &Case, original: &Value, expectations: &Expectations) -> Option<String> {
+    let mut expected = original.clone();
+    expectations.apply(&case.id, &mut expected);
+    let want_ir = expected.get("ir").unwrap();
+    let want_report = expected.get("report").unwrap();
+    let source = case.arg("source").and_then(Value::as_str).expect("source");
     let m = materialize(case);
     let csl = case.arg("csl_path").and_then(Value::as_str);
-    let (doc, report) = match tex2word_frontend::parser::parse_document(&source, &m.base_dir, csl) {
+    let (doc, report) = match tex2word_frontend::parser::parse_document(source, &m.base_dir, csl) {
         Ok(r) => r,
         Err(e) => return Some(format!("error: {e}")),
     };
     let got_ir =
         json::parse(&m.to_placeholders(&json::dumps(&doc.to_json(), Default::default()))).unwrap();
     let got_ir = if let Some(spec) = booktabs::for_case(&case.id) {
-        match booktabs::ir(&spec, want_ir, &got_ir) {
+        match booktabs::ir(&spec, original.get("ir").unwrap(), &got_ir) {
             Ok(ir) => ir,
             Err(error) => return Some(format!("booktabs deviation: {error}")),
         }
@@ -40,19 +45,17 @@ fn check(case: &Case, want_ir: &Value, want_report: &Value) -> Option<String> {
 }
 
 #[test]
-fn parse_document_matches_python() {
+fn parse_document_matches_baseline() {
     // \today is frozen to the capture date (2026-01-02)
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
+    let expectations = Expectations::load("parse");
     let mut failures = Vec::new();
     let mut n = 0;
     let mut reviewed = 0;
     for case in load_all().into_iter().filter(|c| c.api == "parse_document") {
         n += 1;
         reviewed += usize::from(booktabs::for_case(&case.id).is_some());
-        let (Some(ir), Some(rep)) = (case.out.get("ir"), case.out.get("report")) else {
-            continue;
-        };
-        if let Some(d) = check(&case, ir, rep) {
+        if let Some(d) = check(&case, &case.out, &expectations) {
             failures.push(format!("{} {:?}: {d}", case.id, case.tests().first()));
         }
     }
@@ -62,7 +65,7 @@ fn parse_document_matches_python() {
         let row = json::parse(line).unwrap();
         let case = load(row.get("case").and_then(Value::as_str).unwrap());
         reviewed += usize::from(booktabs::for_case(&case.id).is_some());
-        if let Some(d) = check(&case, row.get("ir").unwrap(), row.get("report").unwrap()) {
+        if let Some(d) = check(&case, &row, &expectations) {
             failures.push(format!("{} {:?}: {d}", case.id, case.tests().first()));
         }
     }
@@ -70,7 +73,7 @@ fn parse_document_matches_python() {
         "compared {n} parse paths: {} direct, {reviewed} with reviewed booktabs normalization",
         n - reviewed
     );
-    assert!(n > 500, "only {n} parse cases");
+    assert_eq!(n, 671);
     assert!(
         failures.is_empty(),
         "{} of {n} cases differ:\n{}",

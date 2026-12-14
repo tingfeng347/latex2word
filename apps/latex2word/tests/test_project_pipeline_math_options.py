@@ -1,24 +1,19 @@
 """Explicit math-symbol overrides at the complete-project process boundary."""
-import unittest
 import subprocess
 import sys
+import unittest
+from unittest.mock import patch
 
 import project_pipeline as pipeline
+from .pipeline_support import PipelineTestCase
 
-import test_project_pipeline as support
 
-
-class MathSymbolPipelineTests(unittest.TestCase):
-    def setUp(self):
-        self.fixture = support.ProjectPipelineTests(methodName="runTest")
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
-
+class MathSymbolPipelineTests(PipelineTestCase):
     def test_math_overrides_are_forwarded_independently_and_recorded(self):
-        self.fixture.args.math_bold_style = "iso"
-        self.fixture.args.math_sans_style = "italic"
-        result, commands = self.fixture.simulated_run()
-        command = next(argv for argv in commands if argv[0] == str(self.fixture.converter))
+        self.args.math_bold_style = "iso"
+        self.args.math_sans_style = "italic"
+        result, commands = self.simulated_run()
+        command = next(argv for argv in commands if argv[0] == str(self.converter))
         self.assertIn("--math-bold-style", command)
         self.assertEqual(command[command.index("--math-bold-style") + 1], "iso")
         self.assertEqual(command[command.index("--math-sans-style") + 1], "italic")
@@ -26,8 +21,8 @@ class MathSymbolPipelineTests(unittest.TestCase):
             "math_bold_style": "iso", "math_sans_style": "italic"})
 
     def test_omitted_choices_remain_omitted_in_the_converter_command(self):
-        result, commands = self.fixture.simulated_run()
-        command = next(argv for argv in commands if argv[0] == str(self.fixture.converter))
+        result, commands = self.simulated_run()
+        command = next(argv for argv in commands if argv[0] == str(self.converter))
         self.assertNotIn("--math-bold-style", command)
         self.assertNotIn("--math-sans-style", command)
         self.assertEqual(result["conversion_input"]["math_symbol_overrides"], {})
@@ -36,12 +31,9 @@ class MathSymbolPipelineTests(unittest.TestCase):
         for name, value, peer in (("math_bold_style", "iso", "--math-sans-style"),
                                   ("math_sans_style", "italic", "--math-bold-style")):
             with self.subTest(name=name):
-                fixture = support.ProjectPipelineTests(methodName="runTest")
-                fixture.setUp()
-                self.addCleanup(fixture.doCleanups)
-                setattr(fixture.args, name, value)
-                result, commands = fixture.simulated_run()
-                command = next(argv for argv in commands if argv[0] == str(fixture.converter))
+                with patch.object(self.args, name, value, create=True):
+                    result, commands = self.simulated_run(run_name=name)
+                command = next(argv for argv in commands if argv[0] == str(self.converter))
                 flag = "--" + name.replace("_", "-")
                 self.assertEqual(command[command.index(flag) + 1], value)
                 self.assertNotIn(peer, command)
@@ -49,7 +41,7 @@ class MathSymbolPipelineTests(unittest.TestCase):
 
     def cli(self, kind, *args):
         return subprocess.run([sys.executable, str(pipeline.APP_DIR / "project_pipeline.py"),
-                               kind, str(self.fixture.project), *args],
+                               kind, str(self.project), *args],
                               capture_output=True, text=True)
 
     def test_project_and_batch_cli_accept_both_choices(self):

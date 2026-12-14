@@ -11,10 +11,4 @@ dependencies = [
     "Pillow==13.0.0",
     "numpy==2.3.5",
     "lxml==6.1.1",
-    "pypdfium2==5.13.0",
-    "charset-normalizer==3.5.2",
-    "cryptography==48.0.1",
-    "cffi==2.1.1",
-    "pycparser==3.12",
-    "typing_extensions==4.16.0",
 ]

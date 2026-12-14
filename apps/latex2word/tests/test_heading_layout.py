@@ -5,7 +5,8 @@ import shutil
 import tempfile
 import unittest
 
-import project_pipeline as pipeline
+from pipeline import reference
+from pipeline.project import snapshot
 
 
 @unittest.skipUnless(shutil.which("pdflatex"), "requires actual pdfTeX")
@@ -18,9 +19,9 @@ class HeadingLayoutTests(unittest.TestCase):
         project.mkdir()
         main = project / "main.tex"
         main.write_text(source, encoding="utf-8")
-        before = pipeline.snapshot(project)
-        result = pipeline.compile_reference(project, main, root / "build", "pdflatex", 20)
-        self.assertEqual(pipeline.snapshot(project), before)
+        before = snapshot(project)
+        result = reference.compile_reference(project, main, root / "build", "pdflatex", 20)
+        self.assertEqual(snapshot(project), before)
         receipt = result["resolved_layout"]
         self.assertEqual(receipt["status"], "collected", receipt)
         self.assertTrue(receipt["noninterference"]["passed"])

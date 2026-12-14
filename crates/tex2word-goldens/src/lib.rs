@@ -6,6 +6,8 @@
 //! `goldens/cases/<id>/` (`case.json` = inputs, `out.json` = Python's result);
 //! binary payloads are content-addressed under `goldens/blobs/<sha256>`.
 
+pub mod fork;
+
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};

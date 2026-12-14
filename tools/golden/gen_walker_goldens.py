@@ -133,7 +133,6 @@ def main() -> None:
             tikz = replace_inline_tikz(exp)
             expanded = normalize_spacing_and_icons(tikz)
             body, _preamble = P._split_document(expanded)
-            chain = [source, pre, exp, tikz, expanded]
             stages.append({
                 "case": case_dir.name,
                 "pre": pre, "exp": None if exp == pre else exp,

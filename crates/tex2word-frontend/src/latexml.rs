@@ -4,10 +4,9 @@
 //! when `latexml` is missing or fails.
 
 use std::io;
-use std::path::PathBuf;
 use std::process::Command;
 
-use tex2word_ir::pystr;
+use tex2word_ir::{pyos, pystr};
 use tex2word_ir::{
     Block, Cite, CodeBlock, ConversionReport, Document, DocumentMeta, Emphasis, Figure, Footnote,
     Heading, Image, Inline, ItemList, LineBreak, Link, ListItem, Math, MathBlock, Paragraph, Quote,
@@ -36,28 +35,9 @@ const FONT_EMPH: &[(&str, &str)] = &[
     ("sansserif", "italic"),
 ];
 
-fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    m.is_file() && m.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    m.is_file()
-                }
-            })
-        })
-}
-
 /// True if the `latexml` executable is on the PATH.
 pub fn latexml_available() -> bool {
-    which("latexml").is_some()
+    pyos::which("latexml").is_some()
 }
 
 /// Run `latexml` on `source` and return the LaTeXML XML bytes.

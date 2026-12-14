@@ -4,6 +4,7 @@
 //! source, and random token soups aimed at each function's edge cases.
 
 use tex2word_frontend::{macros, preprocess as p};
+use tex2word_goldens::fork::Expectations;
 use tex2word_goldens::root;
 use tex2word_ir::json::{self, Value};
 use tex2word_ir::ToJson;
@@ -115,17 +116,19 @@ fn first_diff(a: &str, b: &str) -> String {
 }
 
 #[test]
-fn frontend_functions_match_python() {
+fn frontend_functions_match_baseline() {
     // \today is frozen to the capture date (2026-01-02), as in the recording
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
     let update = std::env::var_os("T2W_GOLDEN_UPDATE").is_some();
+    let expectations = Expectations::load("functions");
     let text = std::fs::read_to_string(root().join("fn.jsonl")).expect("fn.jsonl");
     let mut failures = Vec::new();
     let mut updated = Vec::new();
     let mut out_lines = Vec::new();
     let mut n = 0;
     for line in text.lines() {
-        let row = json::parse(line).unwrap();
+        let mut row = json::parse(line).unwrap();
+        expectations.function(n + 1, &mut row);
         let f = row.get("f").and_then(Value::as_str).unwrap();
         let input = row.get("in").and_then(Value::as_str).unwrap();
         let want_v = row.get("out").unwrap();
@@ -151,7 +154,8 @@ fn frontend_functions_match_python() {
         let same = !unparseable
             && if f.starts_with("parse_b") || f.starts_with("omml_") {
                 // JSON outputs: compare values (key order matters, as in Python dicts)
-                json::parse(want).ok() == json::parse(&got).ok()
+                json::parse(want).expect("baseline JSON")
+                    == json::parse(&got).expect("function JSON")
             } else {
                 got == want
             };
@@ -184,7 +188,7 @@ fn frontend_functions_match_python() {
             ));
         }
     }
-    assert!(n > 500, "only {n} rows");
+    assert_eq!(n, 13022);
     if update && !updated.is_empty() {
         std::fs::write(root().join("fn.jsonl"), out_lines.join("\n") + "\n").unwrap();
         eprintln!("updated {} rows in fn.jsonl", updated.len());

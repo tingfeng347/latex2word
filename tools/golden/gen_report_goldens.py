@@ -5,7 +5,7 @@ recorded report and writes sha256 digests of ``to_json()``, ``summary()`` and
 ``to_html()`` -- plus ``aggregate_html`` over all of them (named by case id)
 -- to ``goldens/report.jsonl``.
 
-    /home/user/py-core/bin/python tools/golden/gen_report_goldens.py
+    python tools/golden/gen_report_goldens.py
 """
 
 import hashlib

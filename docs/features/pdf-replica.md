@@ -14,10 +14,9 @@
 
 ## 环境
 
-在仓库根目录创建 Python 3.12 虚拟环境并安装[依赖清单](../../apps/latex2word/requirements-pdf-replica.txt)。
+在仓库根目录使用 uv 创建 Python 3.12 虚拟环境。依赖见[项目清单](../../pyproject.toml)和[锁定版本](../../uv.lock)。
 
-    python3.12 -m venv .venv-pdf-replica
-    .venv-pdf-replica/bin/python -m pip install -r apps/latex2word/requirements-pdf-replica.txt
+    uv sync --locked --python 3.12
 
 另需 Poppler 的 pdftoppm。重建脚本依次接受 --pdftoppm、TEX2WORD_PDFTOPPM 或 PATH；验收脚本接受 --pdftoppm、PDFTOPPM 或 PATH。缺少该工具会直接报错，不会自动下载。
 
@@ -34,7 +33,7 @@
 把待重建的 PDF 放到 `input.pdf`，在仓库根目录执行。
 
     mkdir -p output/pdf-replica
-    .venv-pdf-replica/bin/python apps/latex2word/pdf_to_positioned_docx.py \
+    uv run --locked python apps/latex2word/pdf_to_positioned_docx.py \
       input.pdf output/pdf-replica/converted.docx \
       --report output/pdf-replica/conversion-report.json
 
@@ -53,7 +52,7 @@ SOURCE_DATE_EPOCH 固定打包时间，默认值也是 315532800。相同时间�
 
 在仓库根目录执行：
 
-    .venv-pdf-replica/bin/python apps/latex2word/verify_pdf_replica.py \
+    uv run --locked python apps/latex2word/verify_pdf_replica.py \
       input.pdf \
       output/pdf-replica/converted.docx \
       output/pdf-replica/target-export.pdf \
@@ -92,4 +91,4 @@ SOURCE_DATE_EPOCH 固定打包时间，默认值也是 315532800。相同时间�
 
 热图底纹检查选取参考图中 RGB 通道极差大于 20 的有色像素，并排除参考图和候选图双方深色墨迹（RGB 三通道最大值小于 100）及其 1 pt 邻域，再计算归一化 RGB 平均绝对误差。报告保留全区域原始误差 `mean_absolute_error`，该值也包含文字位置与字形轮廓差异；底纹门槛使用单独的 `chromatic_background_mean_absolute_error`。有效样本占参考彩色像素比例低于 20%、无有效样本或底纹误差超过 0.03 均失败，避免通过涂黑区域或清空样本得到通过结论。
 
-可用 `--regions` 指定针对当前输入 PDF 的关键区域。仓库的 [DeTikZify 区域配置](../../apps/latex2word/detikzify_replica_regions.json)只适用于其对应的参考文档。
+可用 `--regions` 指定针对当前输入 PDF 的关键区域。仓库的 [DeTikZify 区域配置](../../examples/detikzify/replica-regions.json)只适用于其对应的参考文档。

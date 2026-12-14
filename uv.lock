@@ -317,38 +317,26 @@ name = "latex2word-workbench"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "cffi" },
-    { name = "charset-normalizer" },
-    { name = "cryptography" },
     { name = "fonttools" },
     { name = "lxml" },
     { name = "numpy" },
     { name = "pdfminer-six" },
     { name = "pdfplumber" },
     { name = "pillow" },
-    { name = "pycparser" },
     { name = "pypdf" },
-    { name = "pypdfium2" },
     { name = "python-docx" },
-    { name = "typing-extensions" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "cffi", specifier = "==2.1.1" },
-    { name = "charset-normalizer", specifier = "==3.5.2" },
-    { name = "cryptography", specifier = "==48.0.1" },
     { name = "fonttools", specifier = "==4.61.1" },
     { name = "lxml", specifier = "==6.1.1" },
     { name = "numpy", specifier = "==2.3.5" },
     { name = "pdfminer-six", specifier = "==20251230" },
     { name = "pdfplumber", specifier = "==0.11.9" },
     { name = "pillow", specifier = "==13.0.0" },
-    { name = "pycparser", specifier = "==3.12" },
     { name = "pypdf", specifier = "==6.21.4" },
-    { name = "pypdfium2", specifier = "==5.13.0" },
     { name = "python-docx", specifier = "==1.2.0" },
-    { name = "typing-extensions", specifier = "==4.16.0" },
 ]
 
 [[package]]

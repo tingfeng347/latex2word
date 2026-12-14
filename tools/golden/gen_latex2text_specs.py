@@ -7,7 +7,7 @@ identified by their source location and emitted as ``Fn::...`` variants that
 or an accent's combining character are carried in the variant).
 
 Run with the reference interpreter from the repo root:
-    /home/user/py-core/bin/python tools/golden/gen_latex2text_specs.py
+    python tools/golden/gen_latex2text_specs.py
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ standalone=True)), "ascii": sha256(tostring(root))}`` (or ``"error": true``)
 to ``goldens/xml.jsonl`` -- a differential test of the Rust parser and
 serializer against libxml2.
 
-    /home/user/py-core/bin/python tools/golden/gen_xml_goldens.py
+    python tools/golden/gen_xml_goldens.py
 """
 
 import hashlib

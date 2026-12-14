@@ -17,13 +17,12 @@ pdf-layout 不能替代 native 的语义正确性证明。layout-profile 默认 
 
 ## 环境准备
 
-以下命令在仓库根目录执行；Python 使用单独环境和现有锁定清单，Rust 转换器单独构建：
+在仓库根目录用 uv 同步 Python 环境，然后单独构建 Rust 转换器。
 
 ~~~bash
-python3.12 -m venv .venv-project-pipeline
-.venv-project-pipeline/bin/python -m pip install -r apps/latex2word/requirements-pdf-replica.txt
-cargo build --release -p tex2word-cli
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py --help
+uv sync --locked --python 3.12
+cargo build --locked --release -p tex2word-cli
+uv run --locked python apps/latex2word/project_pipeline.py --help
 ~~~
 
 还需要：
@@ -33,20 +32,20 @@ cargo build --release -p tex2word-cli
 - Poppler 的 pdftoppm，由 PATH、环境变量 PDFTOPPM 或参数 --pdftoppm /absolute/path/to/pdftoppm 指定。
 - 默认目标导出要求 macOS、/Applications/wpsoffice.app 中的真实 WPS，以及该 Python 进程所需的系统辅助功能权限。遇到权限缺失、未知对话框或无法验证导出时，适配器会失败；不能把其他渲染器的 PDF 标为 WPS 导出。
 
-来源：[Python 依赖清单](../../apps/latex2word/requirements-pdf-replica.txt)、[WPS 导出适配器](../../apps/latex2word/export_wps_pdf.py)、[Accessibility worker](../../apps/latex2word/export_wps_pdf_macos.py)，以及 runner 的 compile_reference()/renderer_command()。这些准备说明不是自动安装或跨平台支持已验证的声明。
+来源：[Python 依赖清单](../../pyproject.toml)和[锁定版本](../../uv.lock)、[WPS 导出适配器](../../apps/latex2word/export_wps_pdf.py)、[Accessibility worker](../../apps/latex2word/export_wps_pdf_macos.py)，以及[参考构建](../../apps/latex2word/pipeline/reference.py)和[导出命令](../../apps/latex2word/project_pipeline.py)。这些准备说明不是自动安装或跨平台支持已验证的声明。
 
 ## 运行完整项目
 
 如果希望从浏览器上传，使用同一个已配置依赖的 Python 运行下列命令，然后打开 http://127.0.0.1:8765。页面会调用本文同一条 native 流水线，保留正式结果与未知的人审字段；具体约束见[本地工作台指南](local-product.md)。
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_server.py --port 8765 --converter target/release/tex2word
+uv run --locked python apps/latex2word/project_server.py --port 8765 --converter target/release/tex2word
 ~~~
 
 替换下例输入路径。main 相对项目根；out 必须是**尚不存在的新目录**，且不能位于输入目录内部。显式指定 release 转换器，避免误用默认 target/debug/tex2word：
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py project \
+uv run --locked python apps/latex2word/project_pipeline.py project \
   /absolute/path/to/trusted-project \
   --main main.tex \
   --engine xelatex \
@@ -58,7 +57,7 @@ cargo build --release -p tex2word-cli
 ZIP 入口使用同一组参数，例如压缩包内有 paper/main.tex：
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py project \
+uv run --locked python apps/latex2word/project_pipeline.py project \
   /absolute/path/to/trusted-project.zip \
   --main paper/main.tex \
   --engine pdflatex \
@@ -90,7 +89,7 @@ ZIP 入口使用同一组参数，例如压缩包内有 paper/main.tex：
 其他目标应用通过无 shell 的 JSON argv 模板接入；必须有 {input}/{output}，应通过 {report} 产生绑定本次文件的回执。在已部署对应 Word 适配器时，可用：
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py project \
+uv run --locked python apps/latex2word/project_pipeline.py project \
   /absolute/path/to/trusted-project \
   --main main.tex \
   --converter target/release/tex2word \
@@ -108,7 +107,7 @@ export-word 是部署者提供的适配器，仓库没有附带这个命令。�
 正式 batch 从 manifest 读取。不能先用 project 转换同一冻结例，再把后来的 batch 称为首次盲测：
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py batch \
+uv run --locked python apps/latex2word/project_pipeline.py batch \
   corpus/blind-v1/manifest.json \
   --converter target/release/tex2word \
   --mode native \
@@ -118,7 +117,7 @@ export-word 是部署者提供的适配器，仓库没有附带这个命令。�
 随后比较固定布局模式时使用新目录：
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py batch \
+uv run --locked python apps/latex2word/project_pipeline.py batch \
   corpus/blind-v1/manifest.json \
   --converter target/release/tex2word \
   --mode pdf-layout \
@@ -136,10 +135,10 @@ project 的案例文件在 RUN/result/；batch 在 RUN/案例ID/：
 
 | 文件 | 用途 |
 | --- | --- |
-| run-provenance.json | Git HEAD、工作区状态、tracked diff SHA、转换器/runner/verifier/支撑脚本身份、Python/TeX 版本、日期策略和配置 |
-| frozen-manifest.json（batch） | 本次采用的冻结清单副本 |
+| run-provenance.json | Git HEAD、工作区状态、tracked diff SHA、转换器、runner、verifier、两种模式的 Python 脚本和 WPS 资源的文件身份、Python/TeX 版本、日期策略和配置 |
+| frozen-manifest.json（batch） | 启动时读取的清单原始字节。批次报告与暴露账本均使用这份副本的 SHA-256 |
 | result.json（每例） | 阶段状态、错误、文件 SHA、机器与人工判断、最终状态 |
-| reference-build/ | 三遍编译及依赖重试日志、参考 PDF、实际依赖记录；需要 EPS 时另有 asset-preparations.json，记录来源/输出 SHA、固定转换参数及请求所在遍次 |
+| reference-build/ | 按收敛情况最多编译 8 遍，保留每遍编译及依赖重试日志、参考 PDF、实际依赖记录。需要 EPS 时另有 asset-preparations.json，记录来源/输出 SHA、固定转换参数及请求所在遍次 |
 | conversion-project/（native，有本次权威 .bbl 时） | 独立派生转换副本；result.json 的 conversion_input 记录完整树、书目来源 SHA、冲突隔离及使用确认，原 project/ 保留不变 |
 | converted.docx / conversion-report.json | 候选 DOCX 与转换报告 |
 | target-export.pdf / renderer-report.json | 真实目标导出及应用/文件回执 |
@@ -166,7 +165,7 @@ cp output/blind-v1-native-001/manual-review-template.json \
 用编辑器逐例填写真实结论：status 改 reviewed；reviewer 填实际审阅者；repair_needed 用布尔值；minutes 填实际非负耗时，未计时保留 null；notes 记录问题与范围。**保留 inputs 中四个身份哈希**，不要填写尚未完成的审阅。该记录不会自动修改 DOCX。
 
 ~~~bash
-.venv-project-pipeline/bin/python apps/latex2word/project_pipeline.py review \
+uv run --locked python apps/latex2word/project_pipeline.py review \
   output/blind-v1-native-001 \
   --manual-review output/blind-v1-native-001/manual-review.json
 ~~~

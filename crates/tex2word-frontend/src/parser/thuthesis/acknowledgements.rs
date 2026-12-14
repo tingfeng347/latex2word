@@ -4,24 +4,18 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::macros::protect_literal_regions;
-use crate::preprocess::strip_comments;
+use super::source::protected;
 use tex2word_ir::re::Regex;
 
-pub(super) const COMMAND: &str = "acknowledgements";
-pub(super) const PROFILE: &str = "thuthesis-graduate-acknowledgements-zh-v1";
+pub(in crate::parser) const COMMAND: &str = "acknowledgements";
+pub(in crate::parser) const PROFILE: &str = "thuthesis-graduate-acknowledgements-zh-v1";
 
-pub(super) fn title() -> String {
+pub(in crate::parser) fn title() -> String {
     // The audited graduate Chinese branch spells this as 致\quad 谢.
     // Keep the gap in current editable text so deletion survives roundtrip.
     // EM SPACE's rendered equivalence to TeX 1em is not certified here; it
     // remains an explicit WPS/fidelity verification obligation.
     "致\u{2003}谢".into()
-}
-
-fn protected(source: &str) -> String {
-    let (source, _) = protect_literal_regions(source);
-    strip_comments(&source)
 }
 
 fn mutation(source: &str) -> bool {
@@ -70,7 +64,7 @@ fn packages(
 }
 
 /// Only adds negative checks to the shared exact-class/state proof.
-pub(super) fn inspect(source: &str, base_dir: &str) -> Result<(), String> {
+pub(in crate::parser) fn inspect(source: &str, base_dir: &str) -> Result<(), String> {
     let source = protected(source);
     if mutation(&source) {
         return Err("source overrides acknowledgements chapter, title, or hooks".into());

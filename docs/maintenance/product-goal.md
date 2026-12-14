@@ -18,7 +18,7 @@ pdf-layout 是单独选择的固定布局路线，用 PDF 坐标重建可见页�
 
 当前状态：本地目录和 ZIP 会暂存、核对文件清单与哈希；路径、文件类型、大小和条目数有约束。主文件可显式指定，仅在唯一候选时自动选择；引擎可指定或按现有线索判断。参考编译保存日志与 .fls 实际依赖及 SHA，在最多 8 遍 TeX 中检查辅助状态收敛，并处理现有 bibtex/biber 分支、默认 MakeIndex 索引及已声明的 glossaries 术语表。辅助输入、产物和日志另存哈希，具体范围见[索引和术语表的参考构建](../features/reference-auxiliary-builds.md)。
 
-这些构件尚不等于完整静态依赖预检或任意 LaTeX 项目构建器。当前不会自动安装宏包、修复源码，或通用解释 latexmk 配置、自定义排序选项及任意额外步骤。产品仍需补齐构建计划、依赖诊断和支持边界。来源：[project_pipeline.py 的 prepare()/detect_main()/compile_reference()](../../apps/latex2word/project_pipeline.py)。
+这些构件尚不等于完整静态依赖预检或任意 LaTeX 项目构建器。当前不会自动安装宏包、修复源码，或通用解释 latexmk 配置、自定义排序选项及任意额外步骤。产品仍需补齐构建计划、依赖诊断和支持边界。来源：[项目准备与主文件识别](../../apps/latex2word/pipeline/project.py)、[参考编译](../../apps/latex2word/pipeline/reference.py)。
 
 ## 无静默降级
 
@@ -44,7 +44,7 @@ pdf-layout 是单独选择的固定布局路线，用 PDF 坐标重建可见页�
 
 当前状态：本地 runner 记录 prepare、reference、convert、render、verify、metrics 六阶段及 run provenance。机器判断、人工判断和最终验收分开；参考构建失败时，即使 native 留下诊断 DOCX，也不能整体验收。review 可导入绑定输入树、DOCX、参考 PDF 和目标导出 PDF 哈希的人工记录，不重跑转换。
 
-人工未审阅或未计时必须保留未知值。机器通过不能自动变为最终通过；产物身份改变时，既有人工结论不得继续使用。来源：[project_pipeline.py 的 _run_project()/validate_review()/adjudicate()](../../apps/latex2word/project_pipeline.py)、[blind_metrics.py](../../apps/latex2word/blind_metrics.py)。
+人工未审阅或未计时必须保留未知值。机器通过不能自动变为最终通过；产物身份改变时，既有人工结论不得继续使用。来源：[阶段与机器验收](../../apps/latex2word/project_pipeline.py)、[人工审阅与产物绑定](../../apps/latex2word/pipeline/review.py)、[blind_metrics.py](../../apps/latex2word/blind_metrics.py)。
 
 ## 可靠性需要冻结语料与全样本证据
 

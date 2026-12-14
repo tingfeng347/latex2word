@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use tex2word_ooxml::{parse::fromstring, qn, zip::Archive, Element};
+use tex2word_ooxml::{native_controls, parse::fromstring, qn, zip::Archive, Element};
 
 use crate::pdfkit::{PdfLayout, PdfPage};
 use crate::positioned::{PositionedBlock, PositionedPage, RectPt};
@@ -307,24 +307,30 @@ fn collect_semantic_paragraphs(container: &Element, paragraphs: &mut Vec<Semanti
                     .and_then(|properties| properties.find(&qn("w:tag")))
                     .and_then(|tag| tag.get(&qn("w:val")))
                     .is_some_and(|tag| {
-                        if let Some(kinds) = tag.strip_prefix("tex2word:page-break:") {
+                        if let Some(kinds) =
+                            tag.strip_prefix(native_controls::PAGE_BREAK_SDT_PREFIX)
+                        {
                             kinds
                                 .split(',')
                                 .all(|kind| matches!(kind, "newpage" | "clearpage"))
                         } else if let Some(source) =
-                            tag.strip_prefix("tex2word:abstract-section:1:")
+                            tag.strip_prefix(native_controls::ABSTRACT_SECTION_SDT_PREFIX)
                         {
                             let source =
                                 source.strip_suffix(":page-break-before").unwrap_or(source);
                             matches!(source, "abstract" | "abstract*")
-                        } else if let Some(source) = tag.strip_prefix("tex2word:heading:1:") {
+                        } else if let Some(source) =
+                            tag.strip_prefix(native_controls::SOURCE_HEADING_SDT_PREFIX)
+                        {
                             let source =
                                 source.strip_suffix(":page-break-before").unwrap_or(source);
                             source == "chapter"
-                        } else if let Some(source) = tag.strip_prefix("tex2word:toc:1:") {
+                        } else if let Some(source) =
+                            tag.strip_prefix(native_controls::SOURCE_TOC_SDT_PREFIX)
+                        {
                             matches!(source, "contents" | "contents:page-break-before")
                         } else {
-                            tag == "tex2word:abstract-section-title:1"
+                            tag == native_controls::ABSTRACT_SECTION_TITLE_SDT_TAG
                         }
                     });
             if transparent {

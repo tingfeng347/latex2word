@@ -9,6 +9,7 @@ mod booktabs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use tex2word::convert_source;
+use tex2word_goldens::fork::Expectations;
 use tex2word_goldens::{convert_options, load, materialize, root, sha256_hex, Case};
 use tex2word_ir::json::{self, DumpOptions, Value};
 use tex2word_ir::ToJson;
@@ -78,12 +79,13 @@ impl Failures {
 }
 
 #[test]
-fn reverse_path_matches_python() {
+fn reverse_path_matches_baseline() {
     // goldens recorded with the Python core install (no TeX / rasteriser)
     std::env::set_var("TEX2WORD_NO_EXTERNAL_TOOLS", "1");
     std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
     let update = std::env::var_os("T2W_GOLDEN_UPDATE").is_some();
     let text = std::fs::read_to_string(root().join("reverse.jsonl")).unwrap();
+    let expectations = Expectations::load("reverse_all");
     let mut failures = Failures::default();
     let mut out_lines = Vec::new();
     let mut n = 0;
@@ -105,6 +107,7 @@ fn reverse_path_matches_python() {
         } else {
             std::env::set_var("SOURCE_DATE_EPOCH", "1767312000");
         }
+        expectations.apply(&case.id, &mut row);
         let source = case.arg("source").and_then(Value::as_str).unwrap();
         let m = materialize(&case);
         let docx = match convert_source(source, &m.base_dir, &convert_options(&case, &m)) {
@@ -229,6 +232,11 @@ fn reverse_path_matches_python() {
             .map(|(k, v)| (k.to_string(), v))
             .chain(edited_checks)
             .collect();
+        for (stage, _) in row.as_object().unwrap() {
+            if stage != "case" && !checks.iter().any(|(key, _)| key == stage) {
+                failures.record(&case, stage, "expected stage did not run");
+            }
+        }
         let mut row_updated = false;
         for (key, got) in checks {
             stage_checks += 1;
@@ -280,7 +288,7 @@ fn reverse_path_matches_python() {
         failures.entries.len(),
         failures.stages
     );
-    assert!(n > 400, "only {n} rows");
+    assert_eq!(n, 496);
     assert!(
         failures.entries.is_empty(),
         "{} cases have {} failing stages/errors:\n{}",

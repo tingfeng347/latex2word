@@ -112,7 +112,9 @@ latex2word 改进了 Rust 转换引擎的排版还原和可编辑性，尤其是
 
 | 目录 | 内容 |
 | --- | --- |
-| [`apps/latex2word/`](apps/latex2word) | 工作台、项目流水线、WPS 适配和验收工具 |
+| [`apps/latex2word/`](apps/latex2word) | 工作台入口、WPS 适配和验收工具 |
+| [`apps/latex2word/pipeline/`](apps/latex2word/pipeline) | 项目快照、参考编译、原生转换输入和子进程管理 |
+| [`apps/latex2word/tests/`](apps/latex2word/tests) | 工作台和转换流程的 Python 回归测试 |
 | [`crates/`](crates) | Rust 转换引擎和 CLI |
 | [`examples/`](examples) | 示例项目 |
 | [`corpus/`](corpus) | 冻结验收语料及来源记录 |

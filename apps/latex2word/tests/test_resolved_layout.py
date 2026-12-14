@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,8 +12,31 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
                            NameObject, NumberObject)
 
-import project_pipeline as pipeline
+from pipeline import native_input, reference
+from run_files import file_info, sha256, write_json
+from pipeline.project import snapshot
 import resolved_layout
+
+
+class StandaloneProbeTests(unittest.TestCase):
+    def test_load_by_absolute_path_outside_workbench(self):
+        probe = """
+import importlib.util
+import json
+import sys
+spec = importlib.util.spec_from_file_location('probe', sys.argv[1])
+probe = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(probe)
+print(json.dumps(probe.project_files('.')))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.tex"
+            main.write_text("example", encoding="utf-8")
+            output = subprocess.check_output(
+                [sys.executable, "-I", "-c", probe, str(Path(resolved_layout.__file__).resolve())],
+                cwd=directory, text=True,
+            )
+            self.assertEqual(json.loads(output), [{"path": main.name, "sha256": sha256(main)}])
 
 
 @unittest.skipUnless(shutil.which("pdflatex"), "requires actual pdfTeX")
@@ -25,21 +49,21 @@ class ResolvedLayoutTests(unittest.TestCase):
         self.project.mkdir()
 
     def compile(self, main, engine="pdflatex", timeout=20):
-        before = pipeline.snapshot(self.project)
-        result = pipeline.compile_reference(self.project, main, self.root / "build", engine, timeout)
-        self.assertEqual(pipeline.snapshot(self.project), before)
+        before = snapshot(self.project)
+        result = reference.compile_reference(self.project, main, self.root / "build", engine, timeout)
+        self.assertEqual(snapshot(self.project), before)
         receipt = result["resolved_layout"]
         self.assertEqual(receipt["status"], "collected", receipt)
-        self.assertEqual(pipeline.sha(result["pdf"]["path"]), receipt["reference_pdf"]["sha256"])
+        self.assertEqual(sha256(result["pdf"]["path"]), receipt["reference_pdf"]["sha256"])
         metadata = json.loads(Path(receipt["metadata"]["path"]).read_text())
         self.assertEqual(metadata["schema_version"], 1)
         self.assertEqual(metadata["kind"], "tex-resolved-layout")
         self.assertEqual(metadata["capture"], "para/begin")
         self.assertEqual(metadata["selection"]["candidate_modes"], 1)
-        self.assertEqual(metadata["source"]["main_sha256"], pipeline.sha(main))
+        self.assertEqual(metadata["source"]["main_sha256"], sha256(main))
         self.assertEqual(metadata["source"]["project_files"], resolved_layout.project_files(self.project))
         for item in metadata["source"]["inputs"]:
-            self.assertEqual(item["sha256"], pipeline.sha(self.project / item["path"]))
+            self.assertEqual(item["sha256"], sha256(self.project / item["path"]))
         # Every converged reference pass still targets the main source directly.
         for command in result["commands"]:
             self.assertEqual(command["argv"][-1], main.name)
@@ -47,7 +71,7 @@ class ResolvedLayoutTests(unittest.TestCase):
         self.assertTrue(result["reference_converged"])
         self.assertEqual(len(result["commands"]), result["reference_passes"])
         self.assertGreaterEqual(result["reference_passes"], 2)
-        self.assertLessEqual(result["reference_passes"], pipeline.MAX_REFERENCE_PASSES)
+        self.assertLessEqual(result["reference_passes"], reference.MAX_REFERENCE_PASSES)
         self.assertIn("-no-shell-escape", receipt["process"]["argv"])
         self.assertIn("-jobname=" + main.stem, receipt["process"]["argv"])
         return result, metadata
@@ -180,7 +204,7 @@ class ResolvedLayoutTests(unittest.TestCase):
         unused = self.project / "unused.custom"
         unused.write_text("Not read by TeX.")
         _, metadata = self.compile(main)
-        self.assertIn({"path": "layout.custom", "sha256": pipeline.sha(custom)}, metadata["source"]["inputs"])
+        self.assertIn({"path": "layout.custom", "sha256": sha256(custom)}, metadata["source"]["inputs"])
         self.assertNotIn("unused.custom", {item["path"] for item in metadata["source"]["inputs"]})
 
     def test_body_columns_after_title_override_initial_state_and_ignore_title_paragraphs(self):
@@ -202,7 +226,7 @@ class ResolvedLayoutTests(unittest.TestCase):
                         r"\twocolumn Two.\par More.\end{document}")
         # Unlike ordinary one-mode helpers this deliberately produces a mixed
         # document which a single Word body layout cannot reproduce.
-        result = pipeline.compile_reference(self.project, main, self.root / "build", "pdflatex", 20)
+        result = reference.compile_reference(self.project, main, self.root / "build", "pdflatex", 20)
         self.assertEqual(result["resolved_layout"]["status"], "collected")
         metadata = json.loads(Path(result["resolved_layout"]["metadata"]["path"]).read_text())
         self.assertEqual({mode["layout"]["columns"] for mode in metadata["layout_variations"]}, {1, 2})
@@ -227,7 +251,7 @@ class ResolvedLayoutTests(unittest.TestCase):
         main = self.project / "main.tex"
         main.write_text(r"\documentclass{article}\begin{document}Reference survives.\end{document}")
         with patch.object(resolved_layout, "parse_raw", side_effect=ValueError("injected incomplete output")):
-            result = pipeline.compile_reference(self.project, main, self.root / "build", "pdflatex", 20)
+            result = reference.compile_reference(self.project, main, self.root / "build", "pdflatex", 20)
         self.assertEqual(result["resolved_layout"]["status"], "unavailable")
         self.assertIn("injected incomplete", result["resolved_layout"]["error"])
         self.assertTrue(Path(result["pdf"]["path"]).is_file())
@@ -617,43 +641,43 @@ class LayoutRebindingTests(unittest.TestCase):
         self.build = self.root / "reference-build"
         self.build.mkdir()
         (self.build / "main.bbl").write_text(r"\begin{thebibliography}{1}\bibitem{new}Authoritative.\end{thebibliography}")
-        self.tree = pipeline.snapshot(self.project)
+        self.tree = snapshot(self.project)
         self.metadata = self.build / "resolved-layout.json"
-        pipeline.write_json(self.metadata, {"schema_version": 1, "source": {
-            "main_relative": "main.tex", "main_sha256": pipeline.sha(self.main),
+        write_json(self.metadata, {"schema_version": 1, "source": {
+            "main_relative": "main.tex", "main_sha256": sha256(self.main),
             "project_files": resolved_layout.project_files(self.project),
-            "inputs": [{"path": "main.tex", "sha256": pipeline.sha(self.main)},
-                       {"path": "main.bbl", "sha256": pipeline.sha(self.original_bbl)}]}})
-        self.identity = pipeline.file_info(self.metadata)
+            "inputs": [{"path": "main.tex", "sha256": sha256(self.main)},
+                       {"path": "main.bbl", "sha256": sha256(self.original_bbl)}]}})
+        self.identity = file_info(self.metadata)
 
     def prepare(self):
         record = {}
-        derived_main = pipeline.prepare_native_input(self.project, self.main, self.build,
+        derived_main = native_input.prepare_native_input(self.project, self.main, self.build,
             self.root / "derived", {"engine": "pdflatex"}, self.tree, record)
         return derived_main, record
 
     def rebind(self, derived_main, record):
-        return pipeline.prepare_resolved_layout(self.project, self.main, derived_main,
+        return native_input.prepare_resolved_layout(self.project, self.main, derived_main,
             self.identity, self.tree, record, self.root / "conversion-resolved-layout.json")
 
     def test_only_authoritative_bbl_changes_rebind_and_original_evidence_remains(self):
         derived_main, record = self.prepare()
         result = self.rebind(derived_main, record)
         value = json.loads(Path(result["metadata"]["path"]).read_text())
-        self.assertEqual(pipeline.file_info(self.metadata), self.identity)
-        self.assertEqual(pipeline.snapshot(self.project), self.tree)
+        self.assertEqual(file_info(self.metadata), self.identity)
+        self.assertEqual(snapshot(self.project), self.tree)
         self.assertEqual(value["source"]["project_files"], resolved_layout.project_files(derived_main.parent))
         self.assertEqual(value["rebinding"]["original_metadata"], self.identity)
         self.assertEqual(value["rebinding"]["derived_tree_sha256"], record["tree"]["tree_sha256"])
         self.assertEqual([change["path"] for change in value["rebinding"]["allowed_bibliography_changes"]], ["main.bbl"])
         self.assertEqual(next(item for item in value["source"]["inputs"] if item["path"] == "main.bbl")["sha256"],
-                         pipeline.sha(derived_main.with_suffix(".bbl")))
+                         sha256(derived_main.with_suffix(".bbl")))
         self.assertEqual([item["path"] for item in value["rebinding"]["changed_actual_inputs"]], ["main.bbl"])
 
     def test_unrelated_derived_source_change_cannot_rebind_even_with_current_tree_record(self):
         derived_main, record = self.prepare()
         (derived_main.parent / "article.cls").write_text("New namespace shadow.")
-        record["tree"] = pipeline.snapshot(derived_main.parent)
+        record["tree"] = snapshot(derived_main.parent)
         with self.assertRaisesRegex(ValueError, "unrelated source changes"):
             self.rebind(derived_main, record)
 
@@ -665,8 +689,8 @@ class LayoutRebindingTests(unittest.TestCase):
     def test_missing_complete_inventory_is_not_silently_accepted(self):
         value = json.loads(self.metadata.read_text())
         value["source"].pop("project_files")
-        pipeline.write_json(self.metadata, value)
-        self.identity = pipeline.file_info(self.metadata)
+        write_json(self.metadata, value)
+        self.identity = file_info(self.metadata)
         with self.assertRaisesRegex(ValueError, "complete project inventory is required"):
             self.rebind(self.main, {})
 

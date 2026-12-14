@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+from run_files import write_json
+
 
 @dataclass
 class Node:
@@ -441,7 +443,7 @@ def owned_preview_pages(dialog, source):
     return pages
 
 
-def wait_for_export_rows(ax, source, wait_for):
+def wait_for_export_rows(source, wait_for):
     """Await real export rows; a preview's navigation is not an output range."""
     def ready(roots):
         dialog = one(roots, lambda n: n.title == "输出为PDF" and n.role in {"AXWindow", "AXDialog"},
@@ -669,7 +671,7 @@ def _run(request, cleanup_context):
 
     def save(stage, **values):
         evidence.update(stage=stage, **values)
-        state_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
+        write_json(state_path, evidence)
 
     def bounded(command):
         remaining = deadline - time.monotonic()
@@ -720,7 +722,7 @@ def _run(request, cleanup_context):
     save("open-pdf-export")
     ax.press(export_item)
     wait_for(lambda roots: any(root.title == "输出为PDF" for root in roots), "wait-pdf-export")
-    dialog, rows = wait_for_export_rows(ax, source, wait_for)
+    dialog, rows = wait_for_export_rows(source, wait_for)
     for row in rows:
         desired = int(row["name"] == source.name)
         if row["checkbox"].value not in (0, 1):

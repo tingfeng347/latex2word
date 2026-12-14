@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::builder::Builder;
-use super::helpers::{braced_group, kv_list, read_bracket, strip_braces};
-use crate::macros::protect_literal_regions;
+use super::source::protected;
+use crate::parser::builder::Builder;
+use crate::parser::helpers::{braced_group, kv_list, read_bracket, strip_braces};
 use crate::preprocess::strip_comments;
 use tex2word_ir::re::Regex;
 use tex2word_ir::{Block, ClassPage, Inline, Paragraph};
@@ -41,7 +41,7 @@ const CONTROLS: [&str; 9] = [
 ];
 
 #[derive(Clone)]
-pub(super) struct CoverData {
+pub(in crate::parser) struct CoverData {
     fields: HashMap<String, String>,
     text: ClassText,
     print: bool,
@@ -59,11 +59,6 @@ struct ClassText {
     by_word: String,
     supervisors: [String; 3],
     months: Vec<String>,
-}
-
-fn protected(source: &str) -> String {
-    let (source, _) = protect_literal_regions(source);
-    strip_comments(&source)
 }
 
 fn mutation(source: &str) -> bool {
@@ -403,16 +398,16 @@ fn pure_value(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn inspect(source: &str, base_dir: &str) -> Result<CoverData, String> {
+pub(in crate::parser) fn inspect(source: &str, base_dir: &str) -> Result<CoverData, String> {
     // Reuse complete class identity, legal-state, source and local-package audit.
-    super::thuthesis_pages::inspect(source, base_dir)?;
+    super::pages::inspect(source, base_dir)?;
     let source = protected(source);
     if mutation(&source) {
         return Err("source overrides cover definitions or metadata primitives".into());
     }
     let class = std::fs::read_to_string(Path::new(base_dir).join("thuthesis.cls"))
         .map_err(|_| "local cover class is unreadable".to_string())?;
-    if !super::thuthesis_pages::audited_class(&class) {
+    if !super::pages::audited_class(&class) {
         return Err("local cover class differs from the complete audited definitions".into());
     }
     let class = strip_comments(&class);
@@ -597,7 +592,7 @@ fn native_only(inlines: &[Inline]) -> bool {
 }
 
 impl CoverData {
-    pub(super) fn print_parity_unimplemented(&self) -> bool {
+    pub(in crate::parser) fn print_parity_unimplemented(&self) -> bool {
         self.print
     }
 
@@ -653,7 +648,7 @@ impl CoverData {
         Ok(inlines)
     }
 
-    pub(super) fn pages(&self, builder: &mut Builder) -> Result<Vec<ClassPage>, String> {
+    pub(in crate::parser) fn pages(&self, builder: &mut Builder) -> Result<Vec<ClassPage>, String> {
         let (date_zh, date_en) = self.dates()?;
         let mut degree = vec![Inline::text(&self.text.degree_before)];
         degree.extend(self.value(builder, "degree-category")?);

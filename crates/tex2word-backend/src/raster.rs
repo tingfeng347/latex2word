@@ -12,6 +12,8 @@
 use std::process::Command;
 use std::sync::OnceLock;
 
+use crate::tools::which;
+
 pub const DEFAULT_DPI: u32 = 200;
 
 /// How the first page of a PDF can be turned into PNG on this machine.
@@ -20,34 +22,6 @@ enum PdfBackend {
     Pdftoppm,
     #[cfg(target_os = "macos")]
     Sips,
-}
-
-fn which(name: &str) -> Option<String> {
-    // parity knob: the Python core install has no rasteriser / TeX engine;
-    // the golden suite pins that environment even on dev machines that do.
-    if std::env::var_os("TEX2WORD_NO_EXTERNAL_TOOLS").is_some() {
-        return None;
-    }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let cand = dir.join(name);
-        if let Ok(meta) = std::fs::metadata(&cand) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
-                    return Some(cand.to_string_lossy().into_owned());
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                if meta.is_file() {
-                    return Some(cand.to_string_lossy().into_owned());
-                }
-            }
-        }
-    }
-    None
 }
 
 fn pdf_backend() -> Option<PdfBackend> {

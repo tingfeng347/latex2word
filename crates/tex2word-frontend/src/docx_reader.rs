@@ -15,6 +15,13 @@ use tex2word_ir::re::Regex;
 use tex2word_ir::{pystr, *};
 use tex2word_math::omml_reader::{localname, omath_to_latex, UNSUPPORTED_ELEMENT_ERROR_PREFIX};
 use tex2word_ooxml::column_state::{COLUMN_CHANGE_SDT_PREFIX, INITIAL_COLUMNS_SDT_PREFIX};
+use tex2word_ooxml::native_controls::{
+    class_signature_tabs, first_class_paragraph, ABSTRACT_SECTION_SDT_PREFIX,
+    ABSTRACT_SECTION_TITLE_SDT_TAG, BIB_SDT_TAG, CHAPTER_LABEL_SDT_TAG, CLASS_PAGE_AFTER_KIND,
+    CLASS_PAGE_PARAGRAPH_SDT_PREFIX, CLASS_PAGE_SDT_PREFIX, CLASS_PAGE_TITLE_SDT_TAG, FIG_SDT_TAG,
+    FIG_SPANNING_SDT_TAG, NATIVE_FIGURE_PREFIX, PAGE_BREAK_SDT_PREFIX, SOURCE_HEADING_SDT_PREFIX,
+    SOURCE_TOC_SDT_PREFIX, TOP_TABLE_SDT_PREFIX, WIDETEXT_SDT_TAG,
+};
 use tex2word_ooxml::parse::fromstring;
 use tex2word_ooxml::symbol_font::{is_symbol_glyph, SYMBOL_FONT};
 use tex2word_ooxml::xml::Element;
@@ -24,23 +31,7 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 
-/// Must match the back-end's bibliography / figure SDT tags.
-const BIB_SDT_TAG: &str = "tex2word:bibliography";
-const FIG_SDT_TAG: &str = "tex2word:figure";
 const FIGURE_SDT_PREFIX: &str = "tex2word:figure:";
-const FIG_SPANNING_SDT_TAG: &str = "tex2word:figure:1:spanning";
-const TOP_TABLE_SDT_PREFIX: &str = "tex2word:table:1:top:";
-const WIDETEXT_SDT_TAG: &str = "tex2word:layout:widetext:1";
-const PAGE_BREAK_SDT_PREFIX: &str = "tex2word:page-break:";
-const ABSTRACT_SECTION_SDT_PREFIX: &str = "tex2word:abstract-section:1:";
-const ABSTRACT_SECTION_TITLE_SDT_TAG: &str = "tex2word:abstract-section-title:1";
-const CLASS_PAGE_SDT_PREFIX: &str = "tex2word:class-page:1:";
-const CLASS_PAGE_TITLE_SDT_TAG: &str = "tex2word:class-page-title:1";
-const CLASS_PAGE_PARAGRAPH_SDT_PREFIX: &str = "tex2word:class-page-paragraph:1:";
-const CLASS_PAGE_AFTER_KIND: &str = "class-page-after";
-const SOURCE_HEADING_SDT_PREFIX: &str = "tex2word:heading:1:";
-const CHAPTER_LABEL_SDT_TAG: &str = "tex2word:chapter-label:1";
-const SOURCE_TOC_SDT_PREFIX: &str = "tex2word:toc:1:";
 
 const TOC_TITLES: [&str; 3] = ["Contents", "List of Figures", "List of Tables"];
 
@@ -582,50 +573,6 @@ fn first_content_paragraph(element: &mut Element) -> Option<&mut Element> {
         }
     }
     None
-}
-
-fn first_class_paragraph(element: &mut Element) -> Option<&mut Element> {
-    if element.is(&w("p")) {
-        return Some(element);
-    }
-    element.children.iter_mut().find_map(first_class_paragraph)
-}
-
-fn class_signature_tabs(copyright: bool, date: bool) -> Vec<(i64, bool)> {
-    let (left, positions): (i64, &[(i64, bool)]) = if !copyright {
-        (
-            3061,
-            &[(520, false), (2647, true), (3107, false), (4951, true)],
-        )
-    } else if date {
-        (
-            860,
-            &[
-                (720, false),
-                (1300, false),
-                (2980, true),
-                (3980, false),
-                (4700, false),
-                (5280, false),
-                (6960, true),
-            ],
-        )
-    } else {
-        (
-            860,
-            &[
-                (1300, false),
-                (2980, true),
-                (3980, false),
-                (5280, false),
-                (6960, true),
-            ],
-        )
-    };
-    positions
-        .iter()
-        .map(|(position, underline)| (left + position, *underline))
-        .collect()
 }
 
 fn read_class_signature_tabs(element: &mut Element) {
@@ -1329,8 +1276,7 @@ fn cover_run_format(element: &mut Element, size: i64, bold: bool) -> R<()> {
         // Highlight 'none' is an explicit removal, while the generic toggle
         // reader treats the property presence as an active emphasis.
         element.children.retain(|child| {
-            !(bold && child.is(&w("b")))
-                && !(child.is(&w("highlight")) && wval(child) == Some("none"))
+            !(bold && child.is(&w("b")) || child.is(&w("highlight")) && wval(child) == Some("none"))
         });
     }
     for child in &mut element.children {
@@ -3609,7 +3555,7 @@ impl Reader {
             .find(&w("sdtPr"))
             .and_then(|properties| properties.find(&w("alias")))
             .and_then(wval)
-            .filter(|owner| owner.starts_with("tex2word:native-figure:1:"))
+            .filter(|owner| owner.starts_with(NATIVE_FIGURE_PREFIX))
             .map(str::to_string);
         if paths.len() <= 1 {
             let image = paths.pop().map(|path| Image {

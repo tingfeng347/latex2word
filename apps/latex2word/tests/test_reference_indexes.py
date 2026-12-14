@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from pypdf import PdfReader
 
-import project_pipeline as pipeline
+from run_files import sha256
+from pipeline import reference
+from pipeline.project import snapshot
 
 
 @unittest.skipUnless(shutil.which('pdflatex') and shutil.which('makeindex'),
@@ -23,20 +25,20 @@ class ReferenceIndexTests(unittest.TestCase):
 
     def compile(self, source):
         self.main.write_text(source)
-        before = pipeline.snapshot(self.project)
-        result = pipeline.compile_reference(
+        before = snapshot(self.project)
+        result = reference.compile_reference(
             self.project, self.main, self.root / 'build', 'pdflatex', 30)
-        self.assertEqual(pipeline.snapshot(self.project), before)
+        self.assertEqual(snapshot(self.project), before)
         text = ''.join(page.extract_text() for page in PdfReader(result['pdf']['path']).pages)
         self.assertTrue(result['reference_converged'])
         self.assertTrue(result['resolved_layout']['noninterference']['passed'], result['resolved_layout'])
         for output in result.get('auxiliary_outputs', []):
             path = self.root / 'build' / output['relative_path']
-            self.assertEqual(output['source']['sha256'], pipeline.sha(path))
+            self.assertEqual(output['source']['sha256'], sha256(path))
             self.assertTrue(output['inputs'])
             self.assertTrue(output['transcripts'])
             for record in output['inputs'] + output['transcripts']:
-                self.assertEqual(record['sha256'], pipeline.sha(record['path']))
+                self.assertEqual(record['sha256'], sha256(record['path']))
         return result, text
 
     def test_index_entries_are_sorted_and_included_in_reference_pdf(self):
@@ -73,10 +75,10 @@ class ReferenceIndexTests(unittest.TestCase):
             r'\documentclass{article}\usepackage{makeidx}\makeindex'
             r'\begin{document}Body.\index{Entry}\printindex\end{document}')
         original = shutil.which
-        with patch.object(pipeline.shutil, 'which', side_effect=lambda name:
+        with patch.object(reference.shutil, 'which', side_effect=lambda name:
                           None if name == 'makeindex' else original(name)):
             with self.assertRaisesRegex(ValueError, r'makeindex.*main.idx'):
-                pipeline.compile_reference(self.project, self.main, self.root / 'build', 'pdflatex', 30)
+                reference.compile_reference(self.project, self.main, self.root / 'build', 'pdflatex', 30)
 
     def test_rejected_index_entries_are_a_build_error_even_if_makeindex_exits_zero(self):
         self.main.write_text(
@@ -85,18 +87,18 @@ class ReferenceIndexTests(unittest.TestCase):
             r'\makeatletter\immediate\write\@indexfile{invalid index line}\makeatother'
             r'\printindex\end{document}')
         with self.assertRaisesRegex(ValueError, r'makeindex.*rejected.*main.idx'):
-            pipeline.compile_reference(self.project, self.main, self.root / 'build', 'pdflatex', 30)
+            reference.compile_reference(self.project, self.main, self.root / 'build', 'pdflatex', 30)
 
     def test_auxiliary_state_includes_indexes_and_contents(self):
         build = self.root / 'state'
         build.mkdir()
         (build / 'main.aux').write_text('unchanged')
-        first = pipeline.reference_aux_state(build)
+        first = reference.reference_aux_state(build)
         for suffix in ['idx', 'ind', 'toc', 'glo', 'gls', 'acn', 'acr']:
             with self.subTest(suffix=suffix):
                 path = build / ('main.' + suffix)
                 path.write_text('new state')
-                second = pipeline.reference_aux_state(build)
+                second = reference.reference_aux_state(build)
                 self.assertNotEqual(first, second)
                 first = second
 

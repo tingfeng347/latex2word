@@ -3,6 +3,7 @@
 //! These relevant declarations were audited against thuthesis 7.6.0
 //! (2025-03-28). They are checked directly instead of using class-name or
 //! book-mode heuristics. Different definitions and source overrides fail closed.
+use super::source;
 use crate::macros::{local_package_sources, protect_literal_regions};
 use crate::preprocess::strip_comments;
 use tex2word_ir::re::Regex;
@@ -42,11 +43,9 @@ fn mutation(source: &str) -> bool {
 /// Check before macro expansion: the expander intentionally removes native
 /// environment declarations and cannot prove their scope afterwards.
 pub(crate) fn inspect(source: &str, base_dir: &str) -> Result<(), String> {
-    let (protected, _) = protect_literal_regions(source);
-    let protected = strip_comments(&protected);
+    let protected = source::protected(source);
     let packages = local_package_sources(source, base_dir);
-    let (packages, _) = protect_literal_regions(&packages);
-    let packages = strip_comments(&packages);
+    let packages = source::protected(&packages);
     if translation_used(&protected) || translation_used(&packages) {
         return Err("translation locally changes abstract to a section; title and start-page semantics are unproven".into());
     }
@@ -130,7 +129,7 @@ fn list_mutation(source: &str) -> bool {
 /// page boundary to the list node.
 pub(crate) fn inspect_lists(source: &str, base_dir: &str) -> Result<(), String> {
     inspect(source, base_dir)?;
-    super::chapter_pagination::inspect(source, base_dir)?;
+    crate::parser::chapter_pagination::inspect(source, base_dir)?;
     let (protected, _) = protect_literal_regions(source);
     let packages = local_package_sources(source, base_dir);
     let (packages, _) = protect_literal_regions(&packages);
@@ -141,7 +140,7 @@ pub(crate) fn inspect_lists(source: &str, base_dir: &str) -> Result<(), String> 
         .map_err(|_| {
             "the local thuthesis.cls definitions are unavailable for list verification".to_string()
         })?;
-    if !super::thuthesis_pages::audited_class(&class) {
+    if !super::pages::audited_class(&class) {
         return Err(
             "the local class differs from the complete audited thuthesis 7.6.0 definitions".into(),
         );
@@ -157,16 +156,15 @@ pub(crate) fn inspect_lists(source: &str, base_dir: &str) -> Result<(), String> 
 }
 
 pub(crate) fn source_has_lists(source: &str) -> bool {
-    let (source, _) = protect_literal_regions(source);
     Regex::new(r"\\(?:listoffigures|listoftables)(?:[^A-Za-z@]|$)")
-        .is_match(&strip_comments(&source))
+        .is_match(&source::protected(source))
 }
 
 /// Only the audited contents definition calls the already-proven thu@chapter
 /// in every degree branch. Other TOC kinds and local replacements stay unknown.
 pub(crate) fn inspect_contents(source: &str, base_dir: &str) -> Result<(), String> {
     inspect(source, base_dir)?;
-    super::chapter_pagination::inspect(source, base_dir)?;
+    crate::parser::chapter_pagination::inspect(source, base_dir)?;
     let (protected, _) = protect_literal_regions(source);
     let packages = local_package_sources(source, base_dir);
     let (packages, _) = protect_literal_regions(&packages);
@@ -200,19 +198,16 @@ pub(crate) fn inspect_contents(source: &str, base_dir: &str) -> Result<(), Strin
 }
 
 pub(crate) fn source_has_contents(source: &str) -> bool {
-    let (source, _) = protect_literal_regions(source);
-    Regex::new(r"\\tableofcontents(?:[^A-Za-z@]|$)").is_match(&strip_comments(&source))
+    Regex::new(r"\\tableofcontents(?:[^A-Za-z@]|$)").is_match(&source::protected(source))
 }
 
 pub(crate) fn expanded_contents_override(source: &str) -> bool {
-    let (source, _) = protect_literal_regions(source);
-    Regex::new(r"\\begin\s*\{\s*(?:survey|translation)\s*\}").is_match(&strip_comments(&source))
+    Regex::new(r"\\begin\s*\{\s*(?:survey|translation)\s*\}").is_match(&source::protected(source))
 }
 
 /// Macro-generated translation use must also veto an earlier source proof.
 pub(crate) fn expanded_translation(source: &str) -> bool {
-    let (source, _) = protect_literal_regions(source);
-    translation_used(&strip_comments(&source))
+    translation_used(&source::protected(source))
 }
 
 // Audited thuthesis class declarations: the two abstract definitions call

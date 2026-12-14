@@ -8,7 +8,6 @@ substituted for another. In particular, an unreviewed case is not zero repair.
 from __future__ import annotations
 
 from collections import Counter
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -18,6 +17,7 @@ import zipfile
 
 from lxml import etree
 
+from run_files import file_info
 from verify_pdf_replica import coverage, normalized, pdf_counts
 
 
@@ -32,14 +32,6 @@ DEGRADATION = re.compile(
     r"rendered .*?(?:to|as) an? image|rasteri[sz]ed|glyph shapes may differ",
     re.IGNORECASE,
 )
-
-
-def _identity(path: Path) -> dict[str, Any]:
-    return {
-        "path": str(path),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "bytes": path.stat().st_size,
-    }
 
 
 def _nonnegative_integer(value: Any, field: str) -> int:
@@ -151,14 +143,14 @@ def summarize_conversion(
     report_path, docx_path = Path(report_path), Path(docx_path)
     result: dict[str, Any] = {
         "schema_version": 1,
-        "inputs": {"conversion_report": _identity(report_path), "docx": _identity(docx_path)},
+        "inputs": {"conversion_report": file_info(report_path), "docx": file_info(docx_path)},
         "conversion": _conversion_report(report_path),
     }
     result["docx"], native = _docx_structure(docx_path)
     result["reference_text_diagnostic"] = None
     if reference_pdf is not None:
         reference_pdf = Path(reference_pdf)
-        result["inputs"]["reference_pdf"] = _identity(reference_pdf)
+        result["inputs"]["reference_pdf"] = file_info(reference_pdf)
         counts, _ = pdf_counts(reference_pdf)
         diagnostic = coverage(sum(counts, Counter()), native)
         result["reference_text_diagnostic"] = {

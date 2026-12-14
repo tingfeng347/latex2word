@@ -181,7 +181,7 @@ pub(crate) fn inspect(source: &str, base_dir: &str) -> Result<bool, String> {
                     .into(),
             );
         }
-        return super::thuthesis_abstract::inspect(&source, base_dir).map(|()| false);
+        return super::thuthesis::abstracts::inspect(&source, base_dir).map(|()| false);
     }
     if !matches!(class, "book" | "report") {
         return Err(format!(

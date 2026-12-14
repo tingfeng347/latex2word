@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +28,7 @@ from PIL import Image, ImageFilter
 
 from docx_crossrefs import cross_reference_integrity
 from docx_page_fields import verify_page_fields
+from run_files import sha256, write_json
 
 
 NS = {
@@ -206,10 +206,6 @@ def image_metrics(reference: Path, candidate: Path, tolerance_px: int, region_px
     }
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
@@ -323,13 +319,13 @@ def main() -> int:
     report = {
         "schema_version": 3,
         "scope": "visual layout and searchable text; does not certify semantic equations/tables",
-        "inputs": {key: {"path": str(path.resolve()), "sha256": digest(path)} for key, path in
+        "inputs": {key: {"path": str(path.resolve()), "sha256": sha256(path)} for key, path in
                    [("reference", args.reference), ("docx", args.docx), ("exported_pdf", args.exported_pdf)]},
-        "verification": {"script_sha256": digest(Path(__file__)),
-                         "page_fields_script_sha256": digest(Path(__file__).with_name("docx_page_fields.py")),
+        "verification": {"script_sha256": sha256(Path(__file__)),
+                         "page_fields_script_sha256": sha256(Path(__file__).with_name("docx_page_fields.py")),
                          "native_semantic_text": args.native_semantic_text,
                          "regions": ({"path": str(args.regions.resolve()),
-                                      "sha256": digest(args.regions)} if args.regions else None)},
+                                      "sha256": sha256(args.regions)} if args.regions else None)},
         "thresholds": {"dpi": args.dpi, "tolerance_pt": args.tolerance_pt,
                        "paper_size_tolerance_pt": PAPER_SIZE_TOLERANCE_PT,
                        "tolerance_px": tolerance_px, "min_page_ink_f1": args.min_page_ink_f1,
@@ -350,8 +346,7 @@ def main() -> int:
         },
         "passed": not failures, "failures": failures,
     }
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json(args.report, report)
     print(json.dumps({"report": str(args.report), "pages": len(pages), "mean_ink_f1": mean_f1,
                       "passed": not failures, "failures": failures}, ensure_ascii=False, indent=2))
     return 0 if not failures else 1

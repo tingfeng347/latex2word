@@ -12,7 +12,7 @@ input are thinned (kept for at most 25% of rows per function) to keep the
 file small while still checking the no-op path.
 
 Run from the Python repo root:
-    /home/user/py-core/bin/python /home/user/rstex2word/tools/golden/gen_fn_goldens.py
+    python "$LATEX2WORD_ROOT"/tools/golden/gen_fn_goldens.py
 """
 
 from __future__ import annotations

@@ -37,8 +37,20 @@ pub fn ir(spec: &Value, want: &Value, got: &Value) -> Result<Value, String> {
         {
             return Err(format!("unapproved rule-path shape: {path}"));
         }
-        for value in [&mut original, &mut normalized] {
-            let table = at_mut(value, &parts[..2])?;
+        // Three fixtures now have a leading, body-owned abstract. Keep the
+        // capture path and the shifted table path separately constrained.
+        let mut actual = parts.clone();
+        if spec.get("leading_abstract").and_then(Value::as_bool) == Some(true) {
+            if parts[1] != "10"
+                || at_mut(&mut normalized, &["blocks", "0", "@type"])?.as_str()
+                    != Some("AbstractSection")
+            {
+                return Err(format!("{path}: expected a leading body abstract"));
+            }
+            actual[1] = "11";
+        }
+        for (value, location) in [(&mut original, &parts), (&mut normalized, &actual)] {
+            let table = at_mut(value, &location[..2])?;
             if table.get("@type").and_then(Value::as_str) != Some("Table")
                 || table.get("booktabs").and_then(Value::as_bool) != Some(true)
             {
@@ -46,11 +58,11 @@ pub fn ir(spec: &Value, want: &Value, got: &Value) -> Result<Value, String> {
             }
         }
         if at_mut(&mut original, &parts)?.as_bool() != Some(false)
-            || at_mut(&mut normalized, &parts)?.as_bool() != Some(true)
+            || at_mut(&mut normalized, &actual)?.as_bool() != Some(true)
         {
             return Err(format!("{path}: only reviewed false -> true is permitted"));
         }
-        *at_mut(&mut normalized, &parts)? = Value::Bool(false);
+        *at_mut(&mut normalized, &actual)? = Value::Bool(false);
     }
     Ok(normalized)
 }
@@ -163,23 +175,20 @@ fn undo_table(xml: &str, spec: &Value) -> Result<String, String> {
         })?;
     }
     patch_element(&xml, "w:tblPr", 0, |properties| {
-        let sides = ["top", "left", "bottom", "right", "insideH", "insideV"];
-        let nil = format!(
-            "<w:tblBorders>{}</w:tblBorders>",
-            sides
-                .iter()
-                .map(|s| format!("<w:{s} w:val=\"nil\"/>"))
-                .collect::<String>()
-        );
-        let grid = format!(
-            "<w:tblBorders>{}</w:tblBorders>",
-            sides
-                .iter()
-                .map(|s| format!("<w:{s} w:val=\"single\" w:sz=\"4\" w:color=\"auto\"/>"))
-                .collect::<String>()
-        );
+        let nil = table_borders(r#"w:val="nil""#);
+        let grid = table_borders(r#"w:val="single" w:sz="4" w:color="auto""#);
         replace_once(properties, &nil, &grid)
     })
+}
+
+fn table_borders(attributes: &str) -> String {
+    use std::fmt::Write;
+    let mut xml = String::from("<w:tblBorders>");
+    for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+        write!(xml, "<w:{side} {attributes}/>").expect("writing to String is infallible");
+    }
+    xml.push_str("</w:tblBorders>");
+    xml
 }
 
 fn replace_once(text: &str, old: &str, new: &str) -> Result<String, String> {
@@ -274,14 +283,10 @@ mod tests {
     fn xml_normalization_preserves_other_bytes_and_rejects_other_border_values() {
         let spec = json::parse(r#"{"row_rules":[{"row":0,"top_cells":[0]}]}"#).unwrap();
         let sides = ["top", "left", "bottom", "right", "insideH", "insideV"];
-        let nil = sides
-            .iter()
-            .map(|s| format!("<w:{s} w:val=\"nil\"/>"))
-            .collect::<String>();
+        let nil = sides.map(|s| format!(r#"<w:{s} w:val="nil"/>"#)).concat();
         let grid = sides
-            .iter()
-            .map(|s| format!("<w:{s} w:val=\"single\" w:sz=\"4\" w:color=\"auto\"/>"))
-            .collect::<String>();
+            .map(|s| format!(r#"<w:{s} w:val="single" w:sz="4" w:color="auto"/>"#))
+            .concat();
         let body = "<w:p><w:r><w:t></w:t><w:t>keep</w:t></w:r></w:p>";
         let got = format!(
             "<w:tbl><w:tblPr><w:tblBorders>{nil}</w:tblBorders></w:tblPr><w:tr><w:tc><w:tcPr><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:space=\"0\" w:color=\"auto\"/></w:tcBorders></w:tcPr>{body}</w:tc></w:tr></w:tbl>"

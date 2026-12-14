@@ -12,6 +12,7 @@ pub mod reference;
 pub mod runninghead;
 pub mod templates;
 pub mod tikz;
+mod tools;
 pub mod zotero;
 
 pub use document::{DocumentWriter, WriterOptions};

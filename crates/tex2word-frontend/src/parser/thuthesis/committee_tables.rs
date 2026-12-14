@@ -4,8 +4,8 @@
 //! programs, or make a general claim that committee tables have no borders.
 use std::sync::Arc;
 
-use super::helpers::{argnlist, env_colspec, group_parts, multirow_parts, parse_colspec};
 use crate::macros::protect_literal_regions;
+use crate::parser::helpers::{argnlist, env_colspec, group_parts, multirow_parts, parse_colspec};
 use crate::preprocess::strip_comments;
 use tex2word_ir::{Block, Table};
 use tex2word_latexwalker::{EnvironmentSpec, LatexWalker, Node, NodeKind, ParsingState, Stop};
@@ -326,10 +326,10 @@ fn validate_table(table: &Table, columns: usize) -> Result<(), String> {
 
 /// Apply source-owned widths (in EMU), cell alignment, and proven nil borders.
 /// All source/IR checks finish before the first mutation.
-pub(super) fn apply(source_body: &str, blocks: &mut [Block]) -> Result<(), String> {
+pub(in crate::parser) fn apply(source_body: &str, blocks: &mut [Block]) -> Result<(), String> {
     let (protected, _) = protect_literal_regions(source_body);
     let source = strip_comments(&protected);
-    let mut context = super::build_context(&[], &[]);
+    let mut context = crate::parser::build_context(&[], &[]);
     context.add_context_category(
         "thuthesis-committee-tables",
         [],

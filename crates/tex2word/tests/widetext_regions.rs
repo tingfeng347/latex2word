@@ -638,3 +638,26 @@ fn emitted_latex_with_regions_compiles_in_the_actual_tex_engine() {
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
+
+#[test]
+fn fixed_multicolumn_bodies_roundtrip_without_flattening() {
+    for columns in [3, 4, 8] {
+        let source = format!(
+            r"\documentclass{{article}}\usepackage{{multicol}}\begin{{document}}\begin{{multicols}}{{{columns}}}First.\par Last.\end{{multicols}}\end{{document}}"
+        );
+        let result = convert_source(&source, ".", &ConvertOptions::default()).unwrap();
+        for reconcile in [false, true] {
+            let latex = roundtrip::to_latex(&result.docx, reconcile)
+                .unwrap()
+                .unwrap();
+            assert!(latex.contains(r"\usepackage{multicol}"));
+            assert!(latex.contains(&format!(r"\begin{{multicols}}{{{columns}}}")));
+            assert_eq!(latex.matches(r"\end{multicols}").count(), 1);
+            let doc = tex2word_frontend::parser::parse_document(&latex, ".", None)
+                .unwrap()
+                .0;
+            assert_eq!(doc.meta.columns, columns);
+            assert!(latex.contains("First.") && latex.contains("Last."));
+        }
+    }
+}
