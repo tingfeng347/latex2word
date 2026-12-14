@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 from lxml import etree
 from pypdf import PdfWriter
@@ -23,7 +24,7 @@ class NativeBibliographyTests(unittest.TestCase):
                        f'Volume{n} seasonal fluctuations of water levels {n}') for n in range(7)]
         self.package()
 
-    def package(self, run_properties=''):
+    def package(self, run_properties='', parent='Normal'):
         entries = ''.join(
             '<w:p><w:pPr><w:pStyle w:val="Bibliography"/></w:pPr>'
             f'<w:r>{run_properties}<w:t>{first} {second}</w:t></w:r></w:p>'
@@ -36,7 +37,8 @@ class NativeBibliographyTests(unittest.TestCase):
                 '<w:tag w:val="tex2word:bibliography"/></w:sdtPr>'
                 f'<w:sdtContent>{entries}</w:sdtContent></w:sdt></w:body></w:document>'))
             archive.writestr(STYLE_PART, (
-                f'<w:styles xmlns:w="{W[1:-1]}"><w:style w:styleId="Bibliography">'
+                f'<w:styles xmlns:w="{W[1:-1]}"><w:style w:styleId="Normal"/>'
+                f'<w:style w:styleId="Bibliography"><w:basedOn w:val="{parent}"/>'
                 '<w:pPr><w:spacing w:after="80"/></w:pPr></w:style></w:styles>'))
             archive.writestr('word/media/image.png', b'unchanged bytes')
 
@@ -90,10 +92,38 @@ class NativeBibliographyTests(unittest.TestCase):
         self.reference([8] * 7)
         self.assert_skipped()
 
+    def test_custom_parent_is_not_overridden(self):
+        self.package(parent='LargerReferences')
+        self.reference([8] * 7)
+        self.assert_skipped()
+
+    def test_invalid_pdf_font_keeps_original_package(self):
+        with patch('pipeline.native_bibliography.extract_pages', side_effect=KeyError('FontBBox')):
+            result = self.assert_skipped()
+        self.assertIn('KeyError', result['reason'])
+
+    def test_repeated_titles_in_prose_do_not_change_bibliography_size(self):
+        from pdfminer.high_level import extract_pages
+        self.reference([8] * 7)
+        reference = list(extract_pages(self.pdf))
+        self.reference([12] * 7)
+        with patch('pipeline.native_bibliography.extract_pages', return_value=list(extract_pages(self.pdf)) + reference):
+            self.assert_skipped()
+
+    def test_reversed_textbox_order_keeps_spacing(self):
+        from pdfminer.high_level import extract_pages
+        self.reference([8] * 7, gap=3)
+        pages = [list(reversed(list(page))) for page in extract_pages(self.pdf)]
+        with patch('pipeline.native_bibliography.extract_pages', return_value=pages):
+            result = calibrate_bibliography(self.docx, self.pdf)
+        self.assertEqual(result['after_twips'], 60)
+
     def assert_skipped(self):
         digest = sha256(self.docx)
-        self.assertEqual(calibrate_bibliography(self.docx, self.pdf)['status'], 'skipped')
+        result = calibrate_bibliography(self.docx, self.pdf)
+        self.assertEqual(result['status'], 'skipped')
         self.assertEqual(sha256(self.docx), digest)
+        return result
 
 
 class NativeBibliographyPipelineTests(PipelineTestCase):

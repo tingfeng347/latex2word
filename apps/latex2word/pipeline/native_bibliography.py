@@ -9,9 +9,7 @@ import zipfile
 
 from lxml import etree
 from pdfminer.high_level import extract_pages
-from pdfminer.pdfexceptions import PDFException
-from pdfminer.psexceptions import PSException
-from pdfminer.layout import LTChar, LTTextBoxHorizontal, LTTextLineHorizontal
+from pdfminer.layout import LAParams, LTChar, LTTextBoxHorizontal, LTTextLineHorizontal
 
 from run_files import sha256
 
@@ -40,7 +38,6 @@ class _Line:
     entry: int
     size: float
     baseline: float
-    left: float
 
 
 def _line_sample(line, index):
@@ -52,37 +49,46 @@ def _line_sample(line, index):
     if not chars:
         return None
     return _Line(matches.pop(), median(c.size for c in chars),
-                 median(c.matrix[5] for c in chars), line.x0)
+                 median(c.matrix[5] for c in chars))
 
 
 def _measure(pdf, entries):
     index = _anchors(entries)
     sizes, pitches, boundaries = {}, [], []
     paired = set()
-    for page in extract_pages(pdf):
-        previous = None
-        for box in page:
-            if not isinstance(box, LTTextBoxHorizontal):
-                previous = None
+    # PDFMiner's text-box grouping may depend on object identity. Disable
+    # flow grouping and order lines ourselves, separately for each page.
+    for page in extract_pages(pdf, laparams=LAParams(boxes_flow=None)):
+        lines = [line for box in page if isinstance(box, LTTextBoxHorizontal)
+                 for line in box if isinstance(line, LTTextLineHorizontal)]
+        lines.sort(key=lambda line: (-line.y1, line.x0, -line.y0, line.x1, line.get_text()))
+        # In two-column papers the adjacent line in reading order need not
+        # be the next line by y. A hanging indent can shift x by up to 36pt.
+        nearby = []
+        for line in lines:
+            current = _line_sample(line, index)
+            nearby = [(x, top, sample) for x, top, sample in nearby if top - line.y1 <= 55]
+            previous = next((sample for x, _, sample in reversed(nearby)
+                             if abs(x - line.x0) <= 36), None)
+            nearby.append((line.x0, line.y1, current))
+            if current is None:
                 continue
-            for line in box:
-                if not isinstance(line, LTTextLineHorizontal):
-                    previous = None
-                    continue
-                current = _line_sample(line, index)
-                if current:
-                    sizes.setdefault(current.entry, []).append(current.size)
-                    if previous and abs(previous.left - current.left) <= 36:
-                        distance = previous.baseline - current.baseline
-                        if previous.entry == current.entry:
-                            pitches.append(distance)
-                            paired.add(current.entry)
-                        elif current.entry == previous.entry + 1:
-                            boundaries.append(distance)
-                previous = current
+            sizes.setdefault(current.entry, []).append(current.size)
+            if previous is None:
+                continue
+            distance = previous.baseline - current.baseline
+            if previous.entry == current.entry:
+                pitches.append(distance)
+                paired.add(current.entry)
+            elif current.entry == previous.entry + 1:
+                boundaries.append(distance)
     result = {'entries': len(entries), 'matched_entries': len(sizes), 'line_pairs': len(pitches),
               'paired_entries': len(paired), 'adjacent_entries': len(boundaries)}
-    if len(sizes) < max(5, len(entries) / 2) or len(pitches) < 5 or len(paired) < 3:
+    if len(sizes) < max(5, len(entries) / 2) or len(pitches) < 5 or len(paired) < 3 or len(boundaries) < 3:
+        return result
+    # A phrase repeated elsewhere (e.g. the title in a literature review)
+    # must not allow the body font to override the bibliography style.
+    if any(max(group) - min(group) > 0.5 for group in sizes.values()):
         return result
     # One vote per entry prevents a single long citation dominating the font size.
     half_points, votes = Counter(round(2 * median(group)) for group in sizes.values()).most_common(1)[0]
@@ -112,14 +118,20 @@ def _style_update(archive, pdf):
     # Only the bundled Bibliography style may be adapted. Never replace
     # explicit run sizes or apply inferred spacing to unrelated paragraphs.
     uses = document.findall(f'.//{W}pPr/{W}pStyle[@{W}val="Bibliography"]')
-    if (spacing is None or style.find(W + 'rPr') is not None or spacing.attrib != {W + 'after': '80'}
+    parent = style.find(W + 'basedOn') if style is not None else None
+    normal = styles.find(f'{W}style[@{W}styleId="Normal"]')
+    if (spacing is None or parent is None or parent.get(W + 'val') != 'Normal'
+            or normal is None or any(normal.find(W + prop) is not None for prop in ('rPr', 'pPr', 'basedOn'))
+            or style.find(W + 'rPr') is not None or spacing.attrib != {W + 'after': '80'}
             or len(uses) != len(entries)
             or any(node.tag in (W + 'sz', W + 'szCs', W + 'spacing') for p in entries for node in p.iter())):
         return {'status': 'skipped', 'reason': 'custom bibliography formatting'}, None
     texts = [_key(''.join(t.text or '' for t in p.iter(W + 't'))) for p in entries]
     try:
         measured = _measure(pdf, texts)
-    except (PDFException, PSException, ValueError, OverflowError) as error:
+    except Exception as error:
+        # Malformed PDF resources may raise ordinary KeyError/TypeError too.
+        # This optional measurement must never hide package or write failures.
         return {'status': 'skipped', 'reason': f'cannot measure PDF: {type(error).__name__}'}, None
     if 'line_twips' not in measured:
         return {'status': 'skipped', 'reason': 'insufficient uniform PDF evidence', **measured}, None
