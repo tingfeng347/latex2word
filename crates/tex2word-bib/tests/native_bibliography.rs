@@ -43,8 +43,8 @@ fn revtex_wrappers_keep_the_printed_entry_and_citation_metadata() {
 }
 
 #[test]
-fn comments_cannot_introduce_entries_or_truncate_the_bibliography() {
-    let items = parse_bbl("\\bibitem{one}50\\% of co% } \\bibitem{fake}\r\n  authors% \\end{thebibliography}\n.\n\\bibitem{two}Stop, NoStop and @noop.% end");
+fn native_comments_cannot_introduce_entries_or_truncate_the_bibliography() {
+    let items = parse_bbl_with_formatting("\\bibitem{one}50\\% of co% } \\bibitem{fake}\r\n  authors% \\end{thebibliography}\n.\n\\bibitem{two}Stop, NoStop and @noop.% end");
     assert_eq!(items.len(), 2);
     assert_eq!(
         format_reference(items.get("one").unwrap()),

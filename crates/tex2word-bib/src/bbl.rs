@@ -23,7 +23,7 @@ macro_rules! lazy_re {
 // .bst emits a comment/newline between the label and key; TeX discards it.
 lazy_re!(
     BIBITEM_RE,
-    r"\\bibitem\s*(?:\[(?P<label>(?:[^\[\]]|\[[^\]]*\])*)\])?\s*\{(?P<key>[^}]*)\}"
+    r"\\bibitem(?:\s|%[^\r\n]*(?:\r?\n|$))*(?:\[(?P<label>(?:[^\[\]]|\[[^\]]*\])*)\])?(?:\s|%[^\r\n]*(?:\r?\n|$))*\{(?P<key>[^}]*)\}"
 );
 // noise commands inside .bbl entries that should become a space
 lazy_re!(NEWBLOCK_RE, r"\\(?:newblock|urlprefix|doibase)\b");
@@ -286,7 +286,15 @@ pub fn parse_bbl_with_formatting(text: &str) -> Dict<CSLItem> {
 }
 
 fn parse_bbl_impl(text: &str, keep_formatting: bool) -> Dict<CSLItem> {
-    let text = without_comments(text);
+    // The public CSL reader accepts arbitrary BBL fragments and historically
+    // recognizes entry boundaries before interpreting comments in each note.
+    // The native converter receives TeX output and must ignore commented-out
+    // entries and end markers before it looks for those boundaries.
+    let text = if keep_formatting {
+        without_comments(text)
+    } else {
+        Cow::Borrowed(text)
+    };
     let body = thebib_body(&text);
     let mut items = Dict::new();
     let matches = BIBITEM_RE.find_iter(body);
@@ -299,7 +307,12 @@ fn parse_bbl_impl(text: &str, keep_formatting: bool) -> Dict<CSLItem> {
         let chunk_end = matches.get(order).map_or(body.len(), |n| n.start());
         let raw = body.get(m.end()..chunk_end).unwrap_or("");
         let mut fields = Dict::new();
-        let (markup, stop) = prepare(raw);
+        let raw = if keep_formatting {
+            Cow::Borrowed(raw)
+        } else {
+            without_comments(raw)
+        };
+        let (markup, stop) = prepare(&raw);
         fields.insert("note", Value::Str(clean(&markup, stop)));
         if keep_formatting {
             // Consumed by frontend bibliography resolution before citation

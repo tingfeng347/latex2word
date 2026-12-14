@@ -19,7 +19,9 @@ R. P. Feynman, Phys. Rev. **94**, 262 (1954).
   \href@noop{}{Phys.\ Rev.\ \textbf{94},\ 262 (1954)}\BibitemShut{NoStop}%
 ```
 
-- Comments are removed before finding the bibliography and its entries.
+- The native converter (`parse_bbl_with_formatting`) removes comments before finding entries.
+  The public plain CSL API (`parse_bbl`) keeps its historical entry boundaries
+  for compatibility with callers that provide partial fragments.
   A comment consumes its newline and the next indentation. `\%` and percent
   escapes in braced URL arguments survive. A commented `\bibitem` or
   `\end{thebibliography}` cannot change the set of entries.
