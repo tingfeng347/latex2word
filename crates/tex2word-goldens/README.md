@@ -49,3 +49,50 @@ text, and unexpected border sizes cannot be hidden by the compatibility
 layer. A passing suite therefore means agreement with this maintained
 baseline after the listed repair is reversed; it does not establish pure
 byte-for-byte agreement with every original Python artifact.
+
+## Native figure pagination in the fork
+
+`tests/fork` stores sparse edits to the frozen expectations. For the figure
+change between `5f2007b` and `3e988c9`, only two digests per affected case
+change. `convert.json` pins `docx.parts["word/document.xml"]` and
+`reverse_all.json` pins the entire `docx`. The existing booktabs handling
+still applies, including to four of these cases. The tests compare the
+pagination bytes directly and retain all other checks.
+
+Of the 496 raw DOCX pairs, 463 were identical. In the remaining 33, all
+278 other members and the member order matched. Inserting the following
+properties into the old XML and repacking reproduced each new DOCX byte
+for byte.
+
+| Reviewed site | Count | Inserted properties |
+| --- | ---: | --- |
+| Graphic or image fallback before a caption | 25 | `w:keepNext` |
+| Figure caption | 39 | `w:keepLines` |
+| Panel caption with a following group caption | 12 | `w:keepNext`, `w:keepLines` |
+| Subfigure row | 6 | `w:trPr` containing `w:cantSplit` |
+
+The [migration script](../../tools/golden/gen_figure_deltas.py) lists the
+exact insertion offsets in the old XML after booktabs normalization. It
+checks both parent digests and requires byte-identical ZIP recompression
+before applying the edits. It takes no candidate output as input.
+
+To reproduce this migration from the repository root, export the comparable
+packages from an archived copy of the parent test. The extra write below
+runs only in that copy. The parent commit must be available locally.
+
+```sh
+mkdir -p target
+audit=$(mktemp -d "$PWD/target/figure-replay.XXXXXX")
+git archive 5f2007b Cargo.toml Cargo.lock crates | tar -xf - -C "$audit"
+export FIGURE_DOCX_DIR="$audit/packages"
+mkdir "$FIGURE_DOCX_DIR"
+tests="$audit/crates/tex2word-goldens/tests"
+sed '/if let Some(docx) = comparable_docx {/a\
+            std::fs::write(std::path::Path::new(\&std::env::var_os("FIGURE_DOCX_DIR").unwrap()).join(format!("{}.docx", case.id)), \&docx).unwrap();
+' "$tests/reverse_all.rs" > "$tests/figure_packages.rs"
+cargo test --manifest-path "$audit/Cargo.toml" --locked -p tex2word-goldens --test figure_packages
+python3 tools/golden/gen_figure_deltas.py "$FIGURE_DOCX_DIR" "$audit/generated"
+for stage in convert reverse_all; do
+    cmp "$audit/generated/$stage.json" "crates/tex2word-goldens/tests/fork/$stage.json"
+done
+```
