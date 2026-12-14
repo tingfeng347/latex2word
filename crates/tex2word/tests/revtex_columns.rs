@@ -1,0 +1,68 @@
+//! Native conversion without an evaluated layout sidecar.
+use tex2word::{convert_source, ConvertOptions};
+use tex2word_ooxml::{parse::fromstring, xml::qn, zip::Archive};
+
+#[test]
+fn revtex_body_flows_around_full_width_title_and_editable_equation() {
+    let source = r"\documentclass[%
+        reprint,
+        %onecolumn,
+        aps]{revtex4-2}
+        \begin{document}\title{Wide title}\author{An Author}
+        \begin{abstract}Summary.\end{abstract}\maketitle
+        First paragraph.
+        \begin{widetext}\begin{equation}a=b\end{equation}\end{widetext}
+        Last paragraph.\end{document}";
+    let result = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&result.docx).unwrap();
+    let root = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+    let sections = root.iter(Some(&qn("w:sectPr")));
+    let columns: Vec<_> = sections
+        .iter()
+        .map(|section| {
+            section
+                .find(&qn("w:cols"))
+                .and_then(|c| c.get(&qn("w:num")))
+                .unwrap_or("1")
+        })
+        .collect();
+    assert_eq!(columns, ["1", "2", "1", "2"]);
+    for section in &sections[1..] {
+        assert_eq!(
+            section
+                .find(&qn("w:type"))
+                .and_then(|t| t.get(&qn("w:val"))),
+            Some("continuous")
+        );
+    }
+    assert_eq!(root.iter(Some(&qn("m:oMath"))).len(), 1);
+    assert!(root.iter(Some(&qn("w:pageBreakBefore"))).is_empty());
+}
+
+#[test]
+fn revtex_options_are_class_scoped_and_respect_explicit_columns() {
+    for (class, options, explicit, expected) in [
+        ("revtex4-2", "twocolumn", None, 2),
+        ("revtex4-1", "reprint", None, 2),
+        ("revtex4-2", "reprint,onecolumn", None, 1),
+        ("revtex4-2", "onecolumn,reprint", None, 2),
+        ("revtex4-2", "twocolumn,onecolumn", None, 1),
+        ("revtex4-2", "preprint", None, 1),
+        ("revtex4-2", "reprint", Some(1), 1),
+        ("revtex4-2", "preprint", Some(2), 2),
+        ("article", "reprint", None, 1),
+        ("revtex4-2-custom", "reprint", None, 1),
+    ] {
+        let source =
+            format!(r"\documentclass[{options}]{{{class}}}\begin{{document}}Body.\end{{document}}");
+        let opts = ConvertOptions {
+            columns_override: explicit,
+            ..Default::default()
+        };
+        let result = convert_source(&source, ".", &opts).unwrap();
+        assert_eq!(
+            result.document.meta.columns, expected,
+            "{source} {explicit:?}"
+        );
+    }
+}
