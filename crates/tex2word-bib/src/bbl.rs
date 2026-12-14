@@ -45,7 +45,7 @@ lazy_re!(THEBIB_RE, r"\\begin\{thebibliography\}.*?\}", Flags::S);
 lazy_re!(SHUT_RE, r"\\BibitemShut\s*\{(NoStop|Stop)\}\s*$");
 lazy_re!(
     COMMENT_RE,
-    r"\\(href|Eprint|url|path|nolinkurl)(?![A-Za-z@])|\\[\\%]|%"
+    r"\\(href|Eprint|url|path|nolinkurl)(?![A-Za-z@])|\\verb(?![A-Za-z@])\*?|\\[\\%]|%"
 );
 
 fn escaped(text: &str, pos: usize) -> bool {
@@ -112,6 +112,32 @@ fn without_comments(text: &str) -> Cow<'_, str> {
             {
                 out.push(' ');
             }
+        } else if matches!(m.as_str(), r"\verb" | r"\verb*") {
+            // A verbatim delimiter must close on this line. A percent sign
+            // inside it is visible data, not the start of a TeX comment.
+            let line = text[cursor..].split(['\r', '\n']).next().unwrap_or("");
+            if let Some(delimiter) = line.chars().next().filter(|ch| !ch.is_whitespace()) {
+                let len = delimiter.len_utf8();
+                if let Some(end) = line[len..].find(delimiter) {
+                    // The plain-text walker otherwise drops the whole verbatim
+                    // group. Preserve printable text without exposing TeX syntax.
+                    for ch in line[len..len + end].chars() {
+                        match ch {
+                            '\\' => out.push_str(r"\textbackslash{}"),
+                            '~' => out.push_str(r"\textasciitilde{}"),
+                            '^' => out.push_str(r"\textasciicircum{}"),
+                            '%' | '#' | '&' | '$' | '_' | '{' | '}' => {
+                                out.push('\\');
+                                out.push(ch);
+                            }
+                            _ => out.push(ch),
+                        }
+                    }
+                    cursor += len + end + len;
+                    continue;
+                }
+            }
+            out.push_str(&text[m.start()..cursor]);
         } else if let Some(command) = m.group(1) {
             let start = argument_start(text, cursor, command);
             if let Some((_, end)) = group(text, start, b'{', b'}') {

@@ -110,3 +110,14 @@ fn comments_keep_control_words_separate_and_url_percents_literal() {
     assert_eq!(formatted_markup("abc\\\\% comment\nxyz"), r"abc\\xyz");
     assert_eq!(formatted_markup(r"abc\\\%xyz"), r"abc\\\%xyz");
 }
+
+#[test]
+fn verbatim_percent_does_not_remove_the_author_or_next_entry() {
+    let items = parse_bbl(
+        r"\bibitem{one}\verb|50%| Smith. % ignore
+\bibitem{two}Jones.",
+    );
+    let text = format_reference(items.get("one").unwrap());
+    assert!(text.contains("50%") && text.contains("Smith"), "{text}");
+    assert_eq!(format_reference(items.get("two").unwrap()), "Jones.");
+}
