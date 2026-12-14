@@ -2377,10 +2377,7 @@ pub(crate) fn is_book_class(source: &str) -> bool {
     BOOK_CLASS_RE.is_match(&structural_source) || CHAPTER_RE.is_match(&structural_source)
 }
 
-lazy_re!(
-    DOCCLASS_OPTS_RE,
-    r"\\documentclass\s*\[([^\]]*)\]\s*\{([^}]*)\}"
-);
+lazy_re!(DOCCLASS_OPTS_RE, r"\\documentclass\s*\[");
 lazy_re!(MULTICOLS_RE, r"\\begin\{multicols\*?\}\s*\{\s*(\d+)\s*\}");
 // Keep the established document-initial optional-header adapter. Bare body
 // declarations are ordered ColumnChange nodes, never global column defaults.
@@ -2393,14 +2390,17 @@ pub(crate) fn detect_columns(source: &str) -> i64 {
     let source = structural_source.as_str();
     let mut cols = 1;
     if let Some(m) = DOCCLASS_OPTS_RE.search(source) {
+        let (options, end) = read_bracket(source, m.end() - 1);
+        let class = source[end..]
+            .trim_start()
+            .strip_prefix('{')
+            .and_then(|rest| rest.split_once('}'))
+            .map(|(name, _)| name.trim());
         // REVTeX processes its grid options in source order. `preprint`
         // changes the style but does not reset an explicit column grid.
-        let revtex = matches!(
-            pystr::strip(m.group_str(2)),
-            "revtex4" | "revtex4-1" | "revtex4-2"
-        );
-        for option in m.group_str(1).split(',').map(pystr::strip) {
-            match option {
+        let revtex = matches!(class, Some("revtex4" | "revtex4-1" | "revtex4-2"));
+        for option in split_top_commas(options) {
+            match pystr::strip(&option) {
                 "twocolumn" => cols = 2,
                 "reprint" if revtex => cols = 2,
                 "onecolumn" | "galley" if revtex => cols = 1,

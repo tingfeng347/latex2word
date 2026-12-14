@@ -51,6 +51,9 @@ fn revtex_options_are_class_scoped_and_respect_explicit_columns() {
         ("revtex4-2", "reprint", Some(1), 1),
         ("revtex4-2", "preprint", Some(2), 2),
         ("article", "reprint", None, 1),
+        ("custom", "twocolumn,tag={[x]}", None, 2),
+        ("revtex4-2", "tag={[x]},reprint", None, 2),
+        ("revtex4-2", "tag={foo,reprint,bar}", None, 1),
         ("revtex4-2-custom", "reprint", None, 1),
     ] {
         let source =
