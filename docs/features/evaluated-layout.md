@@ -53,3 +53,9 @@ Rust 文件转换入口验证版本、捕获点、主文件、实际依赖、完
 [零缩进范围回归](../../crates/tex2word-backend/tests/body_indent.rs)、
 [CLI 回归](../../crates/tex2word-cli/tests/layout_options.rs)、
 [真实 TeX 与反例测试](../../apps/latex2word/tests/test_resolved_layout.py)。
+
+## 连续分栏与文末表题
+
+当全宽标题含原生脚注，后续正文切到多栏时，排版器在每个含脚注的栏宽切换处设置 `w:footnotePr/w:pos="beneathText"`。在 WPS 中，页底脚注可能迫使下一节从新页开始。此设置允许正文紧跟标题区，代价是脚注可能显示在摘要下方。无脚注的节、最后一节和没有标题脚注的普通文章保留默认位置。请对照原稿检查脚注的落点和顺序。
+
+正文以原生表格、下方表题和单独一个 `\clearpage` 结束时，最后一条分页指令保存在包裹表题的 `tex2word:page-break-after:clearpage` 内容控件内。在 WPS 中可避免空控件额外占用一行。回读时恢复表题与表格的关联，并保留 `\clearpage`。其他连续分页指令、表格单元格和正文中的分页沿用原处理方式。此处理没有模拟 TeX 的浮动队列。
