@@ -1,11 +1,11 @@
 //! Figure ownership, TikZ output, image sizing and DrawingML.
 
-use super::{attrs, run, set_align, styled_paragraph, DocumentWriter, RunStyle};
+use super::{attrs, get_ppr, run, set_align, styled_paragraph, DocumentWriter, RunStyle};
 use crate::{images, raster, tikz};
 use tex2word_ir::crossref::figure_bookmark;
 use tex2word_ir::{pyos, pystr, Figure, Image};
 use tex2word_ooxml::native_controls::{FIG_SDT_TAG, FIG_SPANNING_SDT_TAG};
-use tex2word_ooxml::xml::{el, sub, Element};
+use tex2word_ooxml::xml::{el, qn, sub, Element};
 
 const PIC_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const IMAGE_REL_TYPE: &str =
@@ -52,13 +52,23 @@ impl DocumentWriter<'_> {
         }
         if let Some(caption) = &block.caption {
             let bookmark = figure_bookmark(block);
-            let c = self.caption(
+            // A figure SDT identifies ownership, but does not keep its paragraphs
+            // on one page. Only link graphics emitted here, never arbitrary
+            // body blocks (which can contain prose or explicit page requests).
+            if block.image.is_some() || (block.blocks.is_empty() && block.subfigures.is_empty()) {
+                for graphic in &mut content.children {
+                    keep_with_next(graphic);
+                }
+            }
+            let mut c = self.caption(
                 "Figure",
                 caption,
                 block.label.as_deref(),
                 bookmark.as_deref(),
                 block.caption_numbered,
             );
+            // The caption ends the chain so following prose can reflow.
+            sub(get_ppr(&mut c), "w:keepLines", &[]);
             content.append(c);
         }
         sdt.append(content);
@@ -260,6 +270,10 @@ impl DocumentWriter<'_> {
             sub(grid, "w:gridCol", &[]);
         }
         let mut tr = el("w:tr", &[]);
+        // A subfigure row is one visual float. Prevent Word from splitting the
+        // row between pages while leaving the surrounding body flow normal.
+        let trpr = sub(&mut tr, "w:trPr", &[]);
+        sub(trpr, "w:cantSplit", &[]);
         for (idx, subfig) in subs.iter().enumerate() {
             let letter = char::from_u32('a' as u32 + idx as u32).unwrap_or('?');
             let mut tc = el("w:tc", &[]);
@@ -267,7 +281,8 @@ impl DocumentWriter<'_> {
             sub(tcpr, "w:tcW", &[("w:w", "0"), ("w:type", "auto")]);
             match &subfig.image {
                 Some(img) => {
-                    let p = self.image_paragraph(img, Some(col_emu));
+                    let mut p = self.image_paragraph(img, Some(col_emu));
+                    keep_with_next(&mut p);
                     tc.append(p);
                 }
                 None => {
@@ -284,6 +299,13 @@ impl DocumentWriter<'_> {
             ));
             if let Some(c) = subfig.caption.as_ref().filter(|c| !c.is_empty()) {
                 self.inlines(c, &mut cap);
+            }
+            // The panel label is the caption for this panel, so it ends the
+            // image-to-caption chain. When a group caption follows the table,
+            // keep each cell's final paragraph with that caption as well.
+            sub(get_ppr(&mut cap), "w:keepLines", &[]);
+            if block.caption.is_some() {
+                keep_with_next(&mut cap);
             }
             tc.append(cap);
             tr.append(tc);
@@ -544,6 +566,18 @@ impl DocumentWriter<'_> {
             cx = limit;
         }
         (cx as i64, cy as i64)
+    }
+}
+
+fn keep_with_next(paragraph: &mut Element) {
+    let properties = get_ppr(paragraph);
+    if properties.find(&qn("w:keepNext")).is_none() {
+        let index = properties
+            .children
+            .iter()
+            .position(|property| !property.is(&qn("w:pStyle")))
+            .unwrap_or(properties.children.len());
+        properties.insert(index, el("w:keepNext", &[]));
     }
 }
 
