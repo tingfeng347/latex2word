@@ -17,7 +17,7 @@ mod source_paragraph_tests;
 mod table_image_tests;
 
 use pagination::{
-    column_state_marker, first_content_paragraph, first_content_paragraph_with_geometry_owner,
+    empty_metadata_control, first_content_paragraph, first_content_paragraph_with_geometry_owner,
     has_rendered_content, page_break_marker, resolve_page_break_markers, set_first_section_start,
     suppress_page_heading_before_spacing,
 };
@@ -631,7 +631,7 @@ impl<'r> DocumentWriter<'r> {
     /// on a new page; title and spanning regions inside it remain continuous.
     fn emit_column_body(&mut self, doc: &Document, body: &mut Element) {
         let original_columns = self.columns;
-        body.append(column_state_marker(&format!(
+        body.append(empty_metadata_control(&format!(
             "{INITIAL_COLUMNS_SDT_PREFIX}{original_columns}"
         )));
         let mut active_columns = original_columns;
@@ -763,7 +763,7 @@ impl<'r> DocumentWriter<'r> {
                         ),
                     );
                 }
-                let marker = column_state_marker(&format!(
+                let marker = empty_metadata_control(&format!(
                     "{COLUMN_CHANGE_SDT_PREFIX}{}:{}",
                     change.columns,
                     shared_breaks.join(",")

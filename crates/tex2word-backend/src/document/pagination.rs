@@ -3,7 +3,8 @@
 use super::{get_ppr, SOURCE_HEADING_LAYOUT_SDT_PREFIX};
 use tex2word_ir::ConversionReport;
 use tex2word_ooxml::native_controls::{
-    ABSTRACT_SECTION_SDT_PREFIX, CLASS_PAGE_SDT_PREFIX, FIG_SPANNING_SDT_TAG, PAGE_BREAK_SDT_PREFIX,
+    ABSTRACT_SECTION_SDT_PREFIX, CLASS_PAGE_SDT_PREFIX, FIG_SPANNING_SDT_TAG,
+    PAGE_BREAK_SDT_PREFIX, TRAILING_CLEARPAGE_SDT_TAG,
 };
 use tex2word_ooxml::xml::{el, qn, sub, Element};
 
@@ -61,7 +62,7 @@ pub(super) fn suppress_page_heading_before_spacing(
     properties.insert(index, el("w:spacing", &[("w:before", "0")]));
 }
 
-pub(super) fn column_state_marker(tag: &str) -> Element {
+pub(super) fn empty_metadata_control(tag: &str) -> Element {
     let mut sdt = el("w:sdt", &[]);
     let properties = sub(&mut sdt, "w:sdtPr", &[]);
     sub(properties, "w:tag", &[("w:val", tag)]);
@@ -250,7 +251,29 @@ fn retain_trailing_page_breaks(element: &mut Element, pending: &[String]) {
             .iter()
             .position(|child| child.is(&qn("w:sectPr")))
             .unwrap_or(element.children.len());
-        element.insert(index, page_break_marker(&pending.join(",")));
+        // An empty block SDT after a full page can cost a blank page in WPS.
+        // A final caption can carry this request without consuming a line.
+        if element.is(&qn("w:body"))
+            && pending == ["clearpage"]
+            && index >= 2
+            && element.children[index - 2].is(&qn("w:tbl"))
+            && element.children[index - 1].is(&qn("w:p"))
+            && element.children[index - 1]
+                .find(&qn("w:pPr"))
+                .and_then(|pr| pr.find(&qn("w:pStyle")))
+                .and_then(|style| style.get(&qn("w:val")))
+                == Some("Caption")
+        {
+            let mut marker = empty_metadata_control(TRAILING_CLEARPAGE_SDT_TAG);
+            let caption = element.children.remove(index - 1);
+            marker
+                .find_mut(&qn("w:sdtContent"))
+                .unwrap()
+                .append(caption);
+            element.insert(index - 1, marker);
+        } else {
+            element.insert(index, page_break_marker(&pending.join(",")));
+        }
     }
 }
 

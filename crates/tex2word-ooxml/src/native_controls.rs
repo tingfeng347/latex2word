@@ -14,6 +14,8 @@ pub const TOP_TABLE_SDT_PREFIX: &str = "tex2word:table:1:top:";
 pub const WIDETEXT_SDT_TAG: &str = "tex2word:layout:widetext:1";
 /// Native paragraph pagination plus source-command metadata for round trips.
 pub const PAGE_BREAK_SDT_PREFIX: &str = "tex2word:page-break:";
+/// Metadata carried by the final table caption, without an empty block after it.
+pub const TRAILING_CLEARPAGE_SDT_TAG: &str = "tex2word:page-break-after:clearpage";
 pub const ABSTRACT_SECTION_SDT_PREFIX: &str = "tex2word:abstract-section:1:";
 pub const ABSTRACT_SECTION_TITLE_SDT_TAG: &str = "tex2word:abstract-section-title:1";
 pub const CLASS_PAGE_SDT_PREFIX: &str = "tex2word:class-page:1:";

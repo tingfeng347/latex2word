@@ -20,7 +20,7 @@ use tex2word_ooxml::native_controls::{
     ABSTRACT_SECTION_TITLE_SDT_TAG, BIB_SDT_TAG, CHAPTER_LABEL_SDT_TAG, CLASS_PAGE_AFTER_KIND,
     CLASS_PAGE_PARAGRAPH_SDT_PREFIX, CLASS_PAGE_SDT_PREFIX, CLASS_PAGE_TITLE_SDT_TAG, FIG_SDT_TAG,
     FIG_SPANNING_SDT_TAG, NATIVE_FIGURE_PREFIX, PAGE_BREAK_SDT_PREFIX, SOURCE_HEADING_SDT_PREFIX,
-    SOURCE_TOC_SDT_PREFIX, TOP_TABLE_SDT_PREFIX, WIDETEXT_SDT_TAG,
+    SOURCE_TOC_SDT_PREFIX, TOP_TABLE_SDT_PREFIX, TRAILING_CLEARPAGE_SDT_TAG, WIDETEXT_SDT_TAG,
 };
 use tex2word_ooxml::parse::fromstring;
 use tex2word_ooxml::symbol_font::{is_symbol_glyph, SYMBOL_FONT};
@@ -1590,6 +1590,34 @@ impl Reader {
             }
             if tag == "sdt" {
                 flush_all!();
+                if sdt_tag(child) == Some(TRAILING_CLEARPAGE_SDT_TAG) {
+                    let content = child
+                        .find(&w("sdtContent"))
+                        .ok_or_else(|| value_error("trailing clearpage has no content"))?;
+                    // Recover an edited caption on its original table. If the
+                    // user added other blocks, preserve them as normal flow.
+                    let mut attached = false;
+                    if let ([p], Some(Block::Table(table))) =
+                        (content.children.as_slice(), blocks.last_mut())
+                    {
+                        if p.is(&w("p"))
+                            && style_or_normal(p) == "Caption"
+                            && table.caption.is_none()
+                            && !has_inline_page_break(p)
+                            && !page_break_before(p)
+                        {
+                            table.caption = self.caption_after(p, "Table")?;
+                            attached = table.caption.is_some();
+                        }
+                    }
+                    if !attached {
+                        blocks.extend(self.read_body(content)?);
+                    }
+                    blocks.push(Block::PageBreak(PageBreak {
+                        kind: "clearpage".into(),
+                    }));
+                    continue;
+                }
                 if sdt_tag(child) == Some("tex2word:page-break:floatpage")
                     && child
                         .find(&w("sdtContent"))

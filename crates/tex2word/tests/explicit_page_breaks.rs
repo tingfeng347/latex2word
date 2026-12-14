@@ -506,3 +506,34 @@ fn multicolumn_newpage_reports_physical_page_degradation_from_effective_columns(
         );
     }
 }
+
+#[test]
+fn trailing_clearpage_is_carried_by_the_last_table_caption_without_a_blank_block() {
+    let source = r"\documentclass{article}\begin{document}\begin{table}\begin{tabular}{l}Value\\ Data\end{tabular}\caption{Sample caption}\end{table}\clearpage\end{document}";
+    let (doc, _) = parse_document(source, ".", None).unwrap();
+    let (bytes, xml) = native(&doc);
+    assert!(xml.contains("tex2word:page-break-after:clearpage"), "{xml}");
+    assert!(!xml.contains("<w:sdtContent/>") && !xml.contains("w:pageBreakBefore"));
+    let recovered = read_docx(&bytes, None).unwrap();
+    assert_eq!(types(&recovered), ["Table", "PageBreak"]);
+    assert_eq!(kinds(&recovered), ["clearpage"]);
+    assert!(tex2word_latex::write_latex(&recovered)
+        .unwrap()
+        .contains("Sample caption"));
+    let edited = DocxPackage {
+        document_xml: xml.replace("Sample caption", "Edited caption").into_bytes(),
+        ..Default::default()
+    }
+    .to_bytes();
+    let recovered = read_docx(&edited, None).unwrap();
+    assert_eq!(types(&recovered), ["Table", "PageBreak"]);
+    assert!(tex2word_latex::write_latex(&recovered)
+        .unwrap()
+        .contains("Edited caption"));
+    for suffix in [r"\newpage", r"\clearpage\newpage", r"\clearpage More text."] {
+        let (doc, _) = parse_document(&source.replace(r"\clearpage", suffix), ".", None).unwrap();
+        let (bytes, xml) = native(&doc);
+        assert!(!xml.contains("tex2word:page-break-after:"));
+        assert_eq!(kinds(&read_docx(&bytes, None).unwrap()), kinds(&doc));
+    }
+}
