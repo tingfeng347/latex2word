@@ -552,21 +552,34 @@ impl<'r> DocumentWriter<'r> {
         }
         let mut prev: Option<i64> = None;
         let mut previous_was_title = false;
+        let mut flow_title_notes = false;
+        let mut section_note_start = self.footnotes.len();
         let mut has_column_transition = false;
         for (cols, region) in regions {
             let is_title = matches!(&region, Region::Title);
             if let Some(p) = prev {
                 if cols != p {
+                    let has_notes = self.footnotes.len() > section_note_start;
+                    section_note_start = self.footnotes.len();
+                    if previous_was_title && p == 1 && cols > 1 {
+                        flow_title_notes = has_notes;
+                    }
+                    // WPS moves the next section to a fresh page when a
+                    // full-width title owns a page-bottom note. Keep real
+                    // footnotes below their section text at width changes.
+                    let mut section = self.sect_pr(Some(p), true);
+                    if flow_title_notes && has_notes {
+                        let mut notes = el("w:footnotePr", &[]);
+                        sub(&mut notes, "w:pos", &[("w:val", "beneathText")]);
+                        section.insert(self.header_footer_refs.len(), notes);
+                    }
                     if previous_was_title
                         && body.children.last().is_some_and(|node| node.is(&qn("w:p")))
                     {
-                        // Close the title section on its actual last
-                        // paragraph. Both adjacent starts are continuous,
-                        // so WPS can place the body below it on this page.
-                        let section = self.sect_pr(Some(p), true);
                         get_ppr(body.children.last_mut().unwrap()).append(section);
                     } else {
-                        let brk = self.column_break_para(p);
+                        let mut brk = el("w:p", &[]);
+                        sub(&mut brk, "w:pPr", &[]).append(section);
                         body.append(brk);
                     }
                     has_column_transition = true;
@@ -847,14 +860,6 @@ impl<'r> DocumentWriter<'r> {
                 if self.run_in_heading_levels.contains(&heading.level)
                     && paragraph.align.is_none()
         )
-    }
-
-    /// An empty paragraph carrying a continuous section break.
-    fn column_break_para(&self, columns: i64) -> Element {
-        let mut p = el("w:p", &[]);
-        let ppr = sub(&mut p, "w:pPr", &[]);
-        ppr.append(self.sect_pr(Some(columns), true));
-        p
     }
 
     // -- title / meta ----------------------------------------------------- //

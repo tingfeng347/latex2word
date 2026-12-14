@@ -69,3 +69,41 @@ fn revtex_options_are_class_scoped_and_respect_explicit_columns() {
         );
     }
 }
+
+#[test]
+fn native_notes_flow_only_at_noted_transitions_after_a_noted_title() {
+    for (columns, note, expected) in [
+        (2, r"\footnote{Title note}", 2),
+        (2, "", 0),
+        (1, r"\footnote{Title note}", 0),
+    ] {
+        let source = format!(
+            r"\documentclass[reprint]{{revtex4-2}}\begin{{document}}
+          \title{{Wide title{note}}}\author{{A}}\maketitle
+          Body\footnote{{Body note}}.
+          \begin{{widetext}}Wide.\end{{widetext}}Last\footnote{{Last note}}.\end{{document}}"
+        );
+        let result = convert_source(
+            &source,
+            ".",
+            &ConvertOptions {
+                columns_override: Some(columns),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let archive = Archive::new(&result.docx).unwrap();
+        let root = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+        let sections = root.iter(Some(&qn("w:sectPr")));
+        let notes = root.iter(Some(&qn("w:footnotePr")));
+        assert_eq!(notes.len(), expected, "{source}");
+        assert!(sections.last().unwrap().find(&qn("w:footnotePr")).is_none());
+        assert!(notes
+            .iter()
+            .all(|n| n.find(&qn("w:pos")).unwrap().get(&qn("w:val")) == Some("beneathText")));
+        assert_eq!(
+            root.iter(Some(&qn("w:footnoteReference"))).len(),
+            if note.is_empty() { 2 } else { 3 }
+        );
+    }
+}
