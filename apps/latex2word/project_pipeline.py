@@ -23,6 +23,7 @@ import sys
 import time
 
 from pipeline import APP_DIR, ROOT, STAGES
+from pipeline.native_bibliography import calibrate_bibliography
 from pipeline.native_input import prepare_native_input, prepare_resolved_layout
 from pipeline.project import choose_engine, prepare, snapshot
 from pipeline.reference import compile_reference, pdf_info
@@ -294,6 +295,10 @@ def _run_project(source, out, args, case, manual, result):
                 input_record["bibliography"]["converter_confirmed"] = confirmed
                 if not confirmed:
                     raise ValueError("converter did not confirm use of the injected reference bibliography")
+            if args.mode == "native" and ref_pdf:
+                if sha256(ref_pdf) != reference["pdf"]["sha256"]:
+                    raise ValueError("reference PDF changed before native style measurement")
+                input_record["bibliography_layout"] = calibrate_bibliography(docx, ref_pdf)
             return {"process": process, "docx": file_info(docx), "report": file_info(report)}
         converted = run_stage("convert", convert)
         rendered = None

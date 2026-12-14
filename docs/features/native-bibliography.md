@@ -59,3 +59,11 @@ names and IDs in `Bibliography` paragraphs against the baseline. Join the
 `w:t` nodes per paragraph to check punctuation and labels across run boundaries.
 Check the corresponding `w:b` and `w:i` run properties and any warnings in
 `report.json`. A literal percent in a title or URL is valid text.
+
+## 根据本次参考 PDF 校准书目样式
+
+完整项目的 native 路径会在导出前检查原生 `Bibliography` 段落。它按连续 24 个规范化字母或数字定位唯一条目，在同一页、同一栏附近的相邻行测量字号和基线距离。至少要匹配 5 条且覆盖半数书目，至少 3 条提供合计 5 对行距，字号和行距还需分别达到 90% 和 80% 的一致性。段后间距使用独立的相邻条目样本，证据不足则保留默认值。
+
+该步骤仅调整内置书目样式的字号、最小行距和有依据的段后距。正文、公式、表格、书签及各条目内容保持不变。已有局部字号、间距或样式覆盖时跳过。`result.json` 的 `conversion_input.bibliography_layout` 记录决定、样本量和应用值，字号以半磅计，距离以 twip 计。`unadjusted_docx_sha256` 记录转换器原始输出，最终文件由转换阶段、WPS 回执及验收报告重新绑定。直接调用 Rust CLI 不读取对照 PDF。
+
+匹配属于版式证据，无法保证每条参考文献都完整。字体差异、行内对象和文档重排仍会改变落页。可运行 `python -m unittest discover -s apps/latex2word -p test_native_bibliography.py` 验证有限样本、冲突字号及结构保留。
