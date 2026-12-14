@@ -269,6 +269,8 @@ fn cmd_literal(name: &str) -> Option<&'static str> {
         "&" => "&",
         "$" => "$",
         "_" => "_",
+        "textasciitilde" => "~",
+        "nobreakspace" => "\u{a0}",
         _ => return None,
     })
 }
@@ -1444,6 +1446,9 @@ fn char_atom(c: char) -> MNode {
     } else if c == '-' {
         // TeX typesets `-` in math as the minus sign, not a hyphen
         MNode::Lit(Lit::upright(MINUS))
+    } else if c == '~' {
+        // LaTeX's active ~ expands to \nobreakspace, including in \text.
+        MNode::Lit(Lit::upright("\u{a0}"))
     } else {
         MNode::Lit(Lit::upright(c.to_string()))
     }

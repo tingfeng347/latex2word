@@ -402,6 +402,16 @@ fn parse_run(e: &Element) -> Lit {
 
 // ---- math AST -> LaTeX ---------------------------------------------------------
 
+// Preserve ties before trimming the formula. A literal tilde typed in
+// OfficeMath needs an explicit glyph or it would become a tie on reimport.
+fn push_literal(out: &mut String, ch: char) {
+    match ch {
+        '\u{a0}' => out.push('~'),
+        '~' => out.push_str(r"\text{\textasciitilde}"),
+        _ => out.push(ch),
+    }
+}
+
 fn glyphs_to_latex(text: &str) -> String {
     let mut out = String::new();
     let mut buf = [0u8; 4];
@@ -414,7 +424,7 @@ fn glyphs_to_latex(text: &str) -> String {
             }
             // the minus sign the writer emits for `-` reads back as `-`
             None if ch == '\u{2212}' => out.push('-'),
-            None => out.push(ch),
+            None => push_literal(&mut out, ch),
         }
     }
     out
@@ -458,7 +468,11 @@ fn lit_latex(lit: &Lit) -> String {
         }
     }
     if let Some(cmd) = lit.script.as_deref().and_then(script_cmd) {
-        return format!("\\{cmd}{{{text}}}");
+        let mut body = String::with_capacity(text.len());
+        for ch in text.chars() {
+            push_literal(&mut body, ch);
+        }
+        return format!("\\{cmd}{{{body}}}");
     }
     // upright prose (spaces, hyphens: \text{ if }, \text{well-known}) -> \text
     if lit.upright
@@ -471,7 +485,7 @@ fn lit_latex(lit: &Lit) -> String {
             if matches!(c, '{' | '}' | '%' | '&' | '#' | '_' | '$') {
                 body.push('\\');
             }
-            body.push(c);
+            push_literal(&mut body, c);
         }
         return if lit.bold {
             format!("\\textbf{{{body}}}")
