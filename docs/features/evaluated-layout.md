@@ -8,6 +8,8 @@ project_pipeline.py 的 native 路径自动传递 --resolved-layout JSON。[参�
 
 探针记录 begin、标题后、外层段落、shipout、end 状态。普通正文候选必须在 document 环境、标题之外且不是 inner box。栏数来自实际 textwidth、columnwidth 和 columnsep 的等宽几何关系，不依赖模板名称或 if@twocolumn。普通正文的最常见几何模式作为当前输出模式，多模式保留快照并产生降级告警。正常字号与行距在分组内调用 normalsize 测量；段距和段首默认值来自初始 normal 状态。
 
+REVTeX 按实际执行的正文栏宽判定栏数。探针保留标题字体采样，跳过结构化作者和日期字段的字体采样，避免破坏作者列表或给空日期添加括号。没有可用探针时，静态回退在 `revtex4`、`revtex4-1` 和 `revtex4-2` 中按源码顺序处理栏数选项。`reprint` 和 `twocolumn` 启用双栏，`onecolumn` 和 `galley` 恢复单栏。`preprint` 本身不切换栏数。标题和 `widetext` 宽公式区使用全宽连续节，后续正文恢复原栏数，自然重排。
+
 非干扰检查比较每页页框、decoded content stream、提取文字以及递归字体/图像资源图。间接对象编号不参与身份，实际资源字节参与身份。任何不匹配均使本次元数据 unavailable，保留原因；不能把只保持原 PDF 文件哈希不变当作探针本身等价。
 
 ## 版本 1 元数据

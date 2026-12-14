@@ -135,10 +135,14 @@ def _wrapper(main_name):
     for command, role in (("@title", "title"), ("@author", "author"), ("@date", "date")):
         saved, wrapped = "lTwoWSource" + role, "lTwoWWrapped" + role
         slash = chr(92)
+        wrap = (r"\ifx" + slash + command + slash + wrapped + r"\else\let" + slash + saved + slash + command +
+                r"\let" + slash + command + slash + wrapped + r"\fi")
+        # REVTeX unpacks @author as grouped fields and checks @date for
+        # emptiness before adding parentheses. Keep both token lists intact.
+        if role in ("author", "date"):
+            wrap = r"\ifdefined\@author@cleared\else" + wrap + r"\fi"
         typography_hooks += (r"\protected\def" + slash + wrapped + r"{\lTwoWTypeSample{" + role + "}" + slash + saved + "}\n" +
-                             r"\AddToHook{cmd/maketitle/before}[latex2word-typography-" + role + r"]{" +
-                             r"\ifx" + slash + command + slash + wrapped + r"\else\let" + slash + saved + slash + command +
-                             r"\let" + slash + command + slash + wrapped + r"\fi}" + "\n")
+                             r"\AddToHook{cmd/maketitle/before}[latex2word-typography-" + role + "]{" + wrap + "}\n")
     return (r"\makeatletter" + "\n" + r"\newwrite\lTwoWLayout" + "\n" +
             r"\newwrite\lTwoWTypography" + "\n" +
             r"\newif\iflTwoWActive\newif\iflTwoWInTitle\newif\iflTwoWSectionObserverLost\newif\iflTwoWFootnoteObserverLost\newif\iflTwoWIndentObserverLost" + "\n" +

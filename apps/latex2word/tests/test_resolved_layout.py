@@ -65,11 +65,13 @@ class ResolvedLayoutTests(unittest.TestCase):
         for item in metadata["source"]["inputs"]:
             self.assertEqual(item["sha256"], sha256(self.project / item["path"]))
         # Every converged reference pass still targets the main source directly.
-        for command in result["commands"]:
+        # REVTeX can also run BibTeX on an automatically generated notes file.
+        tex_passes = [cmd for cmd in result["commands"] if Path(cmd["argv"][0]).name == engine]
+        for command in tex_passes:
             self.assertEqual(command["argv"][-1], main.name)
             self.assertIn("-no-shell-escape", command["argv"])
         self.assertTrue(result["reference_converged"])
-        self.assertEqual(len(result["commands"]), result["reference_passes"])
+        self.assertEqual(len(tex_passes), result["reference_passes"])
         self.assertGreaterEqual(result["reference_passes"], 2)
         self.assertLessEqual(result["reference_passes"], reference.MAX_REFERENCE_PASSES)
         self.assertIn("-no-shell-escape", receipt["process"]["argv"])
@@ -219,6 +221,32 @@ class ResolvedLayoutTests(unittest.TestCase):
         self.assertEqual(metadata["layout"]["columns"], 2)
         self.assertGreaterEqual(metadata["selection"]["paragraph_samples"], 2)
         self.assertEqual(metadata["layout_variations"], [])
+
+    def check_revtex_columns(self, options, columns):
+        if not shutil.which("kpsewhich") or subprocess.run(
+                ["kpsewhich", "revtex4-2.cls"], capture_output=True).returncode:
+            self.skipTest("requires REVTeX 4.2")
+        main = self.project / "main.tex"
+        main.write_text(r"\documentclass[aps," + options + r"]{revtex4-2}"
+                        r"\begin{document}\title{A wide title}\author{An Author}"
+                        r"\affiliation{An Institute}\collaboration{A Group}"
+                        r"\begin{abstract}Summary.\end{abstract}\maketitle "
+                        r"First paragraph.\begin{widetext}\[a=b\]\end{widetext}"
+                        r"Last paragraph.\end{document}")
+        result, metadata = self.compile(main)
+        self.assertTrue(result["resolved_layout"]["noninterference"]["passed"])
+        self.assertEqual(metadata["layout"]["columns"], columns)
+        self.assertGreaterEqual(metadata["selection"]["paragraph_samples"], 2)
+        roles = metadata["typography"]["uniform_roles"]
+        self.assertIn("title", roles)
+        self.assertNotIn("author", roles)
+        self.assertNotIn("date", roles)
+
+    def test_revtex_structured_author_keeps_body_columns(self):
+        self.check_revtex_columns("reprint", 2)
+
+    def test_revtex_executed_onecolumn_overrides_reprint(self):
+        self.check_revtex_columns("reprint,onecolumn", 1)
 
     def test_dynamic_body_layout_is_explicit_not_silently_treated_as_uniform(self):
         main = self.project / "main.tex"
