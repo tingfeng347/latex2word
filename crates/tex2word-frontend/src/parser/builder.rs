@@ -2072,6 +2072,9 @@ impl Builder {
                     }));
                     continue;
                 }
+                if !self.title_done && self.revtex_note(node, name) {
+                    continue;
+                }
                 if is_front_matter(name) {
                     if let Some(fm) = self.front_matter(node) {
                         if !fm.is_empty() {

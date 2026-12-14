@@ -107,3 +107,45 @@ fn native_notes_flow_only_at_noted_transitions_after_a_noted_title() {
         );
     }
 }
+
+#[test]
+fn revtex_contacts_stay_on_their_authors_and_out_of_body_text() {
+    let source = r"\documentclass[reprint]{revtex4-2}\begin{document}
+        \preprint{Dept-42}\title{Study}\author{Alice}\altaffiliation[Also at ]{Lab A}
+        \author{Bob}\email{b@example.org}\affiliation{Lab B}\collaboration{Joint group}
+        \author{Carol}\homepage{https://example.org/~carol}\maketitle Body.\end{document}";
+    let result = convert_source(source, ".", &ConvertOptions::default()).unwrap();
+    let archive = Archive::new(&result.docx).unwrap();
+    let root = fromstring(&archive.read("word/document.xml").unwrap()).unwrap();
+    let notes = fromstring(&archive.read("word/footnotes.xml").unwrap()).unwrap();
+    let text = root.itertext();
+    assert!(
+        text.contains("Dept-42") && text.contains("(Joint group)") && text.contains("Body."),
+        "{text}"
+    );
+    assert!(
+        !text.contains('\\') && !text.contains("b@example.org") && !text.contains("Lab A"),
+        "{text}"
+    );
+    let noted: Vec<_> = root
+        .iter(Some(&qn("w:p")))
+        .into_iter()
+        .filter(|p| !p.iter(Some(&qn("w:footnoteReference"))).is_empty())
+        .map(|p| p.itertext())
+        .collect();
+    assert_eq!(noted, ["Alice", "Bob", "Carol"]);
+    let printed = notes.itertext();
+    for name in [
+        "Also at Lab A",
+        "b@example.org",
+        "https://example.org/~carol",
+    ] {
+        assert!(printed.contains(name), "{printed}");
+    }
+    let other = source.replace("revtex4-2", "article");
+    let ordinary = convert_source(&other, ".", &ConvertOptions::default()).unwrap();
+    assert!(Archive::new(&ordinary.docx)
+        .unwrap()
+        .read("word/footnotes.xml")
+        .is_err());
+}

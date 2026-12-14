@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 use tex2word_ir::pystr;
 use tex2word_ir::re::{self, Flags};
-use tex2word_ir::{Block, Emphasis, Heading, Inline, LineBreak, Link, Paragraph};
+use tex2word_ir::{Block, Emphasis, Footnote, Heading, Inline, LineBreak, Link, Paragraph};
 use tex2word_latexwalker::{ContextDb, MacroSpec};
 use tex2word_latexwalker::{Node, NodeKind};
 
@@ -220,7 +220,26 @@ pub(crate) const CAS_COMMANDS: &[(&str, &str)] = &[
     ("printcredits", ""),
 ];
 
+fn is_revtex(class: &str) -> bool {
+    matches!(class, "revtex4" | "revtex4-1" | "revtex4-2")
+}
+
 pub(crate) fn configure_context(ctx: &mut ContextDb, class: &str) {
+    if is_revtex(class) {
+        ctx.add_context_category(
+            "tex2word-revtex",
+            [
+                MacroSpec::new("altaffiliation", "[{"),
+                MacroSpec::new("email", "[{"),
+                MacroSpec::new("homepage", "[{"),
+                MacroSpec::new("collaboration", "{"),
+                MacroSpec::new("preprint", "{"),
+            ],
+            [],
+            [],
+            true,
+        );
+    }
     if class == "thuthesis" {
         ctx.add_context_category(
             "tex2word-thuthesis",
@@ -1169,6 +1188,75 @@ impl Builder {
             }
         }
         self.acm_sigconf = Some(acm);
+    }
+
+    /// REVTeX makes contact information part of an author's front-matter
+    /// footnote. Keep URL characters literal, including a home directory `~`.
+    pub(super) fn revtex_note(&mut self, node: &Node, name: &str) -> bool {
+        if !matches!(
+            name,
+            "email" | "homepage" | "altaffiliation" | "collaboration" | "preprint"
+        ) || !is_revtex(&self.doc_class)
+        {
+            return false;
+        }
+        let groups = brace_groups(node);
+        let [payload] = groups.as_slice() else {
+            return false;
+        };
+        if matches!(name, "preprint" | "collaboration") {
+            let mut text = self.fm_inl(payload);
+            if name == "preprint" {
+                // The class can suppress the number. Keep the identifier when
+                // its visibility has not been established by evaluated layout.
+                self.report.warn("preprint", "REVTeX preprint number retained in front matter; class visibility was not evaluated");
+                self.front_note(text);
+            } else if !text.is_empty() {
+                text.insert(0, Inline::text("("));
+                text.push(Inline::text(")"));
+                self.meta.affiliations.push(text);
+            }
+            return true;
+        }
+        if self.meta.authors.is_empty() {
+            return false;
+        }
+        let mut inlines = Vec::new();
+        if let Some(prefix) = argnlist(node)
+            .iter()
+            .flatten()
+            .find(|a| is_bracket_group(a))
+        {
+            inlines.extend(self.inlines(prefix.nodelist().unwrap_or(&[])));
+        }
+        if name == "altaffiliation" {
+            inlines.extend(self.fm_inl(payload));
+        } else {
+            let address = url_text(payload);
+            if address.is_empty() {
+                return false;
+            }
+            inlines.push(Inline::Link(Link {
+                url: if name == "email" {
+                    format!("mailto:{address}")
+                } else {
+                    address.clone()
+                },
+                inlines: vec![Inline::text(address)],
+                anchor: None,
+            }));
+        }
+        if !inlines.is_empty() {
+            self.meta
+                .authors
+                .last_mut()
+                .unwrap()
+                .push(Inline::Footnote(Footnote {
+                    inlines,
+                    ..Default::default()
+                }));
+        }
+        true
     }
 
     // -- block-level commands ------------------------------------------- //
