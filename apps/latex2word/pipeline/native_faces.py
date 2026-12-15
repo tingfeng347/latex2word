@@ -1,4 +1,4 @@
-"""Recover a measured roman face locally, after native paragraph calibration.
+"""Recover measured roman faces and missing superscript symbols after calibration.
 
 Never set a document/style default or create exact leading. A caller with CLI
 font overrides must skip this pass (or pass font_overrides): an explicit choice
@@ -213,6 +213,7 @@ class _Face:
     widths: dict
     ink: dict
     line_em: float
+    absent: set
 
 
 def _ink(font, chars):
@@ -242,13 +243,20 @@ def _resolve(source, installed, chars):
     if len(candidates) != 1:
         return None, 'ambiguous_source' if candidates else 'source_not_registered'
     family, expected = candidates.pop()
+    face, reason = _registered(family, installed, chars, 'regular')
+    if face and face.postscript != expected:
+        return None, 'unverified_regular_face'
+    return face, reason
+
+
+def _registered(family, installed, chars, style):
     files = defaultdict(set)
     for name, ps, path in installed:
         if name == family and path and ps:
             files[Path(path)].add(ps)
     if not files or family.startswith('.'):
         return None, 'source_not_registered'
-    regular = []
+    faces = []
     try:
         for file, registered in files.items():
             collection = file.suffix.lower() in ('.ttc', '.otc')
@@ -256,15 +264,24 @@ def _resolve(source, installed, chars):
             with file.open('rb') as stream, reader(stream, lazy=True) as archive:
                 for font in (archive.fonts if collection else [archive]):
                     details = fonts._face(font, family, registered, fonts._ASCII | chars)
-                    if not details or details[0] != 'regular':
+                    if not details or details[0] != style:
                         continue
                     _, ps, widths, height = details
-                    regular.append(_Face(family, ps, widths, _ink(font, chars & widths.keys()), height))
+                    cmap = font.getBestCmap()
+                    absent = {c for c in chars if ord(c) not in cmap}
+                    ink = _ink(font, chars & widths.keys())
+                    # A symbol aliased to an ASCII placeholder is not proof of coverage.
+                    if chars - _LATIN:
+                        glyphs = [cmap[ord(c)] for c in widths]
+                        for c in chars - _LATIN - absent:
+                            if glyphs.count(cmap[ord(c)]) > 1:
+                                ink.pop(c, None)
+                    faces.append(_Face(family, ps, widths, ink, height, absent))
     except Exception as error:  # A registered font file can be stale, damaged or unsupported.
         return None, f'unreadable_font:{type(error).__name__}'
-    if len(regular) != 1 or regular[0].postscript != expected:
-        return None, 'unverified_regular_face'
-    return regular[0], None
+    if len(faces) != 1:
+        return None, f'unverified_{style}_face'
+    return faces[0], None
 
 
 def _measure(target, face, widths, record):
@@ -312,6 +329,179 @@ def _measure(target, face, widths, record):
     return None
 
 
+# Only isolated, native superscript note marks. A symbol fallback is local to
+# the existing run, including its separators. Never split w:t or replace ∗ by *.
+_NOTE = re.compile(r'[∗†‡§¶‖](?:,[∗†‡§¶‖])?')
+_SYMBOL_FAMILIES = ('Apple Symbols', 'CMU Serif', 'Cambria Math', 'DejaVu Serif',
+                    'Latin Modern Math', 'STIX Two Math')
+_FLANK = 8
+
+
+@dataclass
+class _Marker:
+    run: etree._Element
+    text: str
+    context: str
+    style: str
+    size: float
+    line: float
+
+
+def _marker_style(p, styles):
+    # Only Normal or its direct, unstyled derivative. Reject indirect font
+    # choices, including theme slots, and any unmodelled inherited emphasis.
+    named = [s for s in styles.findall(W + 'style') if s.get(W + 'styleId') == body._style(p)]
+    if len(named) != 1 or named[0].get(W + 'type') != 'paragraph':
+        return False
+    style = named[0]
+    if body._style(p) != 'Normal' and (len(style.findall(W + 'basedOn')) != 1
+                                      or body._value(style, W + 'basedOn') != 'Normal'):
+        return False
+    for props in [*style.findall(W + 'rPr'), *style.findall(f'{W}pPr/{W}rPr'), *p.findall(f'{W}pPr/{W}rPr')]:
+        for item in props:
+            if item.tag in (W + 'b', W + 'i') and item.get(W + 'val') in ('0', 'false', 'off'):
+                continue
+            if item.tag not in (W + 'sz', W + 'szCs'):
+                return False
+    return True
+
+
+def _markers(story, styles):
+    result = []
+    depth = 0
+    for run in story.iter(W + 'r', W + 'fldChar'):
+        if run.tag == W + 'fldChar':
+            kind = run.get(W + 'fldCharType')
+            depth += (kind == 'begin') - (kind == 'end')
+            if depth < 0 or kind not in ('begin', 'separate', 'end') or (kind == 'separate' and not depth):
+                return []
+            continue
+        p = run.getparent()
+        if (depth or p.tag != W + 'p' or p.getparent() is not story or len(run) != 2
+                or run[0].tag != W + 'rPr' or run[1].tag != W + 't' or not _NOTE.fullmatch(run[1].text or '')):
+            continue
+        rp, text = run[0], run[1].text
+        tags = {c.tag for c in rp}
+        half = body._value(rp, W + 'sz') or ''
+        bold = body._value(rp, W + 'b') if W + 'b' in tags else '0'
+        line = body._value(p, f'{W}pPr/{W}spacing', 'line') or ''
+        if (len(tags) != len(rp) or tags - {W + t for t in ('b', 'i', 'sz', 'szCs', 'vertAlign')}
+                or bold not in ('0', '1') or (W + 'i' in tags and body._value(rp, W + 'i') != '0')
+                or body._value(rp, W + 'vertAlign') != 'superscript'
+                or not re.fullmatch(r'\d{2}', half) or not 14 <= int(half) <= 32
+                or len(p.findall(W + 'pPr')) != 1 or len(p.findall(f'{W}pPr/{W}pStyle')) != 1
+                or len(p.findall(f'{W}pPr/{W}spacing')) != 1 or not re.fullmatch(r'\d{2,4}', line)
+                or body._value(p, f'{W}pPr/{W}spacing', 'lineRule') != 'exact' or not _marker_style(p, styles)):
+            continue
+        index = p.index(run)
+        left = ''.join(''.join(map(body._text, p[:index])).split())[-_FLANK:]
+        right = ''.join(''.join(map(body._text, p[index+1:])).split())[:_FLANK]
+        if len(left) == len(right) == _FLANK and all(sum(map(str.isalpha, side)) >= 4 for side in (left, right)):
+            result.append(_Marker(run, text, left + text + right, 'bold' if bold == '1' else 'regular',
+                                  int(half) / 2, int(line) / 20))
+    if depth or not result:
+        return []
+    text = ''.join(body._text(story).split())
+    return [m for m in result if text.find(m.context) == text.rfind(m.context) >= 0]
+
+
+def _marker_samples(pages, markers):
+    # Match literal Unicode and both neighbours. The same operator elsewhere
+    # in a formula, or at a different optical size, is not a width sample.
+    hits = defaultdict(list)
+    contexts = {m.context for m in markers}
+    for page in pages:
+        glyphs = [g for g in page.chars if g['text'].strip()]
+        text = ''.join(g['text'] for g in glyphs)
+        positions = None
+        for key in contexts:
+            pos = text.find(key)
+            if pos < 0:
+                continue
+            if text.find(key, pos + 1) >= 0:
+                hits[key].append(None)
+                continue
+            # A ligature can contribute multiple code points before the match.
+            if positions is None:
+                positions = [g for g in glyphs for _ in g['text']]
+            hits[key].append(positions[pos + _FLANK - 1:pos + len(key) - _FLANK + 1])
+    return {key: rows[0] for key, rows in hits.items() if len(rows) == 1 and rows[0]}
+
+
+def _marker_choice(marker, group, default, alternatives, registered, record):
+    if not group:
+        return 'unverified_marker'
+    missing = default.absent.intersection(marker.text)
+    if not missing or not (set(marker.text) - missing) <= default.ink.keys():
+        return 'no_proven_missing_glyph'
+    left, *sample, right = group
+    if any(not g['upright'] or tuple(g['matrix'][:4]) != (1, 0, 0, 1) or len(g['text']) != 1
+           or not all(isfinite(v) for v in (g['size'], g['x0'], g['x1'], g['matrix'][5])) for g in group):
+        return 'invalid_geometry'
+    size = sample[0]['size']
+    rise = sample[0]['matrix'][5] - left['matrix'][5]
+    if (not 0.55 * marker.size <= size <= 0.8 * marker.size or not 0.2 * marker.size < rise < 0.6 * marker.size
+            or any(abs(g['size'] - marker.size) > 0.12 for g in (left, right))
+            or abs(left['matrix'][5] - right['matrix'][5]) > 0.12
+            or not left['x0'] <= sample[0]['x0'] <= left['x1'] + 0.25 * size
+            or any(not -0.01 <= b['x0'] - a['x1'] <= 0.25 * size for a, b in zip(sample, sample[1:]))
+            or any(abs(g['size'] - size) > 0.12 or abs(g['matrix'][5] - sample[0]['matrix'][5]) > 0.12
+                   or not 0.05 * size < g['x1'] - g['x0'] < 1.6 * size for g in sample)):
+        return 'unverified_superscript'
+    sources = {re.sub(r'^[A-Z]{6}\+', '', g['fontname']) for g in sample if g['text'] != ','}
+    if len(sources) != 1 or not all(s.strip() for s in sources) or sources & registered:
+        return 'ambiguous_or_registered_source'
+    # Bound the entire isolated mark by half a space at the measured script
+    # size, capped at one point. Do not cancel opposing errors or use tracking.
+    budget = min(1.0, default.widths[' '] * size / 2)
+    record.update(source_font=sources.pop(), default_postscript=default.postscript, size_pt=round(size, 4),
+                  missing=[f'U+{ord(c):04X}' for c in sorted(missing)], budget_pt=round(budget, 4),
+                  rise_pt=round(rise, 4), pdf_advance_pt=round(sum(g['x1'] - g['x0'] for g in sample), 4))
+    choices = []
+    for face in alternatives:
+        if (not face or not set(marker.text) <= face.ink.keys()
+                or any(not 0.05 < face.widths[c] < 1.6 for c in marker.text)):
+            continue
+        above, below = (max(v) * size for v in zip(*(face.ink[c] for c in marker.text)))
+        if (above + rise > 0.8 * marker.line or below > 0.25 * marker.line
+                or marker.line - above - rise - below < 0.08 * size):
+            continue
+        error = sum(abs(face.widths[g['text']] * size - (g['x1'] - g['x0'])) for g in sample)
+        if error <= budget and sample[-1]['x1'] + error <= right['x0']:
+            choices.append((round(error, 4), face))
+    choices.sort(key=lambda pair: pair[0])
+    if not choices or (len(choices) > 1 and choices[1][0] - choices[0][0] < 0.05):  # within one twip
+        return 'no_unique_safe_substitute'
+    error, face = choices[0]
+    record.update(family=face.family, postscript=face.postscript, advance_error_pt=error,
+                  local_advance_pt=round(sum(face.widths[c] * size for c in marker.text), 4))
+    return 'applied'
+
+
+def _marker_changes(story, markers, samples, installed, family, report):
+    changes = []
+    registered = {ps for _, ps, _ in installed}
+    for style in sorted({m.style for m in markers}):
+        group = [m for m in markers if m.style == style]
+        chars = set(''.join(m.text for m in group))
+        default, _ = _registered(family, installed, chars, style)
+        if not default or not default.absent or not 0.15 <= default.widths.get(' ', 0) <= 0.45:
+            continue
+        faces = [_registered(name, installed, chars, style)[0] for name in _SYMBOL_FAMILIES]
+        for marker in group:
+            p = marker.run.getparent()
+            record = dict(body_index=story.index(p), child_index=p.index(marker.run), style=style)
+            report.setdefault('markers', []).append(record)
+            try:
+                reason = _marker_choice(marker, samples.get(marker.context), default, faces, registered, record)
+            except (KeyError, TypeError, IndexError, ValueError, OverflowError):
+                reason = 'invalid_geometry'
+            record['reason'] = reason
+            if reason == 'applied':
+                changes.append((marker.run, record['family']))
+    return changes
+
+
 def _write(target, family):
     for run in target.runs:
         rp = run.find(W + 'rPr')
@@ -324,7 +514,7 @@ def _write(target, family):
 
 
 def apply(document, styles, pages, *, font_overrides=None):
-    """Return JSON diagnostics; only change verified inherited roman text runs."""
+    """Return JSON diagnostics; only change verified inherited runs."""
     report = dict(status='skipped', changed_paragraphs=0, changed_runs=0, reset_runs=0,
                   layout_verified=False, paragraphs=[])
     if font_overrides:
@@ -337,10 +527,14 @@ def apply(document, styles, pages, *, font_overrides=None):
     paragraphs = _paragraphs(story)
     targets = {i: t for i, p in paragraphs.items() if (t := _target(p, half))}
     report.update(default_family=family, eligible_paragraphs=len(targets))
-    if not targets:
+    markers = _markers(story, styles)
+    if not targets and not markers:
         return {**report, 'reason': 'no_eligible_prose'}
     try:
-        matches = body._match(pages, paragraphs)
+        if markers:
+            pages = list(pages)
+            samples = _marker_samples(pages, markers)
+        matches = body._match(pages, paragraphs) if targets else {}
         evidence = {}
         for i, target in sorted(targets.items()):
             record = {'body_index': i}
@@ -350,7 +544,7 @@ def apply(document, styles, pages, *, font_overrides=None):
                 evidence[i] = (*proof, record)
             else:
                 record['reason'] = 'weak_or_ambiguous_reference'
-        if not evidence:
+        if not evidence and not (markers and samples):
             return {**report, 'reason': 'weak_or_ambiguous_reference'}
         confirmed = (_body_adjustments(matches, paragraphs, targets, family, evidence)
                      if any(targets[i].adjustments for i in evidence) else set())
@@ -382,12 +576,16 @@ def apply(document, styles, pages, *, font_overrides=None):
             continue
         changes.append((target, face.family))
         record.update(reason='applied', runs=len(target.runs), removed=dict(target.adjustments))
-    if not changes:
-        return {**report, 'reason': 'no_safe_same_source'}
+    symbols = _marker_changes(story, markers, samples, installed, family, report) if markers else []
+    if not changes and not symbols:
+        return {**report, 'reason': 'no_safe_same_source' if evidence else 'no_safe_marker'}
     for target, family in changes:
         _write(target, family)
         report['changed_runs'] += len(target.runs)
         if target.adjustments:
             report['reset_runs'] += len(target.runs)
-    report.update(status='applied', changed_paragraphs=len(changes))
+    for run, family in symbols:
+        run[0].insert(0, etree.Element(W + 'rFonts', {W + 'ascii': family, W + 'hAnsi': family}))
+    report['changed_runs'] += len(symbols)
+    report.update(status='applied', changed_paragraphs=len(changes) + len({r.getparent() for r, _ in symbols}))
     return report
