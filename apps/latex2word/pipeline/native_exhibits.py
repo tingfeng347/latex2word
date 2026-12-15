@@ -268,6 +268,7 @@ class _Grid:
     bottom: float
     edits: list
     pitch: int = 0
+    minima_twips: list[int] | None = None
 
 
 def _rows(table):
@@ -313,7 +314,43 @@ def _image_cell(cell):
     return floats._picture(image) and not floats._text(cell).strip()
 
 
-def _image_layout_matches(table, rows, widths, heights):
+def _image_row_minima(table, rows, heights):
+    """Convert PDF rule-centre distances to native minimum heights in twips.
+
+    WPS adds half of each bounding stroke outside the minimum. Only the
+    writer's unambiguous cell rules qualify: one top, then a bottom per row
+    shared with the next row. Leave the full height for uncertain borders.
+    """
+    full = [round(20 * h) for h in heights]
+    borders = table.find(f'{W}tblPr/{W}tblBorders')
+    sides = ('top', 'left', 'bottom', 'right', 'insideH', 'insideV')
+    if (borders is None or [edge.tag for edge in borders] != [W + side for side in sides]
+            or any(edge.get(W + 'val') != 'nil' for edge in borders)):
+        return full
+    strokes = []
+    for i, row in enumerate(rows):
+        expected = [W + 'bottom'] if i else [W + 'top', W + 'bottom']
+        sizes = set()
+        for cell in row:
+            edges = cell.findall(f'{W}tcPr/{W}tcBorders/*')
+            if [edge.tag for edge in edges] != expected:
+                return full
+            for edge in edges:
+                if (edge.get(W + 'val') != 'single' or edge.get(W + 'space') != '0'
+                        or edge.get(W + 'color') != 'auto' or len(edge.attrib) != 4
+                        or not re.fullmatch(r'[1-9][0-9]?', edge.get(W + 'sz', ''))):
+                    return full
+            sizes.add(tuple(int(edge.get(W + 'sz')) for edge in edges))
+        if len(sizes) != 1:
+            return full
+        strokes.extend(sizes.pop())
+    # Border sizes are eighths of a point. Round only the final minimum.
+    minima = [round(20 * (h - (a + b) / 16))
+              for h, a, b in zip(heights, strokes[:-1], strokes[1:], strict=True)]
+    return minima if min(minima) > 0 else full
+
+
+def _image_layout_matches(table, rows, widths, minima):
     """Allow the writer's auto grid or our own measured layout on a re-run."""
     tw = table.find(f'{W}tblPr/{W}tblW')
     if tw is not None and (tw.get(W + 'type'), tw.get(W + 'w')) not in (
@@ -324,9 +361,9 @@ def _image_layout_matches(table, rows, widths, heights):
     for column, target in zip(table.find(W + 'tblGrid'), widths):
         if column.get(W + 'w') not in (None, str(target)):
             return False
-    for row, height in zip(rows, heights):
+    for row, minimum in zip(rows, minima):
         tr = row[0].getparent()
-        if any(h.get(W + 'val') != str(round(20 * height)) for h in tr.iter(W + 'trHeight')):
+        if any(h.get(W + 'val') != str(minimum) for h in tr.iter(W + 'trHeight')):
             return False
         for cell, target in zip(row, widths):
             if floats._val(cell, 'tcPr/vAlign') not in ('', 'center') or any(
@@ -389,9 +426,11 @@ def _image_grid(table, page, cap, width):
     cuts = [round(min(width, rules[0]['width']) * 20 * k / count) for k in range(count + 1)]
     widths = [b - a for a, b in zip(cuts, cuts[1:])]
     heights = [b - a for a, b in zip(ys, ys[1:])]
-    if not _image_layout_matches(table, rows, widths, heights):
+    minima = _image_row_minima(table, rows, heights)
+    if not _image_layout_matches(table, rows, widths, minima):
         return
-    return _Grid(rows, widths, ordered, heights, ys[0], ys[-1], _resize_plan(_pictures(table), ordered))
+    return _Grid(rows, widths, ordered, heights, ys[0], ys[-1], _resize_plan(_pictures(table), ordered),
+                 minima_twips=minima)
 
 
 def _compact(s):
@@ -485,15 +524,15 @@ def _format_grid(table, grid):
             _width(_ensure(margins, edge, predecessors), 0)
         for c, width in zip(table.find(W + 'tblGrid'), grid.widths):
             c.set(W + 'w', str(width))
-    for cells, height in zip(grid.rows, grid.heights):
+    for i, cells in enumerate(grid.rows):
         tr = _ensure(cells[0].getparent(), 'trPr')
         _ensure(tr, 'cantSplit', 'cnfStyle divId gridBefore gridAfter wBefore wAfter')
-        if not grid.pitch:
+        if grid.minima_twips is not None:
             # A minimum, never a fixed height. Allow edits and tall glyphs
             # to grow the row. The header still has its original text style.
             row_height = _ensure(tr, 'trHeight', 'cnfStyle divId cantSplit')
             row_height.set(W + 'hRule', 'atLeast')
-            row_height.set(W + 'val', str(round(20 * height)))
+            row_height.set(W + 'val', str(grid.minima_twips[i]))
         for cell, width in zip(cells, grid.widths):
             if not grid.pitch:
                 cp = _ensure(cell, 'tcPr')
@@ -602,6 +641,8 @@ def apply(document, styles, pages):
         if grid:
             _format_grid(item.content, grid)
             record['row_heights_pt'] = [round(h, 2) for h in grid.heights]
+            if grid.minima_twips is not None:
+                record['row_minima_twips'] = grid.minima_twips
             if grid.pitch:
                 record['code_pitch_twips'] = grid.pitch
                 # Leave room for an extra wrapped caption line on dense
