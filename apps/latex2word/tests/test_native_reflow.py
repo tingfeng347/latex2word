@@ -27,9 +27,9 @@ def paragraph(text, props='', style='Normal'):
             f'<w:r><w:t>{text}</w:t></w:r></w:p>')
 
 
-def docx(path, body):
+def docx(path, body, section='<w:sectPr/>'):
     xml = (f'<w:document xmlns:w="{reflow.W[1:-1]}" xmlns:m="{reflow.M[1:-1]}">'
-           f'<w:body>{body}<w:sectPr/></w:body></w:document>')
+           f'<w:body>{body}{section}</w:body></w:document>')
     with ZipFile(path, 'w') as archive:
         archive.writestr('word/document.xml', xml)
         archive.writestr('word/media/image.png', b'unchanged binary data')
@@ -85,6 +85,12 @@ class EditTests(unittest.TestCase):
                         if name != 'word/document.xml':
                             self.assertEqual(a.read(name), b.read(name))
                 self.edited.unlink()
+
+    def test_edited_package_does_not_use_the_current_zip_clock(self):
+        docx(self.source, paragraph(CONTROL) + paragraph(LATER))
+        reflow.prepare(self.source, self.edited)
+        with ZipFile(self.edited) as z:
+            self.assertEqual({item.date_time for item in z.infolist()}, {(1980, 1, 1, 0, 0, 0)})
 
     def test_refuse_overwrite_including_aliases_and_unrelated_output(self):
         docx(self.source, paragraph(CONTROL) + paragraph(LATER))
@@ -146,7 +152,10 @@ class ExportTests(unittest.TestCase):
         self.edited = Path(tmp.name) / 'edited.docx'
         self.before = Path(tmp.name) / 'original.pdf'
         self.after = Path(tmp.name) / 'edited.pdf'
-        docx(self.source, paragraph(CONTROL) + paragraph(LATER))
+        self.setup_docs()
+
+    def setup_docs(self, section='<w:sectPr/>'):
+        docx(self.source, paragraph(CONTROL) + paragraph(LATER), section)
         self.plan = reflow.prepare(self.source, self.edited)
         self.text = body_of(self.edited)[0][-1][0].text
         self.control = line(CONTROL, y=770)
@@ -192,6 +201,10 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(report['insertion']['last']['page'], 2)
 
     def test_next_column_and_out_of_order_painting(self):
+        self.edited = self.edited.with_name('two-columns.docx')
+        self.setup_docs('<w:sectPr><w:pgSz w:w="12000" w:h="16000"/>'
+                        '<w:pgMar w:left="800" w:right="800"/>'
+                        '<w:cols w:num="2" w:space="400"/></w:sectPr>')
         # The last marker is painted at the left edge of the final probe line.
         lines = self.prose(self.text.rsplit(' ', 1)[0]) + '\n' + line(self.plan['markers'][-1], y=325)
         report = self.check('\n'.join([self.control, lines, line(LATER, x=310, y=700, size=7)]))
@@ -202,6 +215,20 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(report['checks']['downstream_moved'])
         self.assertFalse(report['checks']['original_and_edited_order'])
         self.assertFalse(report['passed'])
+
+    def test_indenting_the_same_column_does_not_prove_flow(self):
+        for x, y in [(52, 290), (52, 300), (320, 310)]:
+            report = self.check('\n'.join([self.control, self.probe, line(LATER, x=x, y=y)]))
+            self.assertFalse(report['passed'])
+
+    def test_truncating_prose_after_the_landmark_invalidates_movement(self):
+        for control, later in [(self.control, ' '.join(LATER.split()[:5])),
+                               (line(' '.join(CONTROL.split()[:5]), y=770), LATER)]:
+            self.assertFalse(self.check('\n'.join([control, self.probe, line(later, y=180)]))['passed'])
+
+    def test_spurious_text_inside_a_probe_block_is_not_a_complete_insertion(self):
+        extra = self.prose(self.text.replace(' ', ' stray ', 2))
+        self.assertFalse(self.check('\n'.join([self.control, extra, self.moved]))['passed'])
 
     def test_page_growth_alone_or_tiny_rounding_does_not_pass(self):
         for y in (290, 289.5):

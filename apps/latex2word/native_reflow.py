@@ -16,13 +16,14 @@ from io import BytesIO
 from itertools import pairwise
 import json
 from pathlib import Path
+import re
 import unicodedata
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from lxml import etree
 from pypdfium2 import PdfiumError
 
-from pipeline import native_comparison as pdf
+from pipeline import native_columns, native_comparison as pdf
 
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -123,12 +124,37 @@ def _sites(root):
     raise ValueError('Need ordinary body prose and a distinct downstream paragraph')
 
 
+def _column_geometry(root, later):
+    for node in root.find(W + 'body')[later - 1:]:
+        section = node if node.tag == W + 'sectPr' else node.find(f'{W}pPr/{W}sectPr')
+        if section is not None:
+            layout = native_columns._geometry(section)
+            if layout:
+                return dict(starts_pt=layout.starts, width_pt=layout.width, height_pt=layout.height)
+            break
+    return None
+
+
+def _passage(p):
+    # Keep callout positions when normalizing embedded references. The
+    # renderer supplies their numbers, which are absent from the w:t nodes.
+    chunks = []
+    for node in p.iter(W + 't', W + 'footnoteReference', W + 'endnoteReference'):
+        if node.tag == W + 't':
+            chunks.append(node.text or '')
+        else:
+            chunks.append('\0')
+    text = unicodedata.normalize('NFKC', ''.join(chunks)).casefold()
+    return '\0'.join(''.join(pdf._WORD.findall(part)) for part in text.split('\0'))
+
+
 def _plan(source):
     data = Path(source).read_bytes()
     digest = sha256(data).hexdigest()
     parts = _unpack(data)
     root = _xml(parts[DOCUMENT])
-    (index, paragraph, control), (later, _, downstream) = _sites(root)
+    (index, paragraph, control), (later, next_paragraph, downstream) = _sites(root)
+    passages = (_passage(paragraph), _passage(next_paragraph))
     markers = [f'flow{digest[:8]}{i:02}' for i in range(25)]
     text = ' ' + f' {SENTENCE} '.join(markers) + '.'
     before = _objects(root)
@@ -138,8 +164,8 @@ def _plan(source):
     parts[DOCUMENT] = etree.tostring(root, encoding='UTF-8', xml_declaration=True, standalone=True)
     report = dict(source=str(source), source_sha256=digest, body_child=index,
                   downstream_body_child=later, inserted_words=len(text.split()),
-                  markers=markers, objects_before=before)
-    return parts, report, control, downstream
+                  markers=markers, objects_before=before, column_geometry=_column_geometry(root, later))
+    return parts, report, (control, passages[0]), (downstream, passages[1])
 
 
 def _verify(parts, report, data, edited):
@@ -159,7 +185,7 @@ def prepare(source, edited):
     buffer = BytesIO()
     with ZipFile(buffer, 'w', ZIP_DEFLATED) as archive:
         for name, content in parts.items():
-            archive.writestr(name, content)
+            archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
     data = buffer.getvalue()
     _verify(parts, report, data, edited)
     # Exclusive creation also refuses hard links, symlinks and existing outputs.
@@ -191,7 +217,7 @@ class _Export:
         for i, j in pairwise(indices):
             a, b = self.words[i], self.words[j]
             if i >= j or (a.page == b.page and b.y < a.y - max(a.size, b.size)
-                          and b.x < a.x + MIN_SHIFT_PT):
+                          and b.x - a.x < self.pages[a.page - 1].size[0] / 3):
                 return False
         return True
 
@@ -235,6 +261,59 @@ def _anchor(keys, original, edited, evidence):
     return a, b
 
 
+def _matches_side(passage, words, page, step):
+    """Match outwards from an anchor. Only a page seam may interrupt prose."""
+    if not passage:
+        return True
+    # Limit the check to two pages. Allow a bounded footer / note / header
+    # at their boundary, never a loose subsequence match within a page.
+    border = 512
+    text = ['', '']
+    for word in words:
+        n = (word.page - page) * step
+        if n not in (0, 1) or len(text[n]) > len(passage) + border:
+            break
+        text[n] += word.text[::step]
+    first, second = text
+    pos = 0
+    for i, char in enumerate(passage):
+        if char == '\0':
+            pos += len(re.match(r'\d{0,3}', first[pos:])[0])
+        elif first.startswith(char, pos):
+            pos += 1
+        else:
+            if not second or len(first) - pos > border:
+                return False
+            # A footer can share the first few letters with the continuation.
+            for split in range(i, max(-1, i - 9), -1):
+                pattern = r'\d{0,3}'.join(map(re.escape, passage[split:].split('\0')))
+                match = re.search(pattern, second)
+                if match and match.start() <= border:
+                    return True
+            return False
+    return True
+
+
+def _complete(passage, export, index, phrase):
+    needle = ''.join(phrase.split())
+    if passage.count(needle) != 1:
+        return False
+    prefix, suffix = passage.split(needle)
+    page = export.words[index].page
+    end = index + len(phrase.split())
+    return (_matches_side(prefix[::-1], reversed(export.words[:index]), page, -1)
+            and _matches_side(suffix, export.words[end:], page, 1))
+
+
+def _next_column(geometry, old, new, original):
+    if not geometry:
+        return False
+    page = original.pages[old['page'] - 1]
+    left, right = geometry['starts_pt']
+    return (abs(page.size[0] - geometry['width_pt']) < 1 and abs(page.size[1] - geometry['height_pt']) < 1
+            and abs(old['x_pt'] - left) <= MIN_SHIFT_PT and abs(new['x_pt'] - right) <= MIN_SHIFT_PT)
+
+
 def _insertion(markers, original, edited, evidence):
     before, after = Counter(original.tokens), Counter(edited.tokens)
     evidence.update(already_present=[m for m in markers if before[m]],
@@ -247,12 +326,18 @@ def _insertion(markers, original, edited, evidence):
     evidence.update(first=edited.words[start].point(), last=edited.words[end].point(),
                     ordered=positions == sorted(positions))
     # Running heads and folios may interrupt the inserted prose at a page break.
-    sentence = pdf._WORD.findall(SENTENCE.casefold())
+    sentence = tuple(pdf._WORD.findall(SENTENCE.casefold()))
     complete = 0
     for i, j in pairwise(positions):
-        block = iter(edited.tokens[i + 1:j])
-        if all(word in block for word in sentence):
-            complete += 1
+        a, b = edited.words[i].page, edited.words[j].page
+        block = edited.tokens[i + 1:j]
+        if a == b:
+            complete += block == sentence
+        elif b == a + 1 and len(block) <= len(sentence) + 128:
+            boundary = sum(w.page == a for w in edited.words[i + 1:j])
+            complete += any(block[:k] + block[len(block) - len(sentence) + k:] == sentence
+                            for k in range(len(sentence) + 1)
+                            if k <= boundary <= len(block) - len(sentence) + k)
     evidence['complete_blocks'] = complete
     if evidence['ordered'] and complete == len(markers) - 1:
         return start, end
@@ -268,18 +353,24 @@ def compare(source, edited, original_pdf, edited_pdf):
                   min_shift_pt=MIN_SHIFT_PT, control_tolerance_pt=CONTROL_TOLERANCE_PT)
     report['page_delta'] = len(new.pages) - len(old.pages)
     c, d = report['control'], report['downstream']
-    upstream = _anchor(control, old, new, c)
-    later = _anchor(downstream, old, new, d)
+    upstream = _anchor(control[0], old, new, c)
+    later = _anchor(downstream[0], old, new, d)
+    for passage, pair, evidence in ((control[1], upstream, c), (downstream[1], later, d)):
+        evidence['complete_prose'] = bool(pair and all(
+            _complete(passage, export, index, evidence['phrase'])
+            for export, index in zip((old, new), pair)))
     inserted = _insertion(report['markers'], old, new, report['insertion'])
     checks = dict(
         insertion_verified=bool(inserted),
+        original_prose_preserved=c['complete_prose'] and d['complete_prose'],
         control_stable=bool(upstream and not c['page_delta'] and
                             max(abs(c['dx_pt']), abs(c['dy_pt'])) <= CONTROL_TOLERANCE_PT),
         original_and_edited_order=bool(upstream and later and inserted
                                       and old.in_order(upstream[0], later[0])
                                       and new.in_order(upstream[1], *inserted, later[1])),
         downstream_moved=bool(later and (d['page_delta'] > 0 or
-                              (not d['page_delta'] and max(d['dy_pt'], d['dx_pt']) >= MIN_SHIFT_PT))),
+                              (not d['page_delta'] and (d['dy_pt'] >= MIN_SHIFT_PT or
+                               _next_column(report['column_geometry'], d['original'], d['edited'], old))))),
     )
     report.update(checks=checks, passed=all(checks.values()))
     return report
