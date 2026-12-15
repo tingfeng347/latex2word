@@ -25,6 +25,7 @@ import time
 from pipeline import APP_DIR, ROOT, STAGES
 from pipeline.native_bibliography import calibrate_bibliography
 from pipeline.native_input import prepare_native_input, prepare_resolved_layout
+from pipeline.native_layout import calibrate_layout
 from pipeline.project import choose_engine, prepare, snapshot
 from pipeline.reference import compile_reference, pdf_info
 from pipeline.review import adjudicate, empty_review, review_inputs, review_passed, validate_review
@@ -32,7 +33,8 @@ from pipeline.runtime import DATE_POLICY, evaluation_environment, run_process
 from run_files import file_info, sha256, utc_now, write_json
 
 
-class PipelineInterrupted(Exception):
+class PipelineInterrupted(BaseException):
+    """Like KeyboardInterrupt, propagate through optional measurement fallbacks."""
     def __init__(self, signum):
         self.signum = signum
         super().__init__(f"pipeline interrupted by signal {signum}")
@@ -299,6 +301,12 @@ def _run_project(source, out, args, case, manual, result):
                 if sha256(ref_pdf) != reference["pdf"]["sha256"]:
                     raise ValueError("reference PDF changed before native style measurement")
                 input_record["bibliography_layout"] = calibrate_bibliography(docx, ref_pdf)
+                if getattr(args, 'native_layout', 'reference') == 'reference':
+                    input_record['native_layout'] = calibrate_layout(docx, ref_pdf, font_overrides=font_overrides)
+                    if sha256(ref_pdf) != reference['pdf']['sha256']:
+                        raise ValueError('reference PDF changed during native style measurement')
+                else:
+                    input_record['native_layout'] = {'status': 'skipped', 'reason': 'source layout requested'}
             return {"process": process, "docx": file_info(docx), "report": file_info(report)}
         converted = run_stage("convert", convert)
         rendered = None
@@ -348,6 +356,15 @@ def _run_project(source, out, args, case, manual, result):
             def metrics():
                 from blind_metrics import summarize_conversion
                 value = summarize_conversion(report, docx, ref_pdf) if args.mode == "native" else {"schema_version": 1, "mode": "pdf-layout", "conversion": json.loads(report.read_text()), "limitations": ["No native semantic formulas/tables or automatic reflow."]}
+                if args.mode == 'native' and reference and rendered:
+                    from pipeline.native_comparison import compare
+                    comparison = compare(ref_pdf, exported)
+                    comparison['inputs'] = {key: file_info(path) for key, path in (
+                        ('reference', ref_pdf), ('docx', docx), ('exported_pdf', exported))}
+                    path = out / 'native-comparison.json'
+                    write_json(path, comparison)
+                    value['native_comparison'] = {'report': file_info(path), 'anchors': comparison['anchors'],
+                                                  'page_delta': comparison['page_delta']}
                 write_json(out / "metrics.json", value)
                 return value
             result["metrics"] = run_stage("metrics", metrics)
@@ -387,7 +404,7 @@ def provenance(args):
         return subprocess.run(["git", *argv], cwd=ROOT, capture_output=True).stdout
     converter = Path(args.converter).resolve()
     versions = {}
-    for package in ("fonttools", "lxml", "numpy", "pdfminer.six", "pdfplumber", "Pillow", "pypdf", "python-docx"):
+    for package in ("fonttools", "lxml", "numpy", "pdfminer.six", "pdfplumber", "Pillow", "pypdf", "pypdfium2", "python-docx"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -420,6 +437,7 @@ def provenance(args):
         "renderer": renderer_command(args),
         "mode": args.mode,
         "layout_profile": args.layout_profile,
+        "native_layout": getattr(args, 'native_layout', 'reference') if args.mode == 'native' else None,
         "font_overrides": target_font_overrides(args),
         "language_override": getattr(args, "lang", None),
         "scope": "Trusted local projects through CLI or loopback-only workbench; no hostile-TeX sandbox or automatic engine repair.",
@@ -541,6 +559,8 @@ def main():
     parser.add_argument("--engine", choices=("pdflatex", "xelatex", "lualatex"))
     parser.add_argument("--converter", type=Path, default=ROOT / "target/debug/tex2word")
     parser.add_argument("--mode", choices=("native", "pdf-layout"), default="native")
+    parser.add_argument('--native-layout', choices=('reference', 'source'), default='reference',
+                        help='measure native layout against the reference PDF or retain the pre-layout DOCX')
     parser.add_argument("--layout-profile", choices=("portable", "wps-mac"), default="portable")
     for name in FONT_OPTIONS:
         parser.add_argument("--" + name.replace("_", "-"), help="explicit target font family override (native mode)")
@@ -565,6 +585,8 @@ def main():
         parser.error("font and language overrides require --mode native")
     if args.mode != "native" and symbols:
         parser.error("math symbol style overrides require --mode native")
+    if args.mode != 'native' and args.native_layout != 'reference':
+        parser.error('--native-layout source requires --mode native')
     if args.timeout <= 0:
         parser.error("timeout must be positive")
     args.converter = args.converter.resolve()
