@@ -351,7 +351,11 @@ def _page_spacing(pages, entries, matches, column, widths, report):
         return
     report['gap_profile'] = dict(pages=len(gaps), reference_lines=total, extra_lines=extra,
                                  min_gap_pt=round(min(gaps), 3), max_gap_pt=round(max(gaps), 3))
-    report['after_twips'] = max(report['after_twips'], int(min(limits) * 20))
+    # A word-width estimate cannot predict the start of each page after
+    # repagination. Split the remaining slack between spacing and reflow.
+    spare = max(0, int(min(limits) * 20) - report['after_twips'])
+    report['gap_profile']['spare_twips'] = spare
+    report['after_twips'] += spare // 2
 
 
 def _update(p, report, after, hanging, *, last):

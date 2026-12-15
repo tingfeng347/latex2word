@@ -186,13 +186,15 @@ class NativeReferencesTests(unittest.TestCase):
         before = etree.tostring(self.document), etree.tostring(self.styles)
         report = refs.apply(self.document, self.styles, pages)
         # Three intervals share the spare line on the tightest page.
-        self.assertEqual(report['after_twips'], int((9 - 10.91 / 3) * 20), report)
+        spare = int((9 - 10.91 / 3) * 20) - 80
+        self.assertEqual(report['gap_profile']['spare_twips'], spare)
+        self.assertEqual(report['after_twips'], 80 + spare // 2, report)
         self.assertEqual(report['gap_profile']['reference_lines'], 24)
         self.assertEqual(report['gap_profile']['extra_lines'], 0)
         self.check_skipped(pages)
         for p in self.content[1:]:
             pp = p.find(W + 'pPr')
-            self.assertEqual(pp[1].get(W + 'after'), None if p is self.content[-1] else '107')
+            self.assertEqual(pp[1].get(W + 'after'), None if p is self.content[-1] else '93')
             del pp[1]
         self.assertEqual(before, (etree.tostring(self.document), etree.tostring(self.styles)))
 
@@ -208,7 +210,7 @@ class NativeReferencesTests(unittest.TestCase):
         report = refs.apply(self.document, self.styles, self.paged_reference())
         self.assertEqual(report['line_pairs'], 12)
         self.assertEqual(report['gap_profile']['reference_lines'], 25)
-        self.assertEqual(report['after_twips'], 107)
+        self.assertEqual(report['after_twips'], 93)
 
     def test_a_second_copy_of_a_matched_line_prevents_expansion(self):
         pages = self.paged_reference()
