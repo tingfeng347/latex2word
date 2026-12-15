@@ -294,6 +294,15 @@ class NativeComparisonTests(unittest.TestCase):
             self.assertEqual(result['anchors']['matched'], 4)
             self.assertGreater(result['anchors']['mean_word_distance_pt'], 0)
 
+    def test_regular_gaps_between_separate_cells_are_not_justified_prose(self):
+        words = 'dandelion dandelino dalendion dandelnoi'
+        document(self.ref, line(words))
+        cells = [f'{x - 5} 698 54 12 re S ' + line(word, x=x)
+                 for x, word in zip((40, 104, 168, 232), words.split())]
+        document(self.out, '\n'.join(cells))
+        result = compare(self.ref, self.out)
+        self.assertEqual(result['anchors']['matched'], 0)
+
     def test_discretionary_line_end_hyphen_keeps_the_word(self):
         document(self.ref, line(FIRST))
         document(self.out, line('River level measure-') + '\n' + line('ments', y=685))

@@ -180,7 +180,7 @@ def _text(handle, count, bounds, rotation):
     left, bottom, right, top = bounds
     box = pdf.FS_RECTF()
     fonts = _PageFonts()
-    letters, indices, glyphs, gaps = [], [], [], []
+    letters, indices, glyphs, gaps, objects = [], [], [], [], []
     last_end = None
     for i in range(count):
         code = pdf.FPDFText_GetUnicode(handle, i)
@@ -217,6 +217,7 @@ def _text(handle, count, bounds, rotation):
             if last_end is not None:
                 gap = start - last_end
             last_end = end
+        objects.extend([addressof(obj.contents) if obj else None] * len(char))
         indices.append(i)
         glyphs.append(glyph)
         gaps.append(gap)
@@ -224,7 +225,7 @@ def _text(handle, count, bounds, rotation):
             indices.extend([i] * (len(char) - 1))
             glyphs.extend([glyph] * (len(char) - 1))
             gaps.extend([0.0] * (len(char) - 1))
-    return ''.join(letters), indices, glyphs, gaps
+    return ''.join(letters), indices, glyphs, gaps, objects
 
 
 def _page(page, number, offset, trailing):
@@ -239,10 +240,10 @@ def _page(page, number, offset, trailing):
     if not all(isfinite(v) and v > 0 for v in size + paper):
         raise ValueError(f'Invalid PDF dimensions on page {number}')
     x, y, matrix = c_double(), c_double(), pdf.FS_MATRIX()
-    words = []
+    words, owners = [], []
     with closing(page.get_textpage()) as tp:
         handle = tp.raw
-        text, indices, glyphs, gaps = _text(handle, tp.count_chars(), bounds, rotation)
+        text, indices, glyphs, gaps, objects = _text(handle, tp.count_chars(), bounds, rotation)
         previous = 0
         for token in _WORD.finditer(text):
             i = indices[token.start()]
@@ -265,10 +266,12 @@ def _page(page, number, offset, trailing):
             before = (trailing if previous == 0 else '') + ''.join(text[previous:token.start()].split())
             gap = max(gaps[previous:token.start() + 1])
             previous = token.end()
+            ids = set(objects[token.start():previous])
+            owners.append(ids.pop() if len(ids) == 1 else None)
             words.append(_Word(token[0].casefold(), number, px, py, font, token[0],
                                tuple(glyphs[token.start():previous]), before, gap))
     chars = Counter(c for c in text if not c.isspace())
-    _mark_justification(words)
+    _mark_justification(words, owners)
     return _Page(size, paper, offset, chars, words, ''.join(text[previous:].split()))
 
 
@@ -305,12 +308,14 @@ def _same_baseline(a, b):
     return a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
 
 
-def _mark_justification(words):
-    """Three consecutive, nearly equal wide spaces can occur on justified lines."""
+def _mark_justification(words, owners):
+    """Only treat regular gaps within the same PDF text object as word spacing."""
     for i in range(3, len(words)):
         end = words[i]
         if not _MAX_GAP_EM < end.gap_before / end.size <= 3:
             continue
+        if owners[i] is None or len(set(owners[i - 3:i + 1])) != 1:
+            continue  # Separate cells can have identical spacing and baselines.
         run = words[i - 3:i + 1]
         gaps = [w.gap_before / w.size for w in run[1:]]
         if (min(gaps) > _MAX_GAP_EM and max(gaps) <= 3 and max(gaps) - min(gaps) <= 0.1
