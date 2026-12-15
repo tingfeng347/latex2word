@@ -5,6 +5,7 @@ breaks, style edits, or font-family substitutions are required.
 """
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import islice
 import math
 import re
 from statistics import median
@@ -12,6 +13,8 @@ import unicodedata
 
 from lxml import etree
 from pdfminer.fontmetrics import FONT_METRICS
+
+from .native_columns import opening_columns
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
@@ -608,6 +611,105 @@ def _abstract_width(p, lines, styles):
     return None
 
 
+def _opening_text(p):
+    """Plain writer paragraphs only, including our own formatting on a second pass."""
+    rows = _rows(p)
+    allowed = ('pStyle', 'ind', 'jc', 'spacing', 'rPr', 'keepLines', 'keepNext', 'numPr')
+    props = p.find(W + 'pPr')
+    return (len(rows) == 1 and bool(rows[0]) and props is not None
+            and all(c.tag in (W + 'pPr', W + 'r') for c in p)
+            and all(c.tag in (W + 'rPr', W + 't') for c in p.findall(f'{W}r/*'))
+            and all(c.tag.removeprefix(W) in allowed for c in props)
+            and all(set(ind.attrib) <= {W + 'firstLine'} for ind in props.findall(W + 'ind'))
+            and _val(props, 'jc') in ('', 'both', 'left')
+            and all(_val(props, flag, default='1') in ('1', 'true', 'on') for flag in ('keepNext', 'keepLines'))
+            and next(p.iter(W + 'rtl', W + 'vanish', W + 'rStyle', W + 'rPrChange'), None) is None)
+
+
+def _opening(summary, grid, lines, page):
+    """Match existing inline keywords, an author note and the first short lead.
+
+    The writer emits the note after the keywords even if the PDF places the note
+    at the left foot and the keywords on the right. Keep that editable order.
+    """
+    if not grid or not summary or summary[-1][2] != 'abstract':
+        return
+    block = summary[-1][0].getparent().getparent()
+    if (block is None or _tag(block) != 'tex2word:abstract-section:1:abstract'
+            or block.find(f'{W}sdtPr/{W}lock') is not None or summary[-1][0].getnext() is not None):
+        return
+    geo = opening_columns(block, page)
+    group = list(islice(block.itersiblings(), 4))
+    if (not geo or len(group) != 4 or any(p.tag != W + 'p' for p in group)
+            or [_style(p) for p in group] != ['Normal', 'Normal', 'Heading1', 'Normal']
+            or not all(_opening_text(p) for p in group)):
+        return
+    words, note, heading, lead = group
+    label, mark = _rows(words)[0][0], _rows(note)[0][0]
+    if (_val(heading, 'pPr/numPr/numId') in ('', '0')
+            or any(p.find(f'{W}pPr/{W}numPr') is not None for p in (words, note, lead))
+            or _text(label).strip() != 'Keywords:' or label.find(f'{W}rPr/{W}b') is None
+            or _val(label, 'rPr/b') in ('0', 'false', 'off')
+            or _val(mark, 'rPr/vertAlign') != 'superscript' or not _text(mark).isdecimal()
+            or not any(_text(r) == _text(mark) and _val(r, 'rPr/vertAlign') == 'superscript'
+                       for row in grid for p, _ in row for r in p.iter(W + 'r'))):
+        return
+    hits = [_matches(p, lines) for p in (words, note, lead)]
+    if any(len(hit) != 1 for hit in hits):
+        return
+    kw, foot, prose = (hit[0] for hit in hits)
+    key = ''.join(_keys(heading))
+    titles = [n for n in lines if key and n.key.endswith(key) and n.key[:-len(key)].isdecimal()]
+    if (len(titles) != 1 or len(kw) != 2 or kw[0].key != _key(_text(label)) or len(foot) != 1
+            or not 2 <= len(prose) <= 8 or len(prose[0].key) < 16):
+        return
+    title = titles[0]
+    left, right = geo.starts
+    end = summary[-1][1][-1]
+    if (any(abs(n.left - left) > 4 or n.right > left + geo.column + 2 for n in (end, *foot))
+            or any(abs(n.left - right) > 2 or n.right > right + geo.column + 2 for n in (*kw, title, *prose))
+            or not summary[0][1][0].y <= kw[0].y < kw[-1].y < title.y
+            or not title.size <= prose[0].y - title.y <= 2 * title.size
+            or not 6 <= foot[0].size < kw[1].size < kw[0].size <= 16
+            or abs(title.size - kw[0].size) > 1 or abs(prose[0].size - kw[1].size) > .5):
+        return
+    # Budget the two native paragraphs between the two left-column anchors.
+    # Only a modest heading gap can carry over from the right column: the PDF
+    # may contain publisher-generated material absent from the native story.
+    gap = (_gap(end, foot[0], _pitch(foot)) - len(kw) * _pitch(kw)) / 2
+    before = min(2 * _pitch(titles), _gap(kw[-1], title, _pitch(titles)) - gap - _pitch(foot))
+    if not (0 <= gap <= 2 * _pitch(kw) and before >= 0):
+        return
+    for p, rows in ((words, kw), (note, foot), (heading, titles)):
+        expected = {W + 'before': str(round(20 * (before if p is heading else gap)))}
+        if p is not heading:
+            expected.update({W + 'after': '0', W + 'line': str(round(20 * _pitch(rows))), W + 'lineRule': 'exact'})
+        if any(expected.get(k) != v for s in p.findall(f'{W}pPr/{W}spacing') for k, v in s.items()
+               if p is not heading or k.startswith(W + 'before')):
+            return
+    return dict(paragraphs=((words, kw, 'keywords'), (note, foot, 'author_note')), gap=gap,
+                heading=heading, title=title, before=before, lead=lead, count=len(prose))
+
+
+def _opening_layout(records, paragraphs, gap, heading, title, before, lead, count):
+    for p, lines, role in paragraphs:
+        record = _format(p, lines, _pitch(lines), gap, role=role)
+        if role == 'keywords':
+            # Preserve the inline label and its separator. No forced line break.
+            for r in _rows(p)[0][1:]:
+                _size(_set(r, 'rPr'), lines[1].size)
+        pp = p.find(W + 'pPr')
+        _set(pp, 'ind', firstLine=0)
+        _set(pp, 'jc', val='left')
+        record['alignment'] = 'left'
+        records.append(record)
+    _set(heading.find(W + 'pPr'), 'spacing', before=round(20 * before))
+    _set(heading.find(W + 'pPr'), 'keepNext')
+    _set(lead.find(W + 'pPr'), 'keepLines')
+    return dict(reference_heading_column=2, reference_heading_y=round(title.y, 2), lead_lines=count,
+                heading_before_twips=round(20 * before))
+
+
 def _measure(document, styles, page):
     body = document.find(W + 'body')
     if body is None or not len(body) or body[0].tag != W + 'p' or _style(body[0]) != 'Title':
@@ -658,10 +760,11 @@ def _measure(document, styles, page):
               'unmatched_subtitles': [i for i, p in enumerate(authors) if p not in matched]}
     return dict(result=result, title_args=(title, match, frame, rules, pitch, after),
                 authors=authors, matched=matched, grid=grid, image_top=image_top,
-                summary=summary, widths=widths, separate=teaser is not None or bool(tables))
+                summary=summary, widths=widths, separate=teaser is not None or bool(tables),
+                opening=_opening(summary, grid, rest, page))
 
 
-def _apply_layout(result, title_args, authors, matched, grid, image_top, summary, widths, separate):
+def _apply_layout(result, title_args, authors, matched, grid, image_top, summary, widths, separate, opening):
     _, match, frame, *_ = title_args
     records = [_title_layout(*title_args)]
     # Some source classes collect names first and affiliations second. Their
@@ -697,6 +800,8 @@ def _apply_layout(result, title_args, authors, matched, grid, image_top, summary
                     _set(_set(r, 'rPr'), 'w', val=widths[p])
             _abstract_indent(p, cell, role, frame)
             previous = cell[-1]
+    if opening:
+        result['publication'] = _opening_layout(records, **opening)
     result['changes'] = records
     return result
 
