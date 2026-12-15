@@ -579,6 +579,33 @@ def _safe_height(p, half):
     return True
 
 
+def _run_in_pitch(prose, styles, report):
+    """WPS takes the line height of a joined paragraph from its first mark."""
+    heading = prose.getprevious()
+    if heading is None or heading.tag != W + 'p' or _style(heading) not in ('Heading3', 'Heading4'):
+        return False
+    props = heading.find(W + 'pPr')
+    spacing = props.find(W + 'spacing')
+    if (spacing is None or spacing.attrib != {W + 'after': '0'}
+            or any(c.tag not in (W + 'pStyle', W + 'spacing', W + 'rPr') for c in props)
+            or any(c.tag not in (W + 'pPr', W + 'r', W + 'bookmarkStart', W + 'bookmarkEnd') for c in heading)
+            or any(c.tag not in (W + 'rPr', W + 't') for c in heading.findall(f'{W}r/*'))):
+        return False
+    for flag in ('vanish', 'specVanish'):
+        mark = props.find(f'{W}rPr/{W}{flag}')
+        if mark is None or mark.get(W + 'val', '1') not in ('1', 'on', 'true'):
+            return False
+    style = styles.find(f'{W}style[@{W}styleId="{_style(heading)}"]')
+    if (style is None or _value(style, W + 'basedOn') != 'Normal'
+            or _value(style, f'{W}rPr/{W}sz') != str(report['half_points'])
+            or any(c.tag not in (W + 'i', W + 'b', W + 'smallCaps', W + 'caps', W + 'vertAlign')
+                   for c in heading.findall(f'{W}r/{W}rPr/*'))):
+        return False
+    spacing.set(W + 'line', str(report['line_twips']))
+    spacing.set(W + 'lineRule', 'exact')
+    return True
+
+
 def _inline_prose(inline, matches, report):
     """Use a plain-prose width profile without letting formulas vote for it.
 
@@ -652,6 +679,13 @@ def apply(document, styles, pages):
         p = paragraphs[i]
         new_after = report['after_twips'] if i in boundaries and str(report['after_twips']) != after else None
         new_before = 0 if i - 1 in boundaries and before not in (None, '0') else None
+        # Match only the writer's existing separator and newly measured exact
+        # leading. Leave explicit paragraph metrics and math paragraphs alone.
+        pp_node = p.node.find(W + 'pPr')
+        if (pp_node.find(W + 'spacing') is None and _run_in_pitch(p.node, styles, report)):
+            report.setdefault('run_in_indices', []).append(i - 1)
+            report['line_updates'] += 1
+            report['changed_paragraphs'] += 1
         _apply_paragraph(p, report, changes.get(i), new_after, new_before, str(report['half_points']) != half,
                          profiles.get(i, {}))
     if report['changed_paragraphs']:

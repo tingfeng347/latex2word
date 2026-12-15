@@ -195,6 +195,42 @@ class NativeBodyTests(unittest.TestCase):
         with patch.object(native_body, '_metrics', side_effect=assumed):
             self.assertFalse(apply(copy, self.styles, pages).get('break_adjustments'))
 
+    def test_run_in_separator_uses_the_matching_prose_pitch(self):
+        style = etree.fromstring(
+            f'<w:style xmlns:w="{W[1:-1]}" w:styleId="Heading4"><w:basedOn w:val="Normal"/>'
+            '<w:rPr><w:sz w:val="20"/></w:rPr></w:style>')
+        self.styles.append(style)
+        heads = []
+        for i, case in enumerate(('plain', 'custom', 'disabled', 'large', 'object', 'field', 'break'), 1):
+            h = etree.fromstring(
+                f'<w:p xmlns:w="{W[1:-1]}"><w:pPr><w:pStyle w:val="Heading4"/><w:spacing w:after="0"/>'
+                '<w:rPr><w:vanish/><w:specVanish/></w:rPr></w:pPr><w:r><w:t>Study</w:t></w:r></w:p>')
+            if case == 'plain':
+                h.insert(1, etree.Element(W + 'bookmarkStart', {W + 'id': '1', W + 'name': 'test'}))
+                etree.SubElement(h, W + 'bookmarkEnd', {W + 'id': '1'})
+            if case == 'custom':
+                h[0][1].set(W + 'line', '305')
+            if case == 'disabled':
+                h[0][2][1].set(W + 'val', 'false')
+            if case == 'large':
+                etree.SubElement(etree.SubElement(h[1], W + 'rPr'), W + 'sz', {W + 'val': '36'})
+            if case == 'object':
+                etree.SubElement(h[1], W + 'drawing')
+            if case == 'field':
+                etree.SubElement(h[1], W + 'instrText').text = 'REF eq'
+            if case == 'break':
+                etree.SubElement(h[1], W + 'br')
+            self.ps[i].addprevious(h)
+            heads.append(h)
+        frozen = [etree.tostring(h) for h in heads[1:]]
+        pages = self.pages()
+        report = apply(self.document, self.styles, pages)
+        self.assertEqual(report.get('run_in_indices'), [1])
+        self.assertEqual(heads[0][0][1].get(W + 'lineRule'), 'exact')
+        self.assertEqual(heads[0][0][1].get(W + 'line'), '240')
+        self.assertEqual(frozen, [etree.tostring(h) for h in heads[1:]])
+        self.check_unchanged(pages)
+
     def add_inline(self, index):
         p = self.ps[index]
         math = etree.SubElement(p, M + 'oMath')
