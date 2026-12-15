@@ -663,12 +663,8 @@ fn sidecar_grid(table: &Element) -> bool {
         && table.iter(Some(&w("sdt"))).is_empty()
 }
 
-fn floating_cell_has_object(table: &Element, cell: &Element) -> bool {
-    table.find_path(&[&w("tblPr"), &w("tblpPr")]).is_some()
-        && cell
-            .children
-            .iter()
-            .any(|child| child.is(&w("tbl")) || sdt_tag(child) == Some(FIG_SDT_TAG))
+fn cell_has_nested_content(cell: &Element) -> bool {
+    cell.find(&w("tbl")).is_some() || cell.find(&w("sdt")).is_some()
 }
 
 /// `native_sidecars.py` moves whole body children into one floating cell.
@@ -2379,7 +2375,7 @@ impl Reader {
             return Ok(None);
         }
         let tcs = trs[0].findall(&w("tc"));
-        if tcs.len() != 1 || floating_cell_has_object(tbl, tcs[0]) {
+        if tcs.len() != 1 || cell_has_nested_content(tcs[0]) {
             return Ok(None);
         }
         let paras = tcs[0].findall(&w("p"));
@@ -3907,10 +3903,10 @@ impl Reader {
                         "native table has a nonpositive column span",
                     ));
                 }
-                // A floating cell without our marker remains a real cell.
+                // Both inline and floating tables can contain nested blocks.
                 // Keep its nested objects in place rather than reading just
                 // their neighbouring paragraphs.
-                let blocks = if floating_cell_has_object(tbl, tc) {
+                let blocks = if cell_has_nested_content(tc) {
                     self.read_body(tc)?
                 } else {
                     let mut blocks = Vec::new();

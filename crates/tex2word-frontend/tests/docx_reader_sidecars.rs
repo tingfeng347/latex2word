@@ -68,6 +68,20 @@ fn ordinary_floating_tables_are_not_layout_wrappers() {
 }
 
 #[test]
+fn ordinary_inline_cells_preserve_nested_tables_and_figures() {
+    for payload in [TABLE, FIGURE] {
+        let content = format!("{NOTE}{payload}{NOTE}");
+        let inline = format!("<w:tbl><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>");
+        let read = read_docx(&docx(&inline), None).unwrap();
+        let [Block::Table(table)] = read.blocks.as_slice() else {
+            panic!("missing enclosing table")
+        };
+        let expected = read_docx(&docx(&content), None).unwrap();
+        assert_eq!(table.rows[0].cells[0].blocks, expected.blocks);
+    }
+}
+
+#[test]
 fn a_following_caption_does_not_replace_the_one_inside_the_carrier() {
     for (content, kind) in [(TABLE, "Table"), (FIGURE, "Figure")] {
         let extra = format!(
