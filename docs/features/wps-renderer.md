@@ -14,6 +14,8 @@
 
 WPS 必须没有等待处理的现有弹窗，PDF 输出设置应为“高清品质（文件体积大）”，输出位置应为本地目录，完成提示应处于启用状态。脚本会验证并必要时切回普通“PDF”，拒绝“扫描型 PDF”。不识别的对话框、质量设置或控件不会被盲点。执行期间不要操作 WPS；多个适配器进程会通过本机文件锁互斥，但该锁不能阻止真实用户的同时操作。
 
+导出列表上有时会短暂出现名为 `KToolTipWidget` 的 Qt 提示窗。适配器每隔 0.25 秒重新读取一次辅助功能树，最多重读三次。若提示窗仍在，适配器会保留该弹窗的阻塞状态。这个处理不会关闭或跳过其他对话框。
+
 ## 调用
 
 ```sh
@@ -118,3 +120,24 @@ uv run --locked python -m unittest discover -s apps/latex2word -p 'test_export_w
 ```
 
 控制测试覆盖旧输出拒绝、非 PDF 拒绝、PDF 新鲜度、WPS/其他 renderer 的元数据、页数不符、DOCX 包错误、报告与源路径冲突、Qt 平铺导出行的文件名/范围绑定、重复控件歧义、worker 超时后的失败回执，以及只关闭本次 UUID 窗口、保留其他文档、拒绝身份歧义/未知弹窗、仅对明确绑定的 UUID 保存提示选择“不保存”。测试不会打开或操作 WPS；最近一次真实流程结果见[开发状态](../maintenance/development-status.md)。
+
+## 验证编辑后重排
+
+在仓库根目录执行以下命令。把 `src` 指向已有原生转换结果，确保原文档的 WPS 回执与 `converted.docx`、`target-export.pdf` 相符。编辑副本使用新目录，原件保持不变。两次导出要使用相同的应用、字体和输出设置。
+
+```sh
+src=output/example/result
+probe=$(mktemp -d)
+app=apps/latex2word
+uv run --locked python "$app/native_reflow.py" prepare \
+  "$src/converted.docx" "$probe/edited.docx" > "$probe/prepare.json"
+uv run --locked python "$app/export_wps_pdf.py" \
+  "$probe/edited.docx" "$probe/edited.pdf" --report "$probe/renderer-report.json" --timeout 210
+uv run --locked python "$app/native_reflow.py" compare \
+  "$src/converted.docx" "$probe/edited.docx" "$src/target-export.pdf" "$probe/edited.pdf" \
+  > "$probe/comparison.json"
+```
+
+`prepare` 在可定位的正文段尾追加一个文本运行，拒绝覆盖已有文件。`compare` 核对两个 DOCX 解包后各部件是否只有预期编辑，再检查导出 PDF 中的插入标记、前后两段的规范化文字、上游位置和下游移动。下游需移到后页、同页下移至少 12 磅，或在有对应分节几何证据的情况下移到右栏。总页数可以不变。证据不足时 `compare` 返回 1，详细原因保存在 JSON 中。
+
+这项局部检查适用于从左到右的正文。它允许跨页时夹入页眉、页脚等文字，不能证明整篇文档、每个公式或所有图表在任意编辑后都能正确重排。命令不会自行认证渲染器，仍需核对两份 WPS 导出回执。

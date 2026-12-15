@@ -15,6 +15,14 @@
 
 pdf-layout 不能替代 native 的语义正确性证明。layout-profile 默认 portable；wps-mac 是针对 macOS WPS 的位置校准选择，仅影响 pdf-layout，不表示所有 WPS/Word 版本通用。两种模式都须经真实目标导出与差异检查。实现见 runner 的 _run_project() 与 [PDF 布局构造器](../../apps/latex2word/pdf_to_positioned_docx.py)。
 
+### 原生模式的版式校准
+
+`--mode native` 默认使用 `--native-layout reference`。有参考 PDF 时，流程先校准参考文献，再从参考页测量字体、段落、分栏、图表与脚注等属性。测量结果用于调整原生 Word 对象，不会把每行固定到页面坐标上。证据不足的步骤会跳过。可以用 `--native-layout source` 跳过第二步，比较同一项目校准前后的变化。`source` 仍保留先前的书目处理和参考文献校准。
+
+在 `result/result.json` 的 `conversion_input.native_layout` 中可以核对各步骤的状态、跳过原因和改动的部件。仅当第二步实际写入改动时，流程才保留 `result/native-before-layout.docx` 作为校准前的副本。最终文档是 `result/converted.docx`。
+
+参考 PDF 和真实导出 PDF 都可用时，指标阶段还会生成 `result/native-comparison.json`，记录文本覆盖、短语所在页与位置、字体和字形比较。重复短语、跨栏空隙以及缺少字形证据的情况会限制这些指标的解释范围。页数相同不能证明段落和浮动体在页内的位置正确。请同时检查 `acceptance-report.json` 和逐页对照，编辑后重排另见 [WPS 验证方法](wps-renderer.md#验证编辑后重排)。
+
 ## 环境准备
 
 在仓库根目录用 uv 同步 Python 环境，然后单独构建 Rust 转换器。
