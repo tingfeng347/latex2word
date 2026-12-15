@@ -188,4 +188,8 @@ review 不接受 out，只导入既有运行；不重编译、不重转换、不
 
 完整项目转换用[实测栏宽和字体](evaluated-layout.md)控制正文。图形段落使用 `keepNext` 跟随图注，子图组用 `cantSplit` 约束单行，图注自身用 `keepLines`，后续正文可以继续重排。超出整页的对象仍可能拆分。参见[图注回归](../../crates/tex2word-backend/tests/native_figure_layout.rs)、[原生表格列宽](native-table-layout.md)、[公式回读](native-math-readback.md)和[参考文献排版](native-bibliography.md)。
 
+正文校准先用纯文字段落确定栏宽和字距。含行内公式的段落需要独立匹配原稿，且只调整普通文字，公式保留原生 OMML 和可增长行高。已有隐藏段落标记的行内小标题可继承相邻正文的实测行距。参考文献按页核对完整条目，先为新增换行和分页保留空间，再使用部分余量调整段距。
+
+跨栏图和宽表之间没有正文时，流程会检查图框、图表注、表格宽度与横线、前后栏的文字。匹配成功后只移动已有的连续分节，保留组内顺序。可在 `conversion_input.native_layout.steps.wrap` 查到匹配页和移动边界。检查编辑效果时，用副本插入正文并实际导出，分别记录插入点前后的段落位置和对象数量。
+
 正式验收应同时对照同一份 DOCX 的 WPS 导出、`acceptance-report.json` 的页面差异和 `metrics.json` 的语义对象统计。页数相等或图表数量相等都不能单独证明原稿级还原。

@@ -95,6 +95,15 @@ suppresses the section. `CCSXML` alone supplies no visible text.
 `to-latex` preserves edits as a heading and formatted prose. It does not
 reconstruct classification IDs, weights or `\ccsdesc` commands.
 
+### ACM sigconf citation labels
+
+With `ACM-Reference-Format` and a single formatted BibTeX `.bbl`, the default
+`sigconf` path uses bracketed numbers in bibliography order. Author/year
+metadata in natbib entries is retained for named citations. A citation-mode
+override, a custom label, a separate bibliography scope or a CSL request
+leaves style selection to the existing resolver. Multi-key citations can
+still differ from natbib's sorting and range compression.
+
 ## Experimental fixed-page modes
 
 Fidelity mode compiles the .tex source, extracts PDF page and character
