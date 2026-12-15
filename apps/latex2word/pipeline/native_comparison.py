@@ -1,0 +1,297 @@
+"""Fast diagnostics for comparing native exports against one fixed PDF.
+
+Reference phrases are chosen before examining the export. Check text loss,
+anchor coverage and same_page_coverage (both divide by reference anchors)
+before comparing distances or font errors, which require unique matches.
+The formal visual, searchable-text and DOCX checks remain in verify_pdf_replica.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import closing
+from ctypes import c_double
+from dataclasses import dataclass
+from functools import lru_cache
+from itertools import zip_longest
+from math import ceil, hypot, isfinite
+from pathlib import Path
+import re
+from statistics import fmean, median
+from threading import Lock
+import unicodedata
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdf
+
+
+# Same paper tolerance as verify_pdf_replica. No verdict is issued here.
+_SIZE_TOLERANCE_PT = 0.05
+_PDF_LOCK = Lock()  # Serialize PDFium calls even when comparing candidates in threads.
+_CJK = r'\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af'
+_WORD = re.compile(fr'[{_CJK}]|[^\W_{_CJK}]+')
+_IDEOGRAPH = re.compile(fr'[{_CJK}]')
+
+
+@dataclass(frozen=True, slots=True)
+class _Word:
+    text: str
+    page: int
+    x: float
+    y: float
+    size: float
+
+    def point(self):
+        return dict(page=self.page, x_pt=round(self.x, 4), y_pt=round(self.y, 4),
+                    font_pt=round(self.size, 4))
+
+
+@dataclass
+class _Page:
+    size: tuple[float, float]
+    paper: tuple[float, float]
+    offset: float
+    chars: Counter
+    words: list[_Word]
+
+
+def _text(handle, count, bounds):
+    """Preserve the PDFium character index through Unicode and ligature expansion."""
+    left, bottom, right, top = bounds
+    box = pdf.FS_RECTF()
+    letters, indices = [], []
+    for i in range(count):
+        code = pdf.FPDFText_GetUnicode(handle, i)
+        if code == 0xad or (code == 2 and pdf.FPDFText_IsHyphen(handle, i) == 1):
+            continue  # discretionary line break inside a word
+        if 0xd800 <= code <= 0xdbff and i + 1 < count:
+            low = pdf.FPDFText_GetUnicode(handle, i + 1)
+            if 0xdc00 <= low <= 0xdfff:
+                code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00
+        elif 0xdc00 <= code <= 0xdfff:
+            continue
+        char = chr(code) if code <= 0x10ffff else ' '
+        if not char.isprintable() or char.isspace() or char == '\ufffd':
+            char = ' '
+        else:
+            obj = pdf.FPDFText_GetTextObject(handle, i)
+            if (not obj or pdf.FPDFText_HasUnicodeMapError(handle, i)
+                    or pdf.FPDFTextObj_GetTextRenderMode(obj) in
+                    (pdf.FPDF_TEXTRENDERMODE_INVISIBLE, pdf.FPDF_TEXTRENDERMODE_CLIP)
+                    or not pdf.FPDFText_GetLooseCharBox(handle, i, box)
+                    or box.right <= left or box.left >= right or box.top <= bottom or box.bottom >= top):
+                char = ' '
+        char = unicodedata.normalize('NFKC', char)
+        letters.append(char)
+        indices.extend([i] * len(char))
+    return ''.join(letters), indices
+
+
+def _page(page, number, offset):
+    bounds = page.get_bbox()
+    left, bottom, right, top = bounds
+    rotation = page.get_rotation() // 90
+    x0, y0, x1, y1 = page.get_mediabox()
+    paper = (x1 - x0, y1 - y0)
+    if rotation % 2:
+        paper = paper[::-1]
+    size = page.get_size()
+    if not all(isfinite(v) and v > 0 for v in size + paper):
+        raise ValueError(f'Invalid PDF dimensions on page {number}')
+    x, y, matrix = c_double(), c_double(), pdf.FS_MATRIX()
+    words = []
+    with closing(page.get_textpage()) as tp:
+        handle = tp.raw
+        text, indices = _text(handle, tp.count_chars(), bounds)
+        for token in _WORD.finditer(text):
+            i = indices[token.start()]
+            if not (pdf.FPDFText_GetCharOrigin(handle, i, x, y)
+                    and pdf.FPDFText_GetMatrix(handle, i, matrix)):
+                continue
+            # WPS often uses Tf ~200 with a 0.05 transform. Project the em
+            # perpendicular to the baseline so italic shear adds no height.
+            width = hypot(matrix.a, matrix.b)
+            if not width:
+                continue
+            height = abs(matrix.a * matrix.d - matrix.b * matrix.c) / width
+            font = pdf.FPDFText_GetFontSize(handle, i) * height
+            if font <= 0 or not all(map(isfinite, (font, x.value, y.value))):
+                continue
+            # Baseline origin in displayed points from the crop's top left.
+            u, v = x.value, y.value
+            px, py = ((u - left, top - v), (v - bottom, u - left),
+                      (right - u, v - bottom), (top - v, right - u))[rotation]
+            words.append(_Word(token[0].casefold(), number, px, py, font))
+    chars = Counter(c for c in text if not c.isspace())
+    return _Page(size, paper, offset, chars, words)
+
+
+def _read(source):
+    pages, offset = [], 0.0
+    with _PDF_LOCK, pdfium.PdfDocument(source) as doc:
+        for number, page in enumerate(doc, 1):
+            with closing(page):
+                item = _page(page, number, offset)
+                pages.append(item)
+                offset += item.size[1]
+    return pages
+
+
+def _index(pages):
+    """Index all windows, even overlapping ones and those rewrapped onto another page."""
+    words = [word for page in pages for word in page.words]
+    index = {}
+    for start, word in enumerate(words):
+        cjk = _IDEOGRAPH.fullmatch(word.text)
+        length = 6 if cjk else 3
+        span = words[start:start + length]
+        if len(span) != length or span[-1].page - word.page > 1:
+            continue
+        key = tuple(w.text for w in span)
+        if not cjk and (sum(map(len, key)) < 10 or sum(any(map(str.isalpha, t)) for t in key) < 2):
+            continue
+        # A duplicate anywhere, including the same page, destroys uniqueness.
+        index[key] = None if key in index else span
+    return index
+
+
+def _one_line(span):
+    """Do not manufacture reference phrases from adjacent columns or page numbers."""
+    return all(a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
+               and 0 <= b.x - a.x <= (len(a.text) + 2) * a.size
+               for a, b in zip(span, span[1:]))
+
+
+@lru_cache(maxsize=1)
+def _reference(data: bytes):
+    # Cache by content, so overwriting a reference in place cannot reuse old anchors.
+    pages = _read(data)
+    anchors = [[] for _ in pages]
+    candidates = {k: s for k, s in _index(pages).items() if s and _one_line(s)}
+    # Changing folios can make otherwise repeated running heads appear unique.
+    # Only collapse digits for this exclusion, never to manufacture matches.
+    marginal = {}
+    for key, span in candidates.items():
+        word = span[0]
+        y = word.y / pages[word.page - 1].size[1]
+        if (y < 0.1 or y > 0.9) and any(t.isdecimal() for t in key):
+            marginal[key] = tuple('#' if t.isdecimal() else t for t in key)
+    repeats = Counter(marginal.values())
+    for key, span in candidates.items():
+        if key not in marginal or repeats[marginal[key]] == 1:
+            anchors[span[0].page - 1].append((key, span))
+    return pages, anchors
+
+
+def _distance(a, b, ref, out):
+    # Lay pages end to end using their actual heights. Separately retain the
+    # ordinal page delta: crossing a page break may cost very little distance.
+    dy = out[b.page - 1].offset + b.y - (ref[a.page - 1].offset + a.y)
+    return hypot(b.x - a.x, dy)
+
+
+def _sample(key, span, index, ref, out):
+    a = span[0]
+    sample = {'phrase': ' '.join(key), 'reference': a.point()}
+    target = index.get(key)
+    if not target:
+        sample['status'] = 'ambiguous' if key in index else 'missing'
+        return sample
+    b = target[0]
+    distances = [_distance(x, y, ref, out) for x, y in zip(span, target)]
+    sizes = [y.size - x.size for x, y in zip(span, target)]
+    sample.update(status='matched', exported=b.point(), exported_end_page=target[-1].page,
+                  page_delta=b.page - a.page, distance_pt=round(distances[0], 4),
+                  mean_word_distance_pt=_mean(distances),
+                  local_distance_pt=round(hypot(b.x - a.x, b.y - a.y), 4),
+                  font_mae_pt=_mean([abs(value) for value in sizes]), font_bias_pt=_mean(sizes))
+    return sample
+
+
+def _ratio(count, total):
+    return count / total if total else None
+
+
+def _mean(values):
+    return round(fmean(values), 4) if values else None
+
+
+def _stats(samples):
+    hits = [s for s in samples if s['status'] == 'matched']
+    same = [s for s in hits if s['page_delta'] == 0
+            and s['exported_end_page'] == s['reference']['page']]
+    distances = sorted(s['distance_pt'] for s in hits)
+    return {
+        'reference': len(samples), 'matched': len(hits),
+        'missing': sum(s['status'] == 'missing' for s in samples),
+        'ambiguous': sum(s['status'] == 'ambiguous' for s in samples),
+        'coverage': _ratio(len(hits), len(samples)),
+        'same_page': len(same), 'same_page_rate': _ratio(len(same), len(hits)),
+        'same_page_coverage': _ratio(len(same), len(samples)),
+        'split': sum(s['exported']['page'] != s['exported_end_page'] for s in hits),
+        'mean_abs_page_delta': _mean([abs(s['page_delta']) for s in hits]),
+        'mean_distance_pt': _mean(distances),
+        'mean_word_distance_pt': _mean([s['mean_word_distance_pt'] for s in hits]),
+        'median_distance_pt': round(median(distances), 4) if hits else None,
+        'p90_distance_pt': distances[ceil(0.9 * len(hits)) - 1] if hits else None,
+        'mean_same_page_distance_pt': _mean([s['local_distance_pt'] for s in same]),
+        'font_mae_pt': _mean([s['font_mae_pt'] for s in hits]),
+        'font_bias_pt': _mean([s['font_bias_pt'] for s in hits]),
+    }
+
+
+def _coverage(ref, out):
+    expected, actual = ref.total(), out.total()
+    common = (ref & out).total()
+    return {'reference_characters': expected, 'exported_characters': actual,
+            'missing_characters': expected - common, 'extra_characters': actual - common,
+            'coverage': _ratio(common, expected), 'precision': _ratio(common, actual)}
+
+
+def compare(reference: Path, exported: Path) -> dict:
+    """Compare already-rendered PDFs, returning only JSON data, never an acceptance flag.
+
+    Pages are 1-based. Size deltas include both paper and visible bounds.
+    Text counts compare case-sensitive NFKC character bags by ordinal page
+    and globally. Distances follow the first word of each unique casefolded
+    phrase. Word distances and font errors average all words within a phrase.
+    Same-page requires the whole phrase to stay put. Edges are the first/last
+    eligible reference phrases in extraction order, even when lost. Null means
+    no evidence or an empty denominator, not zero error.
+    """
+    ref, anchors = _reference(reference.read_bytes())
+    out = _read(exported)
+    index = _index(out)
+    pages, samples, edges, deltas, mismatches = [], [], [], [], []
+    ref_chars, out_chars = Counter(), Counter()
+    for number, (a, b) in enumerate(zip_longest(ref, out), 1):
+        if a and b:
+            delta = max(abs(x - y) for x, y in zip(a.size + a.paper, b.size + b.paper))
+            deltas.append(delta)
+            if delta > _SIZE_TOLERANCE_PT:
+                mismatches.append(number)
+        ca, cb = a.chars if a else Counter(), b.chars if b else Counter()
+        ref_chars.update(ca)
+        out_chars.update(cb)
+        page_samples = [_sample(key, span, index, ref, out) for key, span in
+                        (anchors[number - 1] if a else [])]
+        samples.extend(page_samples)
+        edges.extend(page_samples[:1])
+        if len(page_samples) > 1:
+            edges.append(page_samples[-1])
+        pages.append({
+            'page': number, 'reference_size_pt': list(a.size) if a else None,
+            'exported_size_pt': list(b.size) if b else None,
+            'reference_paper_pt': list(a.paper) if a else None,
+            'exported_paper_pt': list(b.paper) if b else None,
+            'text': _coverage(ca, cb), 'anchors': _stats(page_samples),
+            'first': page_samples[0] if page_samples else None,
+            'last': page_samples[-1] if page_samples else None,
+            'samples': page_samples,
+        })
+    return {
+        'reference_pages': len(ref), 'exported_pages': len(out), 'page_delta': len(out) - len(ref),
+        'size_tolerance_pt': _SIZE_TOLERANCE_PT, 'size_mismatch_pages': mismatches,
+        'max_size_delta_pt': max(deltas, default=None),
+        'text': _coverage(ref_chars, out_chars), 'anchors': _stats(samples),
+        'edges': _stats(edges), 'pages': pages,
+    }
