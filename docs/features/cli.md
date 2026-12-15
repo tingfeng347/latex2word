@@ -82,6 +82,19 @@ Everything the Python 1.1.0 core install converts, including:
 Unknown constructs never abort a conversion; they degrade and are logged in
 the report.
 
+### ACM sigconf classification terms
+
+In this fork, `acmart` with `sigconf` or `format=sigconf` renders explicit
+`\ccsdesc[weight]{Category~Term}` declarations at the first `\maketitle`.
+An unnumbered **CCS Concepts** heading and an editable Word paragraph follow
+the abstract and precede the keywords. Categories appear in first-seen order.
+Repeated terms stay visible, with bold type for weights of 500 or more,
+italics for 300–499 and regular type by default. `\settopmatter{printccs=false}`
+suppresses the section. `CCSXML` alone supplies no visible text.
+
+`to-latex` preserves edits as a heading and formatted prose. It does not
+reconstruct classification IDs, weights or `\ccsdesc` commands.
+
 ## Experimental fixed-page modes
 
 Fidelity mode compiles the .tex source, extracts PDF page and character
