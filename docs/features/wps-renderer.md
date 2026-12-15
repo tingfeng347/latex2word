@@ -141,3 +141,18 @@ uv run --locked python "$app/native_reflow.py" compare \
 `prepare` 在可定位的正文段尾追加一个文本运行，拒绝覆盖已有文件。`compare` 核对两个 DOCX 解包后各部件是否只有预期编辑，再检查导出 PDF 中的插入标记、前后两段的规范化文字、上游位置和下游移动。下游需移到后页、同页下移至少 12 磅，或在有对应分节几何证据的情况下移到右栏。总页数可以不变。证据不足时 `compare` 返回 1，详细原因保存在 JSON 中。
 
 这项局部检查适用于从左到右的正文。它允许跨页时夹入页眉、页脚等文字，不能证明整篇文档、每个公式或所有图表在任意编辑后都能正确重排。命令不会自行认证渲染器，仍需核对两份 WPS 导出回执。
+
+### 核对重排测试中的 LaTeX 回写
+
+使用同一版本的转换器分别回写两份 DOCX。`original.tex` 是未编辑 DOCX 的回写结果，需与项目的原始源文件分开存放。
+
+```sh
+converter=target/release/tex2word
+"$converter" to-latex "$src/converted.docx" -o "$probe/original.tex"
+"$converter" to-latex "$probe/edited.docx" -o "$probe/edited.tex"
+uv run --locked python "$app/native_reflow.py" readback \
+  "$src/converted.docx" "$probe/edited.docx" "$probe/original.tex" "$probe/edited.tex" \
+  > "$probe/readback.json"
+```
+
+`readback` 先验证两个 DOCX 之间只有 `prepare` 产生的改动，再检查回写结果。完整新增文本和每个标记都应恰好出现一次，移除新增文本后，两份 TeX 文件必须逐字节一致。检查失败返回 1。这个检查可以发现命令成功却遗漏编辑的情况。它不判断新增文字在 LaTeX 中的位置，也不证明任意修改或源代码格式都能还原。

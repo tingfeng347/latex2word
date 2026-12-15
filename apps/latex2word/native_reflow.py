@@ -4,7 +4,12 @@
     # Export both documents with the same application and settings.
     python native_reflow.py compare original.docx edited.docx original.pdf edited.pdf
 
-Both commands print JSON. Compare returns 1 for insufficient evidence. It
+    # Run to-latex on both DOCX files first.
+    python native_reflow.py readback original.docx edited.docx original.tex edited.tex
+
+All commands print JSON. Readback checks that the exact insertion survived
+in the two LaTeX exports without any other changes. It does not check the
+insertion location. Compare returns 1 for insufficient evidence. It
 requires a stable upstream phrase and movement to a later page, down the
 page or right into another column. This local check assumes left-to-right
 prose and matching export settings. It cannot authenticate the renderer.
@@ -148,6 +153,10 @@ def _passage(p):
     return '\0'.join(''.join(pdf._WORD.findall(part)) for part in text.split('\0'))
 
 
+def _insertion_text(markers):
+    return ' ' + f' {SENTENCE} '.join(markers) + '.'
+
+
 def _plan(source):
     data = Path(source).read_bytes()
     digest = sha256(data).hexdigest()
@@ -156,7 +165,7 @@ def _plan(source):
     (index, paragraph, control), (later, next_paragraph, downstream) = _sites(root)
     passages = (_passage(paragraph), _passage(next_paragraph))
     markers = [f'flow{digest[:8]}{i:02}' for i in range(25)]
-    text = ' ' + f' {SENTENCE} '.join(markers) + '.'
+    text = _insertion_text(markers)
     before = _objects(root)
     node = etree.SubElement(etree.SubElement(paragraph, W + 'r'), W + 't')
     node.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
@@ -376,21 +385,46 @@ def compare(source, edited, original_pdf, edited_pdf):
     return report
 
 
+def readback(source, edited, original_tex, edited_tex):
+    """Check the deterministic reflow edit separately from visual pagination."""
+    parts, report, _, _ = _plan(source)
+    _verify(parts, report, Path(edited).read_bytes(), edited)
+    before, after = Path(original_tex).read_bytes(), Path(edited_tex).read_bytes()
+    markers = [marker.encode() for marker in report['markers']]
+    expected = _insertion_text(report['markers']).encode()
+    count = after.count(expected)
+    checks = dict(
+        clean_baseline=bool(before.strip()) and all(m not in before for m in markers),
+        unique_markers=all(after.count(m) == 1 for m in markers),
+        exact_insertion=count == 1,
+        remainder_unchanged=count == 1 and after.replace(expected, b'', 1) == before,
+    )
+    report.update(original_tex_sha256=sha256(before).hexdigest(),
+                  edited_tex_sha256=sha256(after).hexdigest(),
+                  checks=checks, passed=all(checks.values()))
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('prepare', 'compare'):
+    for name in ('prepare', 'compare', 'readback'):
         command = commands.add_parser(name)
         command.add_argument('source')
         command.add_argument('edited')
         if name == 'compare':
             command.add_argument('original_pdf')
             command.add_argument('edited_pdf')
+        elif name == 'readback':
+            command.add_argument('original_tex')
+            command.add_argument('edited_tex')
     args = parser.parse_args(argv)
     try:
         if args.command == 'prepare':
             result = prepare(args.source, args.edited)
+        elif args.command == 'readback':
+            result = readback(args.source, args.edited, args.original_tex, args.edited_tex)
         else:
             result = compare(args.source, args.edited, args.original_pdf, args.edited_pdf)
     except (ValueError, OSError, BadZipFile, etree.XMLSyntaxError, PdfiumError) as error:

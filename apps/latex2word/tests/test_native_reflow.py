@@ -86,6 +86,38 @@ class EditTests(unittest.TestCase):
                             self.assertEqual(a.read(name), b.read(name))
                 self.edited.unlink()
 
+    def test_readback_requires_exactly_the_inserted_run_and_an_unchanged_remainder(self):
+        docx(self.source, paragraph(CONTROL) + paragraph(LATER))
+        reflow.prepare(self.source, self.edited)
+        inserted = body_of(self.edited)[0][-1][0].text.encode()
+        before = self.source.with_suffix('.tex')
+        after = self.edited.with_suffix('.tex')
+        original = CONTROL.encode() + b'\n\n' + LATER.encode()
+        changed = original.replace(b'\n', inserted + b'\n', 1)
+        for src, dst, expected in (
+            (original, changed, True),
+            (original, original, False),
+            (original, changed.replace(b'river', b'hill', 1), False),
+            (original, changed + inserted, False),
+            (original, changed + inserted.split()[0], False),
+            (original, changed + b'!', False),
+            (b'', inserted, False),
+        ):
+            with self.subTest(size=len(dst)):
+                before.write_bytes(src)
+                after.write_bytes(dst)
+                with redirect_stdout(StringIO()) as out:
+                    status = reflow.main(['readback', *map(str, [self.source, self.edited, before, after])])
+                report = json.loads(out.getvalue())
+                self.assertEqual(status, 0 if expected else 1)
+                self.assertEqual(report['passed'], expected)
+                self.assertEqual(report['edited_tex_sha256'], sha256(dst).hexdigest())
+
+    def test_readback_validates_the_docx_copy(self):
+        docx(self.source, paragraph(CONTROL) + paragraph(LATER))
+        with self.assertRaisesRegex(ValueError, 'expected single-run insertion'):
+            reflow.readback(self.source, self.source, 'unused.tex', 'unused.tex')
+
     def test_edited_package_does_not_use_the_current_zip_clock(self):
         docx(self.source, paragraph(CONTROL) + paragraph(LATER))
         reflow.prepare(self.source, self.edited)
