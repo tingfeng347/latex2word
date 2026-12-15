@@ -646,8 +646,12 @@ def apply(document, styles, pages):
     if len(paragraphs) < 3:
         return {**report, 'reason': 'insufficient_plain_prose'}
     try:
-        all_matches = _match(pages, paragraphs | inline)
-        matches = {i: lines for i, lines in all_matches.items() if i in paragraphs}
+        # Math text is not part of a prose anchor. A duplicate introduced by
+        # erasing a formula may veto its own match, never a plain paragraph.
+        if inline:
+            pages = tuple(pages)
+            mixed = _match(pages, paragraphs | inline)
+        matches = _match(pages, paragraphs)
     except Exception as error:  # pdfplumber resolves page resources lazily
         return {**report, 'reason': 'pdf_unavailable', 'error': type(error).__name__}
     accepted = _measure(matches, paragraphs, report)
@@ -671,7 +675,7 @@ def apply(document, styles, pages):
                         and not _value(styles, rp + W + 'rFonts', 'hint'))
         profiles = _profiles(accepted, paragraphs, family, report, check_breaks=check_breaks)
         if check_breaks and half == str(report['half_points']) and inline:
-            _inline_prose(inline, {i: lines for i, lines in all_matches.items() if i in inline}, report)
+            _inline_prose(inline, {i: lines for i, lines in mixed.items() if i in inline}, report)
     before = _value(styles, pp + W + 'spacing', 'before')
     after = _value(styles, pp + W + 'spacing', 'after')
     changes = _indent_updates(indents, paragraphs, report) if styles.find(pp + W + 'ind') is None else {}

@@ -259,6 +259,14 @@ class NativeBodyTests(unittest.TestCase):
                          self.ps[2][1].find(f'{W}rPr/{W}w').get(W + 'val'))
         self.check_unchanged(pages)
 
+    def test_omitted_equation_text_cannot_disqualify_plain_prose(self):
+        self.add_inline(7)
+        self.ps[7][1][0].text = self.ps[0][1][0].text
+        frozen = etree.tostring(self.ps[7])
+        report = apply(self.document, self.styles, self.pages(range(7)))
+        self.assertEqual(report['paired_paragraphs'], 7)
+        self.assertEqual(frozen, etree.tostring(self.ps[7]))
+
     def test_inline_math_cannot_establish_its_own_profile(self):
         for i in range(5):
             self.add_inline(i)
