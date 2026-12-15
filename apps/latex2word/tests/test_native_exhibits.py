@@ -106,6 +106,24 @@ GRID_PDF = (''.join(f'50 {y} m 350 {y} l S\n' for y in (550, 530, 430))
             + frame(225, 440) + frame(75, 440) + line('Table 2: ' + TITLE))
 
 
+def ruled_grid():
+    """Writer's booktabs layout with the shared edge on the upper cell only."""
+    doc = document(GRID)
+    grid = next(doc.iter(W + 'tbl'))
+    props = ET.Element(W + 'tblPr')
+    grid.insert(0, props)
+    borders = ET.SubElement(props, W + 'tblBorders')
+    for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        ET.SubElement(borders, W + edge, {W + 'val': 'nil'})
+    for i, row in enumerate(grid.findall(W + 'tr')):
+        for props in row.iter(W + 'tcPr'):
+            edges = ET.SubElement(props, W + 'tcBorders')
+            for side, size in ([('top', 8), ('bottom', 6)] if i == 0 else [('bottom', 4)]):
+                ET.SubElement(edges, W + side, {W + 'val': 'single', W + 'sz': str(size),
+                                               W + 'space': '0', W + 'color': 'auto'})
+    return doc
+
+
 def listing():
     cells, pdf = [], ''
     for i, x in enumerate((50, 204)):
@@ -227,6 +245,36 @@ class NativeExhibits(unittest.TestCase):
         cap = grid.getnext()
         self.assertIsNotNone(cap.find(f'{W}pPr/{W}keepLines'))
         self.assertIsNone(cap.find(f'{W}pPr/{W}keepNext'))
+
+    def test_grid_minima_exclude_half_of_each_bounding_rule(self):
+        doc = ruled_grid()
+        borders = [ET.tostring(n) for n in doc.iter(W + 'tcBorders')]
+        item = self.run_apply(doc, GRID_PDF)['items'][0]
+        # PDF centre distances are 20 and 100 pt. WPS adds half of each
+        # adjacent single border (1, .75, .5 pt) to the native minimum.
+        self.assertEqual(item['row_heights_pt'], [20, 100])
+        self.assertEqual([(h.get(W + 'val'), h.get(W + 'hRule')) for h in doc.iter(W + 'trHeight')],
+                         [('382', 'atLeast'), ('1988', 'atLeast')])
+        self.assertEqual(item['row_minima_twips'], [382, 1988])
+        self.assertEqual([ET.tostring(n) for n in doc.iter(W + 'tcBorders')], borders)
+
+    def test_uncertain_grid_borders_keep_full_minima_for_the_whole_grid(self):
+        for path, key, value in [('tcBorders/bottom', 'sz', '6'), ('tcBorders/bottom', 'val', 'double'),
+                                 ('tcBorders/top', 'space', '1'), ('tcBorders/top', 'sz', 'bad'),
+                                 ('tblBorders/insideH', 'val', 'single')]:
+            with self.subTest(path=path, key=key, value=value):
+                doc = ruled_grid()
+                edges = doc.findall('.//' + '/'.join(W + part for part in path.split('/')))
+                edges[-1].set(W + key, value)
+                self.run_apply(doc, GRID_PDF)
+                self.assertEqual([h.get(W + 'val') for h in doc.iter(W + 'trHeight')], ['400', '2000'])
+
+    def test_ruled_grid_does_not_replace_an_explicit_full_height(self):
+        doc = ruled_grid()
+        props = ET.Element(W + 'trPr')
+        next(doc.iter(W + 'tr')).insert(0, props)
+        ET.SubElement(props, W + 'trHeight', {W + 'val': '400', W + 'hRule': 'atLeast'})
+        self.run_apply(doc, GRID_PDF, status='skipped')
 
     def test_grid_failure_is_atomic_and_data_tables_unchanged(self):
         for xml, pdf in ((GRID, GRID_PDF.replace(frame(225, 440), '')),
