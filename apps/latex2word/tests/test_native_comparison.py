@@ -1,11 +1,14 @@
 """End-to-end controls for the diagnostics. No renderer or corpus is needed."""
 import json
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
 from pipeline.native_comparison import compare
 
@@ -19,7 +22,48 @@ def line(text, x=40, y=700, size=10, mode=0):
     return f'BT /F1 {size} Tf {mode} Tr {x} {y} Td ({text}) Tj ET'
 
 
-def document(path, *pages, sizes=None, crop=None, rotation=0, unicode_map=None):
+def embedded_font(writer, full_name, family, *, different='', wider=''):
+    """Synthetic ASCII faces, with independently variable outlines and widths."""
+    cmap = {i: f'g{i}' for i in range(32, 127)}
+    glyphs, metrics = {}, {}
+    for i, name in [(0, '.notdef'), *cmap.items()]:
+        pen = TTGlyphPen(None)
+        if i > 32:
+            pen.moveTo((0, 0))
+            pen.lineTo((100 + i, 650 if chr(i) in different else 700))
+            pen.lineTo((400, 0))
+            pen.closePath()
+        glyphs[name] = pen.glyph()
+        metrics[name] = (550 if chr(i) in wider else 500, 0)
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(list(glyphs))
+    builder.setupCharacterMap(cmap)
+    builder.setupGlyf(glyphs)
+    builder.setupHorizontalMetrics(metrics)
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable(dict(familyName=family, styleName='Regular', psName=full_name.split('+')[-1]))
+    builder.setupOS2()
+    builder.setupPost()
+    binary = BytesIO()
+    builder.save(binary)
+    program = DecodedStreamObject()
+    program.set_data(binary.getvalue())
+    base = NameObject('/' + full_name)
+    descriptor = DictionaryObject({NameObject('/Type'): NameObject('/FontDescriptor'),
+                                   NameObject('/FontName'): base, NameObject('/Flags'): NumberObject(32),
+                                   NameObject('/FontFile2'): writer._add_object(program)})
+    return DictionaryObject({NameObject('/Type'): NameObject('/Font'),
+                             NameObject('/Subtype'): NameObject('/TrueType'),
+                             NameObject('/BaseFont'): base,
+                             NameObject('/FirstChar'): NumberObject(32),
+                             NameObject('/LastChar'): NumberObject(126),
+                             NameObject('/Widths'): ArrayObject(NumberObject(metrics[g][0])
+                                                                 for g in cmap.values()),
+                             NameObject('/Encoding'): NameObject('/WinAnsiEncoding'),
+                             NameObject('/FontDescriptor'): writer._add_object(descriptor)})
+
+
+def document(path, *pages, sizes=None, crop=None, rotation=0, unicode_map=None, faces=()):
     writer = PdfWriter()
 
     def stream(content):
@@ -37,6 +81,8 @@ def document(path, *pages, sizes=None, crop=None, rotation=0, unicode_map=None):
             f'begincmap\n1 begincodespacerange\n<00> <ff>\nendcodespacerange\n'
             f'{len(unicode_map)} beginbfchar\n{pairs}\nendbfchar\nendcmap')
     fonts = DictionaryObject({NameObject('/F1'): writer._add_object(font)})
+    for n, face in enumerate(faces, 1):
+        fonts[NameObject(f'/F{n}')] = writer._add_object(embedded_font(writer, **face))
     for i, body in enumerate(pages):
         width, height = sizes[i] if sizes else (600, 800)
         page = writer.add_blank_page(width=width, height=height)
@@ -97,6 +143,81 @@ class NativeComparisonTests(unittest.TestCase):
         self.assertEqual(result['anchors']['matched'], 1)
         self.assertEqual(result['anchors']['font_mae_pt'], 1)
 
+    def test_unembedded_pdf_fallback_cannot_prove_the_face(self):
+        document(self.ref, line(FIRST))
+        faces = compare(self.ref, self.ref)['font_faces']
+        self.assertEqual(faces['paired_characters'], len(FIRST.replace(' ', '')))
+        self.assertEqual(faces['unknown'], faces['paired_characters'])
+        self.assertEqual(faces['family']['unknown'], faces['paired_characters'])
+        self.assertEqual(faces['exact_name'], 0)
+        self.assertFalse(faces['pairs'][0]['reference']['embedded'])
+
+    def test_overlapping_phrase_occurrences_do_not_reweight_embedded_names(self):
+        sentence = FIRST + ' continue every month'
+        document(self.ref, line(sentence), faces=[dict(full_name='ABCDEF+Study-Regular', family='Study')])
+        document(self.out, line(sentence), faces=[dict(full_name='UVWXYZ+Study-Regular', family='Study')])
+        result = compare(self.ref, self.out)
+        self.assertEqual(result['anchors']['matched'], 4)
+        faces = result['font_faces']
+        length = len(sentence.replace(' ', ''))
+        self.assertEqual(faces['reference_characters'], length)
+        self.assertEqual(faces['paired_characters'], length)
+        self.assertEqual(faces['exact_name'], length)
+        self.assertEqual(faces['same_design'], 0)
+        self.assertEqual(faces['family'], {'same': length, 'different': 0, 'unknown': 0})
+        pair, = faces['pairs']
+        self.assertEqual(pair['reference']['name'], 'Study-Regular')
+        self.assertEqual(pair['exported']['family'], 'Study')
+        self.assertEqual(json.loads(json.dumps(result, allow_nan=False)), result)
+
+    def test_single_in_word_face_change_is_visible_at_zero_size_error(self):
+        regular = dict(full_name='Study-Regular', family='Study')
+        document(self.ref, line(FIRST), faces=[regular])
+        for family in ('Study', 'Elsewhere'):
+            other = dict(full_name=family + '-Bold', family=family)
+            document(self.out, 'BT /F1 10 Tf 40 700 Td (River level measure) Tj '
+                     '/F2 10 Tf (m) Tj /F1 10 Tf (ents) Tj ET', faces=[regular, other])
+            result = compare(self.ref, self.out)
+            self.assertEqual(result['anchors']['font_mae_pt'], 0)
+            faces = result['font_faces']
+            self.assertEqual(faces['substitute'], 1)
+            self.assertEqual(faces['exact_name'], len(FIRST.replace(' ', '')) - 1)
+            self.assertEqual(faces['family']['different'], int(family != 'Study'))
+            self.assertEqual(faces['pairs'][1]['exported']['full_name'], other['full_name'])
+
+    def test_different_name_requires_live_glyph_and_advance_evidence(self):
+        text = 'level measurements 2001'
+        src = dict(full_name='CMR10', family='Computer Modern')
+        dst = dict(full_name='CMUSerif-Roman', family='CMU Serif', different='e', wider='s')
+        document(self.ref, line(text), faces=[src])
+        document(self.out, line(text), faces=[dst])
+        result = compare(self.ref, self.out)
+        faces = result['font_faces']
+        changed = text.count('e') + text.count('s')
+        self.assertEqual(faces['pairs'][0]['different_outlines'], 'es')
+        self.assertEqual(faces['same_design'], len('levelmeasurements') - changed)
+        self.assertEqual(faces['substitute'], changed)
+        self.assertEqual(faces['unknown'], 4)  # digits outside the outline probe
+        self.assertEqual(faces['exact_name'], 0)
+        self.assertEqual(faces['exact_or_design_rate'], faces['same_design'] / faces['paired_characters'])
+        self.assertEqual(json.loads(json.dumps(result, allow_nan=False)), result)
+        for name in ('CMR9', 'CMTI10', 'CMMI10'):
+            document(self.ref, line(text), faces=[dict(src, full_name=name)])
+            faces = compare(self.ref, self.out)['font_faces']
+            self.assertEqual(faces['same_design'], 0)
+            self.assertEqual(faces['substitute'], faces['paired_characters'])
+
+    def test_inconsistent_overlaps_never_reuse_a_word_in_either_direction(self):
+        document(self.ref, line('Alpha bravo charlie delta'))
+        document(self.out, line('Alpha bravo charlie'), line('bravo charlie delta'))
+        for a, b, count in ((self.ref, self.out, 1), (self.out, self.ref, 2)):
+            result = compare(a, b)
+            self.assertEqual(result['anchors']['matched'], 2)
+            faces = result['font_faces']
+            self.assertEqual(faces['paired_characters'], len('Alphadelta'))
+            self.assertEqual(faces['conflicting_characters'], count * len('bravocharlie'))
+            self.assertEqual(faces['conflicting_characters'], faces['unpaired_characters'])
+
     def test_italic_shear_does_not_increase_font_size(self):
         document(self.ref, line(FIRST))
         document(self.out, f'BT /F1 10 Tf 1 0 0.32 1 40 700 Tm ({FIRST}) Tj ET')
@@ -146,13 +267,18 @@ class NativeComparisonTests(unittest.TestCase):
         self.assertEqual(report['pages'][0]['first']['phrase'], FIRST.lower())
 
     def test_separate_columns_cannot_form_one_reference_phrase(self):
-        document(self.ref, line('River level') + '\n' + line('measurements', x=320))
         document(self.out, line(FIRST))
-        report = compare(self.ref, self.out)
-        self.assertEqual(report['text']['coverage'], 1)
-        self.assertEqual(report['anchors']['reference'], 0)
-        self.assertIsNone(report['anchors']['same_page_rate'])
-        # Reversing the comparison shows the tail moving across columns.
+        for x in (112, 320):
+            document(self.ref, line('River level') + '\n' + line('measurements', x=x))
+            report = compare(self.ref, self.out)
+            self.assertEqual(report['text']['coverage'], 1)
+            self.assertEqual(report['anchors']['reference'], 0)
+            self.assertIsNone(report['anchors']['same_page_rate'])
+            reverse = compare(self.out, self.ref)
+            self.assertEqual(reverse['anchors']['missing_reasons'], {'column_gap': 1})
+            self.assertEqual(reverse['font_faces']['paired_characters'], 0)
+        # Actual wrapping into a second column still measures the displaced tail.
+        document(self.ref, line('River level') + '\n' + line('measurements', x=320, y=770))
         reverse = compare(self.out, self.ref)['anchors']
         self.assertEqual(reverse['mean_distance_pt'], 0)
         self.assertGreater(reverse['mean_word_distance_pt'], 70)
@@ -257,6 +383,15 @@ class NativeComparisonTests(unittest.TestCase):
         self.assertEqual(result['anchors']['matched'], 1)
         self.assertEqual(result['anchors']['mean_distance_pt'], 0)
         self.assertEqual(result['text']['missing_characters'], 3)
+        self.assertEqual(result['font_faces']['paired_characters'], len('fieldsurveyresults'))
+
+    def test_casefold_match_does_not_create_an_artificial_glyph_pair(self):
+        document(self.ref, line('Q level measurements'), unicode_map={'Q': 'ß'})
+        document(self.out, line('ss level measurements'))
+        result = compare(self.ref, self.out)
+        self.assertEqual(result['anchors']['matched'], 1)
+        self.assertEqual(result['font_faces']['paired_characters'], len('levelmeasurements'))
+        self.assertEqual(result['font_faces']['unpaired_characters'], 1)
 
     def test_cjk_uses_unique_runs_and_reference_cache_tracks_content(self):
         mapping = dict(zip('ABCDEF', '气象观测记录'))
@@ -269,6 +404,40 @@ class NativeComparisonTests(unittest.TestCase):
         result = compare(self.ref, self.out)
         self.assertEqual(result['anchors']['missing'], 1)
         self.assertEqual(result['text']['coverage'], 0)
+
+    def test_operator_order_and_page_end_symbols_survive_word_tokenization(self):
+        document(self.ref, line('River + level - measurements'))
+        document(self.out, line('River - level + measurements'))
+        result = compare(self.ref, self.out)
+        self.assertEqual(result['text']['coverage'], 1)
+        self.assertEqual(result['anchors']['missing_reasons'], {'changed_separator': 1})
+        self.assertEqual(result['pages'][0]['first']['reference_separators'], ['+', '-'])
+        self.assertEqual(result['font_faces']['paired_characters'], 0)
+        self.assertIsNone(result['font_faces']['exact_name_rate'])
+        document(self.out, line('River + level -', y=25), line('measurements'))
+        self.assertEqual(compare(self.ref, self.out)['anchors']['split'], 1)
+        document(self.out, line('River + level +', y=25), line('measurements'))
+        self.assertEqual(compare(self.ref, self.out)['anchors']['matched'], 0)
+        document(self.ref, line('++ -- ='))
+        faces = compare(self.ref, self.ref)['font_faces']
+        self.assertIsNone(faces['coverage'])
+        self.assertEqual(faces['pairs'], [])
+
+    def test_lost_and_ambiguous_phrases_stay_in_the_fixed_denominator(self):
+        document(self.ref, line(FIRST), line(LAST), line(OTHER))
+        document(self.out, line(FIRST), line(OTHER), line(OTHER), '')
+        result = compare(self.ref, self.out)
+        for a in (result['anchors'], result['edges']):
+            self.assertEqual((a['matched'], a['missing'], a['ambiguous']), (1, 1, 1))
+            self.assertEqual(a['coverage'], 1 / 3)
+            self.assertEqual(a['same_page_rate'], 1)
+            self.assertEqual(a['same_page_coverage'], 1 / 3)
+            self.assertEqual(a['font_mae_pt'], 0)
+        faces = result['font_faces']
+        self.assertEqual(faces['paired_characters'], len(FIRST.replace(' ', '')))
+        self.assertEqual(faces['unpaired_characters'], len((LAST + OTHER).replace(' ', '')))
+        self.assertEqual(result['page_delta'], 1)
+        self.assertIsNone(result['pages'][3]['reference_size_pt'])
 
 
 if __name__ == '__main__':

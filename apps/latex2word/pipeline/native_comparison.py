@@ -31,6 +31,7 @@ _CJK = r'\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af'
 _WORD = re.compile(fr'[{_CJK}]|[^\W_{_CJK}]+')
 _IDEOGRAPH = re.compile(fr'[{_CJK}]')
 _SUBSET = re.compile(r'^[A-Z]{6}\+')
+_MAX_GAP_EM = 2.0  # A wide blank on a common baseline can be a column gutter.
 # These are candidates for a live outline comparison, NOT equivalent names.
 # In particular CMR9, CMMI10 and the bold/italic cuts are different designs.
 _PROBE_FACES = {('CMR10', 'Computer Modern'), ('CMUSerif-Roman', 'CMU Serif')}
@@ -64,7 +65,7 @@ def _face(font):
     full = _font_name(pdf.FPDFFont_GetBaseFontName, font)
     family = _font_name(pdf.FPDFFont_GetFamilyName, font)
     embedded = pdf.FPDFFont_GetIsEmbedded(font)
-    return _Face(full, _SUBSET.sub('', full) or None if full else None, family,
+    return _Face(full, _SUBSET.sub('', full or '') or None, family,
                  bool(embedded) if embedded in (0, 1) else None)
 
 
@@ -155,7 +156,7 @@ class _Word:
     raw: str
     glyphs: tuple
     before: str
-    right: float
+    gap_before: float
 
     def point(self):
         return dict(page=self.page, x_pt=round(self.x, 4), y_pt=round(self.y, 4),
@@ -169,14 +170,16 @@ class _Page:
     offset: float
     chars: Counter
     words: list[_Word]
+    trailing: str
 
 
-def _text(handle, count, bounds):
+def _text(handle, count, bounds, rotation):
     """Preserve the PDFium character index through Unicode and ligature expansion."""
     left, bottom, right, top = bounds
     box = pdf.FS_RECTF()
     fonts = _PageFonts()
-    letters, indices, glyphs, ends = [], [], [], []
+    letters, indices, glyphs, gaps = [], [], [], []
+    last_end = None
     for i in range(count):
         code = pdf.FPDFText_GetUnicode(handle, i)
         if code == 0xad or (code == 2 and pdf.FPDFText_IsHyphen(handle, i) == 1):
@@ -188,6 +191,7 @@ def _text(handle, count, bounds):
         elif 0xdc00 <= code <= 0xdfff:
             continue
         char = chr(code) if code <= 0x10ffff else ' '
+        obj = None
         if not char.isprintable() or char.isspace() or char == '\ufffd':
             char = ' '
         else:
@@ -201,13 +205,23 @@ def _text(handle, count, bounds):
         char = unicodedata.normalize('NFKC', char)
         letters.append(char)
         indices.extend([i] * len(char))
-        glyph = fonts.glyph(obj, code) if char != ' ' else None
+        glyph, gap = None, 0.0
+        if char != ' ':
+            glyph = fonts.glyph(obj, code)
+            # Measure empty space between adjacent printed boxes, including
+            # punctuation. Word length is a poor proxy in a proportional face.
+            start, end = ((box.left, box.right), (box.bottom, box.top),
+                          (-box.right, -box.left), (-box.top, -box.bottom))[rotation]
+            if last_end is not None:
+                gap = start - last_end
+            last_end = end
         glyphs.extend([glyph] * len(char))
-        ends.extend([box.right] * len(char))
-    return ''.join(letters), indices, glyphs, ends
+        gaps.append(gap)
+        gaps.extend([0.0] * (len(char) - 1))
+    return ''.join(letters), indices, glyphs, gaps
 
 
-def _page(page, number, offset):
+def _page(page, number, offset, trailing):
     bounds = page.get_bbox()
     left, bottom, right, top = bounds
     rotation = page.get_rotation() // 90
@@ -222,7 +236,7 @@ def _page(page, number, offset):
     words = []
     with closing(page.get_textpage()) as tp:
         handle = tp.raw
-        text, indices, glyphs, ends = _text(handle, tp.count_chars(), bounds)
+        text, indices, glyphs, gaps = _text(handle, tp.count_chars(), bounds, rotation)
         previous = 0
         for token in _WORD.finditer(text):
             i = indices[token.start()]
@@ -242,13 +256,13 @@ def _page(page, number, offset):
             u, v = x.value, y.value
             px, py = ((u - left, top - v), (v - bottom, u - left),
                       (right - u, v - bottom), (top - v, right - u))[rotation]
-            before = ''.join(text[previous:token.start()].split())
+            before = (trailing if previous == 0 else '') + ''.join(text[previous:token.start()].split())
+            gap = max(gaps[previous:token.start() + 1])
             previous = token.end()
-            end = ends[previous - 1] - left if not rotation else px + len(token[0]) * font
             words.append(_Word(token[0].casefold(), number, px, py, font, token[0],
-                               tuple(glyphs[token.start():previous]), before, end))
+                               tuple(glyphs[token.start():previous]), before, gap))
     chars = Counter(c for c in text if not c.isspace())
-    return _Page(size, paper, offset, chars, words)
+    return _Page(size, paper, offset, chars, words, ''.join(text[previous:].split()))
 
 
 def _read(source):
@@ -256,7 +270,7 @@ def _read(source):
     with _PDF_LOCK, pdfium.PdfDocument(source) as doc:
         for number, page in enumerate(doc, 1):
             with closing(page):
-                item = _page(page, number, offset)
+                item = _page(page, number, offset, pages[-1].trailing if pages else '')
                 pages.append(item)
                 offset += item.size[1]
     return pages
@@ -280,10 +294,17 @@ def _index(pages):
     return index
 
 
+def _same_baseline(a, b):
+    return a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
+
+
+def _column_gap(a, b):
+    return b.x < a.x or b.gap_before > _MAX_GAP_EM * max(a.size, b.size)
+
+
 def _one_line(span):
     """Do not manufacture reference phrases from adjacent columns or page numbers."""
-    return all(a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
-               and a.x <= b.x <= a.right + 1.5 * max(a.size, b.size)
+    return all(_same_baseline(a, b) and not _column_gap(a, b)
                for a, b in zip(span, span[1:]))
 
 
@@ -322,10 +343,15 @@ def _sample(key, span, index, ref, out):
     if not target:
         sample['status'] = 'ambiguous' if key in index else 'missing'
         return sample
+    if any(_same_baseline(x, y) and _column_gap(x, y) for x, y in zip(target, target[1:])):
+        sample.update(status='missing', reason='column_gap')
+        return sample
     # A bag of characters cannot distinguish "a + b - c" from "a - b + c".
     # Check internal non-space separators without using them to break ties.
     if any(x.before != y.before for x, y in zip(span[1:], target[1:])):
-        sample.update(status='missing', reason='changed_separator')
+        sample.update(status='missing', reason='changed_separator',
+                      reference_separators=[x.before for x in span[1:]],
+                      exported_separators=[y.before for y in target[1:]])
         return sample
     b = target[0]
     distances = [_distance(x, y, ref, out) for x, y in zip(span, target)]
@@ -354,6 +380,8 @@ def _stats(samples):
     return {
         'reference': len(samples), 'matched': len(hits),
         'missing': sum(s['status'] == 'missing' for s in samples),
+        'missing_reasons': dict(Counter(s.get('reason', 'not_found') for s in samples
+                                        if s['status'] == 'missing')),
         'ambiguous': sum(s['status'] == 'ambiguous' for s in samples),
         'coverage': _ratio(len(hits), len(samples)),
         'same_page': len(same), 'same_page_rate': _ratio(len(same), len(hits)),
@@ -378,16 +406,45 @@ def _coverage(ref, out):
             'coverage': _ratio(common, expected), 'precision': _ratio(common, actual)}
 
 
-def _font_faces(anchors, samples, index):
-    """Count each reference position once, rejecting conflicting overlaps in either PDF."""
+def _word_pairs(anchors, samples, index):
+    """Word identity is its extracted position, even for identical printed text."""
     forward, reverse = {}, {}
-    for (_, span), sample in zip(anchors, samples, strict=True):
+    for (key, span), sample in zip(anchors, samples, strict=True):
         for word in span:
             forward.setdefault(word, set())
         if sample['status'] == 'matched':
-            for a, b in zip(span, index[tuple(w.text for w in span)], strict=True):
+            for a, b in zip(span, index[key], strict=True):
                 forward[a].add(b)
                 reverse.setdefault(b, set()).add(a)
+    return forward, reverse
+
+
+def _face_pair(src, dst):
+    # The family reported for an unembedded font may belong to a fallback.
+    family = 'unknown'
+    if src.embedded and dst.embedded and src.family and dst.family:
+        family = 'same' if src.family == dst.family else 'different'
+    return dict(reference=asdict(src), exported=asdict(dst), family_relation=family,
+                characters=0, exact_name=0, same_design=0, substitute=0, unknown=0,
+                equal_outlines=set(), different_outlines=set())
+
+
+def _glyph_relation(src, dst, p, q):
+    if not (src.name and dst.name and src.embedded and dst.embedded):
+        return 'unknown'
+    if src.name == dst.name:
+        return 'exact_name'
+    if (src.name, src.family) in _PROBE_FACES and (dst.name, dst.family) in _PROBE_FACES:
+        if not p or not q:
+            return 'unknown'
+        if p == q:
+            return 'same_design'
+    return 'substitute'
+
+
+def _font_faces(anchors, samples, index):
+    """Count each reference position once, rejecting conflicting overlaps in either PDF."""
+    forward, reverse = _word_pairs(anchors, samples, index)
 
     pairs = {}
     total = sum(len(a.raw) for a in forward)
@@ -395,7 +452,7 @@ def _font_faces(anchors, samples, index):
     for a, targets in forward.items():
         if not targets:
             continue
-        if len(targets) != 1 or len(reverse[next(iter(targets))]) != 1:
+        if len(targets) != 1 or any(len(reverse[b]) != 1 for b in targets):
             conflicts += len(a.raw)
             continue
         b, = targets
@@ -407,22 +464,15 @@ def _font_faces(anchors, samples, index):
                 continue
             key = src, dst
             if key not in pairs:
-                pairs[key] = dict(reference=asdict(src), exported=asdict(dst), characters=0,
-                                  exact_name=0, same_design=0, substitute=0, unknown=0,
-                                  equal_outlines=set(), different_outlines=set())
+                pairs[key] = _face_pair(src, dst)
             row = pairs[key]
             row['characters'] += 1
-            if not (src.name and dst.name and src.embedded and dst.embedded):
-                row['unknown'] += 1
-            elif src.name == dst.name:
-                row['exact_name'] += 1
-            elif p and q and p == q:
-                row['same_design'] += 1
+            relation = _glyph_relation(src, dst, p, q)
+            row[relation] += 1
+            if relation == 'same_design':
                 row['equal_outlines'].add(left)
-            else:
-                row['substitute'] += 1
-                if p and q:
-                    row['different_outlines'].add(left)
+            elif relation == 'substitute' and p and q:
+                row['different_outlines'].add(left)
 
     rows = sorted(pairs.values(), key=lambda row: -row['characters'])
     for row in rows:
@@ -431,9 +481,11 @@ def _font_faces(anchors, samples, index):
     paired = sum(row['characters'] for row in rows)
     counts = {name: sum(row[name] for row in rows)
               for name in ('exact_name', 'same_design', 'substitute', 'unknown')}
+    families = {kind: sum(row['characters'] for row in rows if row['family_relation'] == kind)
+                for kind in ('same', 'different', 'unknown')}
     return dict(reference_characters=total, paired_characters=paired,
                 unpaired_characters=total - paired, conflicting_characters=conflicts,
-                coverage=_ratio(paired, total), **counts,
+                coverage=_ratio(paired, total), family=families, **counts,
                 exact_name_rate=_ratio(counts['exact_name'], paired),
                 exact_or_design_rate=_ratio(counts['exact_name'] + counts['same_design'], paired),
                 pairs=rows)
@@ -445,13 +497,18 @@ def compare(reference: Path, exported: Path) -> dict:
     Pages are 1-based. Size deltas include both paper and visible bounds.
     Text counts compare case-sensitive NFKC character bags by ordinal page
     and globally. Distances follow the first word of each unique casefolded
-    phrase. Word distances and font errors average all words within a phrase.
+    phrase. Internal non-space separators must agree. A same-baseline gap
+    greater than two em breaks a phrase. missing_reasons counts these losses
+    separately from absent word sequences. Word distances and font errors
+    average all words within a phrase.
     Same-page requires the whole phrase to stay put. Edges are the first/last
     eligible reference phrases in extraction order, even when lost. Null means
     no evidence or an empty denominator, not zero error.
 
     font_faces uses deduplicated, case-sensitive NFKC word characters from
-    unique pairs. exact_name compares embedded names minus PDF subset tags.
+    unique pairs. full_name is the PDFium base name. exact_name compares
+    embedded names minus PDF subset tags. family compares embedded family
+    strings independently of style. Unembedded fonts remain unknown.
     same_design counts only differently named, individually verified glyphs
     (identical outline and advance), never an entire font by association.
     Both rates divide by paired_characters, including unknown faces.
