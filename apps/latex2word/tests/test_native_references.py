@@ -40,7 +40,7 @@ class NativeReferencesTests(unittest.TestCase):
                 <w:bookmarkEnd w:id="{i}"/></w:p>'''))
         self.registry = self.enterContext(patch.object(refs.fonts, '_installed', return_value=[]))
 
-    def pages(self, *, count=12, size=10, pitch=12, gap=2, indent=10, font='Times-Roman'):
+    def pages(self, *, first=0, count=12, size=10, pitch=12, gap=2, indent=10, font='Times-Roman'):
         writer = PdfWriter()
         page = writer.add_blank_page(width=612, height=792)
         face = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
@@ -49,9 +49,9 @@ class NativeReferencesTests(unittest.TestCase):
         page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({
             NameObject('/F1'): writer._add_object(face)})})
         rows = []
-        for i, lines in enumerate(self.lines[:count]):
+        for i, lines in enumerate(self.lines[first:first + count]):
             for j, line in enumerate(lines):
-                x = 72 + (i // 6) * 243 + j * indent
+                x = 72 + (i // 6) * 243 + (indent if j else 0)
                 y = 720 - (i % 6) * (2 * pitch + gap) - j * pitch
                 rows.append(f'BT /F1 {size} Tf {x} {y} Td ({line}) Tj ET')
         stream = DecodedStreamObject()
@@ -161,12 +161,80 @@ class NativeReferencesTests(unittest.TestCase):
                     self.assertEqual(refs._value(run, f'{W}rPr/{W}spacing'), str(tracking) if tracking else None)
                     self.assertEqual(refs._value(run, f'{W}rPr/{W}w'), str(scale) if scale < 100 else None)
 
-    def times_reference(self):
+    def times_font(self, widths=None):
         self.styles.find('.//' + W + 'spacing').set(W + 'line', '218')
         self.registry.return_value = [('Times New Roman', 'TimesNewRomanPSMT', '/synthetic.ttf')]
         record = dict(risks=[], faces={'regular': {'line_em': 1.15}})
-        self.enterContext(patch.object(refs.fonts, '_family', return_value=(record, None)))
+        self.enterContext(patch.object(refs.fonts, '_family', return_value=(record, widths)))
+
+    def times_reference(self):
+        self.times_font()
         return self.pages(pitch=10.91, gap=4, indent=18)
+
+    def paged_reference(self, gaps=(9, 10, 9.5), *, wide=False):
+        section = self.document.find('.//' + W + 'sectPr')
+        section.remove(section.find(W + 'cols'))
+        section.find(W + 'pgMar').set(W + 'right', '6300')  # 225 pt, one column
+        widths = {ch: width / 1000 for ch, width in FONT_METRICS['Times-Roman'][1].items()}
+        self.times_font(dict.fromkeys(widths, .7) if wide else widths)
+        self.enterContext(patch.object(refs, '_ink_bounds', return_value=dict(up_pt=6.95, down_pt=2.16)))
+        return [self.pages(first=4 * i, count=4, pitch=10.91, gap=gap, indent=18)[0]
+                for i, gap in enumerate(gaps)]
+
+    def test_page_local_gaps_reserve_one_line_per_page_and_leave_last_entry_alone(self):
+        pages = self.paged_reference()
+        before = etree.tostring(self.document), etree.tostring(self.styles)
+        report = refs.apply(self.document, self.styles, pages)
+        # Three intervals share the spare line on the tightest page.
+        self.assertEqual(report['after_twips'], int((9 - 10.91 / 3) * 20), report)
+        self.assertEqual(report['gap_profile']['reference_lines'], 24)
+        self.assertEqual(report['gap_profile']['extra_lines'], 0)
+        self.check_skipped(pages)
+        for p in self.content[1:]:
+            pp = p.find(W + 'pPr')
+            self.assertEqual(pp[1].get(W + 'after'), None if p is self.content[-1] else '107')
+            del pp[1]
+        self.assertEqual(before, (etree.tostring(self.document), etree.tostring(self.styles)))
+
+    def test_page_gaps_need_verified_leading_and_complete_text_in_order(self):
+        pages = self.paged_reference()
+        self.assertEqual(refs.apply(self.document, self.styles, pages, exact=False)['after_twips'], 80)
+        self.content[3].findall(f'{W}r/{W}t')[-1].text += ' unmatched tail'
+        self.assertEqual(refs.apply(self.document, self.styles, pages)['after_twips'], 80)
+
+    def test_short_unanchored_tail_still_occupies_a_line(self):
+        self.lines[-1] = (*self.lines[-1], 'Volume 7.')
+        self.content[-1].findall(f'{W}r/{W}t')[-1].text += ' Volume 7.'
+        report = refs.apply(self.document, self.styles, self.paged_reference())
+        self.assertEqual(report['line_pairs'], 12)
+        self.assertEqual(report['gap_profile']['reference_lines'], 25)
+        self.assertEqual(report['after_twips'], 107)
+
+    def test_a_second_copy_of_a_matched_line_prevents_expansion(self):
+        pages = self.paged_reference()
+        for char in deepcopy(pages[-1].chars):
+            if char['matrix'][5] == 720:
+                char['matrix'] = (*char['matrix'][:5], 520)
+                pages[-1].chars.append(char)
+        self.assertEqual(refs.apply(self.document, self.styles, pages)['after_twips'], 80)
+
+    def test_nondefault_spacing_is_not_expanded(self):
+        self.styles.find('.//' + W + 'spacing').set(W + 'after', '90')
+        self.assertEqual(refs.apply(self.document, self.styles, self.paged_reference())['after_twips'], 90)
+
+    def test_rewrap_can_use_up_the_apparent_spare_space(self):
+        pages = self.paged_reference(wide=True)
+        report = refs.apply(self.document, self.styles, pages)
+        self.assertEqual(report['after_twips'], 80)
+        self.assertGreater(report['gap_profile']['extra_lines'], 0)
+
+    def test_mixed_gaps_within_a_page_are_not_page_stretch(self):
+        pages = self.paged_reference()
+        for char in pages[1].chars:
+            matrix = char['matrix']
+            if matrix[5] < 700:
+                char['matrix'] = (*matrix[:5], matrix[5] + 2)
+        self.assertEqual(refs.apply(self.document, self.styles, pages)['after_twips'], 80)
 
     def test_exact_matches_calibrated_pitch_with_verified_ink_and_can_be_disabled(self):
         pages = self.times_reference()

@@ -16,6 +16,7 @@ from run_files import sha256
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 STYLE_PART = 'word/styles.xml'
 ANCHOR = 24
+DEFAULT_AFTER_TWIPS = 80  # Bundled style, retained when PDF gaps lack a global consensus.
 
 
 def _key(text):
@@ -122,7 +123,7 @@ def _style_update(archive, pdf):
     normal = styles.find(f'{W}style[@{W}styleId="Normal"]')
     if (spacing is None or parent is None or parent.get(W + 'val') != 'Normal'
             or normal is None or any(normal.find(W + prop) is not None for prop in ('rPr', 'pPr', 'basedOn'))
-            or style.find(W + 'rPr') is not None or spacing.attrib != {W + 'after': '80'}
+            or style.find(W + 'rPr') is not None or spacing.attrib != {W + 'after': str(DEFAULT_AFTER_TWIPS)}
             or len(uses) != len(entries)
             or any(node.tag in (W + 'sz', W + 'szCs', W + 'spacing') for p in entries for node in p.iter())):
         return {'status': 'skipped', 'reason': 'custom bibliography formatting'}, None

@@ -42,7 +42,7 @@ class NativeBibliographyTests(unittest.TestCase):
                 '<w:pPr><w:spacing w:after="80"/></w:pPr></w:style></w:styles>'))
             archive.writestr('word/media/image.png', b'unchanged bytes')
 
-    def reference(self, sizes, *, gap=0):
+    def reference(self, sizes, *, first=0, gap=0):
         writer = PdfWriter()
         page = writer.add_blank_page(width=612, height=792)
         font = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
@@ -51,7 +51,7 @@ class NativeBibliographyTests(unittest.TestCase):
         page[NameObject('/Resources')] = DictionaryObject({
             NameObject('/Font'): DictionaryObject({NameObject('/F1'): writer._add_object(font)})})
         lines = [f'BT /F1 {size} Tf 72 {720 - i * (20 + gap) - j * 10} Td ({text}) Tj ET'
-                 for i, size in enumerate(sizes) for j, text in enumerate(self.lines[i])]
+                 for i, size in enumerate(sizes) for j, text in enumerate(self.lines[first + i])]
         stream = DecodedStreamObject()
         stream.set_data('\n'.join(lines).encode('ascii'))
         page[NameObject('/Contents')] = writer._add_object(stream)
@@ -117,6 +117,21 @@ class NativeBibliographyTests(unittest.TestCase):
         with patch('pipeline.native_bibliography.extract_pages', return_value=pages):
             result = calibrate_bibliography(self.docx, self.pdf)
         self.assertEqual(result['after_twips'], 60)
+
+    def test_different_page_gaps_leave_the_bundled_spacing_for_the_entry_pass(self):
+        from pdfminer.high_level import extract_pages
+        pages = []
+        for first, count, gap in ((0, 3, 7), (3, 4, 9)):
+            self.reference([8] * count, first=first, gap=gap)
+            pages.extend(extract_pages(self.pdf))
+        with patch('pipeline.native_bibliography.extract_pages', return_value=pages):
+            result = calibrate_bibliography(self.docx, self.pdf)
+        self.assertEqual(result['status'], 'applied', result)
+        self.assertEqual(result['adjacent_entries'], 5)
+        self.assertNotIn('after_twips', result)
+        with zipfile.ZipFile(self.docx) as archive:
+            styles = etree.fromstring(archive.read(STYLE_PART))
+        self.assertEqual(styles.find('.//' + W + 'spacing').get(W + 'after'), '80')
 
     def assert_skipped(self):
         digest = sha256(self.docx)
