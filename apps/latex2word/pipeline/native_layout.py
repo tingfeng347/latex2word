@@ -116,7 +116,10 @@ def _measure(document, styles, pages, font_overrides):
         # A skipped measurement, including a late mismatch, must leak no edits.
         doc, sty = deepcopy(document), deepcopy(styles)
         before = _invariants(doc)
-        result = apply(doc, sty, pages)
+        if apply is native_body.apply:
+            result = apply(doc, sty, pages, fonts=steps.get('fonts'))
+        else:
+            result = apply(doc, sty, pages)
         json.dumps(result, allow_nan=False)
         if result['status'] == 'applied':
             _check(before, doc, name, result)

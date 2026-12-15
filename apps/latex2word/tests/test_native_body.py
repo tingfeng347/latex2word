@@ -259,6 +259,44 @@ class NativeBodyTests(unittest.TestCase):
                          self.ps[2][1].find(f'{W}rPr/{W}w').get(W + 'val'))
         self.check_unchanged(pages)
 
+    def test_inline_leading_scales_with_verified_face_including_run_in_heading(self):
+        self.styles.append(etree.fromstring(
+            f'<w:style xmlns:w="{W[1:-1]}" w:styleId="Heading4"><w:basedOn w:val="Normal"/>'
+            '<w:rPr><w:sz w:val="20"/></w:rPr></w:style>'))
+        heading = etree.fromstring(
+            f'<w:p xmlns:w="{W[1:-1]}"><w:pPr><w:pStyle w:val="Heading4"/><w:spacing w:after="0"/>'
+            '<w:rPr><w:vanish/><w:specVanish/></w:rPr></w:pPr><w:r><w:t>Study</w:t></w:r></w:p>')
+        self.body.insert(0, _p(60, 'Heading1'))
+        self.ps[6].addprevious(heading)
+        math = self.add_inline(6)
+        original = etree.tostring(math)
+        fonts = dict(default_family='Times New Roman', size_pt=10, reference_pitch_pt=12,
+                     candidates=[dict(family='Times New Roman', line_pt=12.6, max_line_pt=12.6)])
+        pages = self.pages()
+        report = apply(self.document, self.styles, pages, fonts=fonts)
+        self.assertEqual(report['inline_auto_indices'], [8])
+        self.assertEqual(report['inline_run_in_indices'], [7])
+        for p in (heading, self.ps[6]):
+            spacing = p[0].find(W + 'spacing')
+            self.assertEqual(spacing.get(W + 'lineRule'), 'auto')
+            self.assertEqual(spacing.get(W + 'line'), '229')
+        self.assertEqual(etree.tostring(math), original)
+        self.assertEqual(self.ps[1][0].find(W + 'spacing').get(W + 'lineRule'), 'exact')
+        self.check_unchanged(pages)
+
+    def test_inline_auto_leading_requires_consistent_metrics_and_a_small_change(self):
+        report = dict(default_font='Example', half_points=20, pitch_pt=10.91)
+        regular = dict(family='Example', line_pt=11.499, max_line_pt=11.499)
+        fonts = dict(default_family='Example', size_pt=10, reference_pitch_pt=10.91, candidates=[regular])
+        self.assertEqual(native_body._inline_auto(fonts, report), 228)
+        for changes in (dict(default_family='Other'), dict(size_pt=11), dict(reference_pitch_pt=10),
+                        dict(candidates=[]), dict(candidates=[regular, regular]),
+                        dict(candidates=[dict(regular, max_line_pt=13)]),
+                        dict(candidates=[dict(regular, line_pt=10, max_line_pt=10)]),
+                        dict(candidates=[dict(regular, line_pt=17, max_line_pt=17)])):
+            with self.subTest(changes=changes):
+                self.assertIsNone(native_body._inline_auto(fonts | changes, report))
+
     def test_omitted_equation_text_cannot_disqualify_plain_prose(self):
         self.add_inline(7)
         self.ps[7][1][0].text = self.ps[0][1][0].text

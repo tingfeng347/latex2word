@@ -516,13 +516,13 @@ def _property(pp, tag):
     return node
 
 
-def _apply_paragraph(p, report, indent, after, before, update_size, width, *, rule='exact'):
+def _apply_paragraph(p, report, indent, after, before, update_size, width, *, rule='exact', auto=None):
     changed = False
     pp = p.node.find(W + 'pPr')
     spacing = _property(pp, 'spacing')
     if not any(W + k in spacing.attrib for k in ('line', 'lineRule')):
-        spacing.set(W + 'line', str(report['line_twips']))
-        spacing.set(W + 'lineRule', rule)
+        spacing.set(W + 'line', str(auto or report['line_twips']))
+        spacing.set(W + 'lineRule', 'auto' if auto else rule)
         report['line_updates'] += 1
         changed = True
     for side, value in (('after', after), ('before', before)):
@@ -579,7 +579,7 @@ def _safe_height(p, half):
     return True
 
 
-def _run_in_pitch(prose, styles, report):
+def _run_in_pitch(prose, styles, report, *, auto=None):
     """WPS takes the line height of a joined paragraph from its first mark."""
     heading = prose.getprevious()
     if heading is None or heading.tag != W + 'p' or _style(heading) not in ('Heading3', 'Heading4'):
@@ -601,12 +601,35 @@ def _run_in_pitch(prose, styles, report):
             or any(c.tag not in (W + 'i', W + 'b', W + 'smallCaps', W + 'caps', W + 'vertAlign')
                    for c in heading.findall(f'{W}r/{W}rPr/*'))):
         return False
-    spacing.set(W + 'line', str(report['line_twips']))
-    spacing.set(W + 'lineRule', 'exact')
+    spacing.set(W + 'line', str(auto or report['line_twips']))
+    spacing.set(W + 'lineRule', 'auto' if auto else 'exact')
     return True
 
 
-def _inline_prose(inline, matches, report):
+def _inline_auto(fonts, report):
+    """Match prose baselines using 240ths of the installed font's single spacing.
+
+    A minimum below the typeface's natural line height cannot correct the
+    drift. A small proportional change still lets tall math expand the line.
+    """
+    if (not fonts or fonts.get('default_family') != report['default_font']
+            or fonts.get('size_pt') != report['half_points'] / 2
+            or abs(fonts.get('reference_pitch_pt', 0) - report['pitch_pt']) > .35):
+        return None
+    faces = [item for item in fonts.get('candidates', ()) if item['family'] == report['default_font']]
+    if len(faces) != 1:
+        return None
+    height = faces[0].get('line_pt')
+    if not height or height != faces[0].get('max_line_pt'):
+        return None
+    ratio = report['pitch_pt'] / height
+    # Leave large mismatches and essentially matching baselines alone.
+    if .94 <= ratio < .99:
+        return max(228, round(240 * ratio))
+    return None
+
+
+def _inline_prose(inline, matches, report, styles, fonts):
     """Use a plain-prose width profile without letting formulas vote for it.
 
     Only direct, unstyled word runs can be fitted. The math object keeps its
@@ -616,6 +639,7 @@ def _inline_prose(inline, matches, report):
                 if 'width_percent' in item and (item['width_percent'] != 100 or item['tracking_twips'])}
     if not profiles or report.get('assumed_substitution'):
         return
+    auto = _inline_auto(fonts, report)
     for i, (face, half, pitch, _) in sorted(_observations(matches, inline).items()):
         p = inline[i]
         if (p.column not in profiles or face != report['reference_font'] or half != report['half_points']
@@ -627,11 +651,18 @@ def _inline_prose(inline, matches, report):
         full = [line for line in matches[i] if .92 * p.column <= line.chars[-1]['x1'] - line.x <= 1.02 * p.column]
         if len(full) < 2:
             continue
-        _apply_paragraph(p, report, None, None, None, False, profiles[p.column], rule='atLeast')
+        _apply_paragraph(p, report, None, None, None, False, profiles[p.column], rule='atLeast', auto=auto)
+        if auto:
+            report['inline_auto_240ths'] = auto
+            report.setdefault('inline_auto_indices', []).append(i)
+            if _run_in_pitch(p.node, styles, report, auto=auto):
+                report.setdefault('inline_run_in_indices', []).append(i - 1)
+                report['line_updates'] += 1
+                report['changed_paragraphs'] += 1
         report.setdefault('inline_math_indices', []).append(i)
 
 
-def apply(document, styles, pages):
+def apply(document, styles, pages, *, fonts=None):
     """Calibrate matching top-level Normal prose. The caller owns XML and PDF."""
     report = dict(status='skipped', changed_paragraphs=0, changed_runs=0, size_updates=0,
                   indent_updates=0, gap_updates=0, line_updates=0, layout_verified=False)
@@ -675,7 +706,7 @@ def apply(document, styles, pages):
                         and not _value(styles, rp + W + 'rFonts', 'hint'))
         profiles = _profiles(accepted, paragraphs, family, report, check_breaks=check_breaks)
         if check_breaks and half == str(report['half_points']) and inline:
-            _inline_prose(inline, {i: lines for i, lines in mixed.items() if i in inline}, report)
+            _inline_prose(inline, {i: lines for i, lines in mixed.items() if i in inline}, report, styles, fonts)
     before = _value(styles, pp + W + 'spacing', 'before')
     after = _value(styles, pp + W + 'spacing', 'after')
     changes = _indent_updates(indents, paragraphs, report) if styles.find(pp + W + 'ind') is None else {}
