@@ -65,8 +65,9 @@ class NativeFacesTests(unittest.TestCase):
         self.story.insert(len(self.story) - 1, p)
         return p
 
-    def register(self, family=FAMILY, ps=PS, *, missing=None, empty=None, tall=None, widths=None):
-        chars = sorted(native_fonts._ASCII - {missing})
+    def register(self, family=FAMILY, ps=PS, *, missing=None, empty=None, tall=None, widths=None,
+                 extra='', bold=False):
+        chars = sorted((native_fonts._ASCII | set(extra)) - {missing})
         cmap = {ord(c): f'c{ord(c)}' for c in chars}
         glyphs, metrics = {}, {}
         for c in [None, *chars]:
@@ -85,8 +86,10 @@ class NativeFacesTests(unittest.TestCase):
         builder.setupGlyf(glyphs)
         builder.setupHorizontalMetrics(metrics)
         builder.setupHorizontalHeader(ascent=950, descent=-250, lineGap=200)
-        builder.setupNameTable(dict(familyName=family, styleName='Regular', psName=ps))
-        builder.setupOS2(usWeightClass=400, usWinAscent=950, usWinDescent=250)
+        builder.setupNameTable(dict(familyName=family, styleName='Bold' if bold else 'Regular', psName=ps))
+        builder.font['head'].macStyle = int(bold)
+        builder.setupOS2(usWeightClass=700 if bold else 400, fsSelection=32 * bold,
+                         usWinAscent=950, usWinDescent=250)
         builder.setupPost()
         file = self.folder / f'face{len(self.registry)}.ttf'
         builder.save(file)
@@ -315,3 +318,107 @@ class NativeFacesTests(unittest.TestCase):
             for p in ps[1:]:
                 self.assertEqual([c.tag for c in p[1][0]], [W + 'rFonts'])
             self.apply(pages)
+
+    def marker(self, text='∗,†', *, bold=False):
+        self.story.remove(self.p)
+        self.p = etree.fromstring(f'''<w:p xmlns:w="{W[1:-1]}">
+            <w:pPr><w:pStyle w:val="Credit"/><w:spacing w:line="230" w:lineRule="exact"/></w:pPr>
+            <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>REF link</w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Weather Observatory</w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r>
+            <w:r><w:rPr><w:b w:val="{int(bold)}"/><w:i w:val="0"/><w:sz w:val="20"/>
+            <w:vertAlign w:val="superscript"/></w:rPr><w:t>{text}</w:t></w:r>
+            <w:r><w:t> Northern Research Institute</w:t></w:r></w:p>''')
+        self.story.insert(0, self.p)
+        self.styles.append(etree.fromstring(f'''<w:style xmlns:w="{W[1:-1]}" w:type="paragraph" w:styleId="Credit">
+            <w:basedOn w:val="Normal"/><w:rPr><w:i w:val="0"/><w:sz w:val="20"/></w:rPr></w:style>'''))
+        chars = []
+        x = 20
+        for chunk, size, y in [('WeatherObservatory', 10, 700), (text, 7, 703.5), ('NorthernResearch', 10, 700)]:
+            for c in chunk:
+                width = advance(c) * size / 1000
+                chars.append(dict(text=c, size=size, x0=x, x1=x+width, upright=True,
+                                  fontname='ABCDEF+Symbols' if size == 7 else PS,
+                                  matrix=(1, 0, 0, 1, x, y)))
+                x += width
+            if size == 7:
+                x += 3
+        return SimpleNamespace(chars=chars)
+
+    def test_missing_superscript_uses_verified_local_outlines_without_splitting_text(self):
+        sample = self.marker()
+        self.register('Calibri', 'Calibri', extra='†')
+        self.register('CMU Serif', 'CMUSerif-Roman', extra='∗†', widths={'∗': 520})
+        self.register('STIX Two Math', 'STIXTwoMath-Regular', extra='∗†')
+        expected = deepcopy(self.doc)
+        expected[0][0][6][0].insert(0, etree.Element(W + 'rFonts', {W + k: 'STIX Two Math' for k in ('ascii', 'hAnsi')}))
+        report = self.apply([sample], changed=1)
+        self.assertEqual((report['changed_runs'], report['reset_runs']), (1, 0))
+        marker, = report['markers']
+        self.assertEqual(marker['missing'], ['U+2217'])
+        self.assertEqual(marker['source_font'], 'Symbols')
+        self.assertEqual(marker['advance_error_pt'], 0)
+        self.assertEqual(etree.tostring(self.doc), etree.tostring(expected))
+        self.apply([sample])
+
+    def test_bold_marker_requires_a_real_registered_bold_cut(self):
+        sample = self.marker('∗', bold=True)
+        self.register('Calibri', 'Calibri-Bold', bold=True)
+        self.register('CMU Serif', 'CMUSerif-Roman', extra='∗')
+        self.apply([sample])
+        self.register('CMU Serif', 'CMUSerif-Bold', bold=True, extra='∗')
+        report = self.apply([sample], changed=1)
+        self.assertEqual(report['markers'][0]['postscript'], 'CMUSerif-Bold')
+        self.assertEqual(self.p[6][0].find(W + 'b').get(W + 'val'), '1')
+
+    def test_marker_requires_unique_aligned_superscript_and_missing_local_glyph(self):
+        sample = self.marker()
+        self.register('CMU Serif', 'CMUSerif-Roman', extra='∗†')
+        self.apply([sample])  # absent default is not evidence of a missing glyph
+        self.register('Calibri', 'Calibri', extra='∗†')
+        self.apply([sample])
+        self.registry.pop()
+        self.register('Calibri', 'Calibri', extra='†')
+        self.apply([sample, sample])
+        self.apply([SimpleNamespace(chars=sample.chars * 2)])
+        self.p.addnext(deepcopy(self.p))
+        self.apply([sample])
+        self.story.remove(self.p.getnext())
+        for update in (dict(matrix=()), dict(matrix=None), dict(text='*'), dict(size=10), dict(matrix=(1, 0, 0, 1, 50, 700)),
+                       dict(upright=False), dict(x1=float('nan')), dict(fontname='ABCDEF+Calibri')):
+            with self.subTest(update=update):
+                changed = deepcopy(sample)
+                next(c for c in changed.chars if c['text'] == '∗').update(update)
+                self.apply([changed])
+        self.apply([sample, object()])
+        self.apply([sample], font_overrides={'main_font': 'Calibri'})
+        self.apply([sample], changed=1)
+
+    def test_no_marker_substitution_for_incomplete_blank_oversize_or_ambiguous_faces(self):
+        sample = self.marker()
+        self.register('Calibri', 'Calibri', extra='†')
+        for option in (dict(missing='†'), dict(empty='∗'), dict(tall='†'), dict(widths={'∗': 800}),
+                       dict(widths={'∗': 630, '†': 300})):
+            with self.subTest(option=option):
+                self.register('CMU Serif', 'CMUSerif-Roman', extra='∗†', **option)
+                self.apply([sample])
+                self.registry.pop()
+        self.register('CMU Serif', 'CMUSerif-Roman', extra='∗†')
+        self.register('CMU Serif', 'AnotherRoman', extra='∗†')
+        self.apply([sample])
+        self.registry.pop()
+        self.register('STIX Two Math', 'STIXTwoMath-Regular', extra='∗†')
+        self.apply([sample])  # indistinguishable alternatives
+
+    def test_marker_respects_explicit_fonts_styles_spacing_and_field_boundaries(self):
+        sample = self.marker()
+        self.register('Calibri', 'Calibri', extra='†')
+        self.register('CMU Serif', 'CMUSerif-Roman', extra='∗†')
+        for props, tag in ((self.styles[2][1], 'rFonts'), (self.p[6][0], 'rFonts'), (self.p[6][0], 'rStyle'),
+                           (self.p[6][0], 'spacing'), (self.p[6][0], 'w'), (self.p[6][0], 'position')):
+            with self.subTest(tag=tag):
+                node = etree.SubElement(props, W + tag, {W + 'val': '1'})
+                self.apply([sample])
+                props.remove(node)
+        self.p[6].addnext(self.p[5])  # now inside the field result
+        self.apply([sample])
