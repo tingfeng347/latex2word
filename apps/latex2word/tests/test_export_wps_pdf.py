@@ -17,7 +17,7 @@ from pypdf import PdfWriter
 
 from export_wps_pdf import export, inspect_pdf, validate_input
 from run_files import sha256
-from export_wps_pdf_macos import (Node, close_owned_working_copy,
+from export_wps_pdf_macos import (Accessibility, Node, close_owned_working_copy,
                                   cleanup_failed_owned_export, close_owned_instance,
                                   export_rows, one, run, select_wps_instance)
 
@@ -543,6 +543,29 @@ class WpsPreviewTransitionControls(unittest.TestCase):
         self.assertTrue(state["owned_document_closed"])
         self.assertEqual(state["failure_stage"], "wait-owned-export-list")
         self.assertEqual(state["working_copy_cleanup"], cleanup)
+
+    def test_transient_tooltip_requires_a_fresh_export_tree(self):
+        ax = Accessibility.__new__(Accessibility)
+        ax.deadline = time.monotonic() + 10
+        tip = self.node("AXDialog", "KToolTipWidget")
+        old, fresh = self.listing(), self.listing()
+        with patch.object(ax, "_read_tree", side_effect=[[tip, old], [fresh]]) as read, \
+                patch("export_wps_pdf_macos.time.sleep"):
+            self.assertIs(ax.snapshot()[0], fresh)
+            self.assertEqual(read.call_count, 2)
+
+    def test_stuck_tooltip_never_bypasses_dialog_checks(self):
+        reader = Accessibility.__new__(Accessibility)
+        reader.deadline = time.monotonic() + 10
+        tip = self.node("AXDialog", "KToolTipWidget")
+        ax, invoke, _ = self.worker(self.listing())
+        ax.snapshot = reader.snapshot
+        with patch.object(reader, "_read_tree", return_value=[tip]) as read, \
+                patch("export_wps_pdf_macos.time.sleep"), \
+                self.assertRaisesRegex(RuntimeError, "existing dialog"):
+            invoke()
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(ax.pressed, [])
 
     def input_source_window(self):
         button = self.node("AXButton", description="com.apple.inputmethod.SCIM.ITABC")

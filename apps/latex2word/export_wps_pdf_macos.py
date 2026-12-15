@@ -155,6 +155,21 @@ class Accessibility:
         return [self.cf.CFArrayGetValueAtIndex(pointer, i) for i in range(self.cf.CFArrayGetCount(pointer))]
 
     def snapshot(self):
+        # A transient Qt tooltip can appear as an AXDialog between opening
+        # the export list and reading its rows. Never discard a dialog from a
+        # snapshot. Wait for a clean, freshly read tree before using any node.
+        roots = self._read_tree()
+        for _ in range(3):
+            if not any(root.title == "KToolTipWidget" and is_blocking_dialog(root)
+                       for root in roots):
+                break
+            self.check_time()
+            time.sleep(0.25)
+            self.check_time()
+            roots = self._read_tree()
+        return roots
+
+    def _read_tree(self):
         for pointer in self.owned:
             self.cf.CFRelease(pointer)
         self.owned = []
