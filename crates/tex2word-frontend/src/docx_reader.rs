@@ -32,6 +32,8 @@ const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 
 const FIGURE_SDT_PREFIX: &str = "tex2word:figure:";
+const SIDECAR_MARKER: &str = "tex2word:sidecar";
+const RUN_IN_GAP_TAG: &str = "tex2word:run-in-gap";
 
 const TOC_TITLES: [&str; 3] = ["Contents", "List of Figures", "List of Tables"];
 
@@ -604,6 +606,136 @@ fn remove_first_page_break_before(element: &mut Element) -> bool {
 fn sdt_tag(element: &Element) -> Option<&str> {
     element.is(&w("sdt")).then_some(())?;
     element.find(&w("sdtPr"))?.find(&w("tag")).and_then(wval)
+}
+
+/// Both native layout passes emit a tag-only control. Word may add an id.
+fn layout_control_content<'a>(control: &'a Element, tag: &str) -> Option<&'a Element> {
+    let [properties, content] = control.children.as_slice() else {
+        return None;
+    };
+    (sdt_tag(control) == Some(tag)
+        && properties.is(&w("sdtPr"))
+        && content.is(&w("sdtContent"))
+        && properties.findall(&w("tag")).len() == 1
+        && properties
+            .children
+            .iter()
+            .all(|c| c.is(&w("tag")) || c.is(&w("id"))))
+    .then_some(content)
+}
+
+fn is_run_in_gap(control: &Element) -> bool {
+    let Some(content) = layout_control_content(control, RUN_IN_GAP_TAG) else {
+        return false;
+    };
+    let [run] = content.children.as_slice() else {
+        return false;
+    };
+    matches!(run.children.as_slice(), [text] if run.is(&w("r")) && text.is(&w("t"))
+        && matches!(text.text.as_deref(), Some(" " | "\u{2002}" | "\u{2003}")))
+}
+
+/// `native_sidecars.py` moves whole body children into one floating cell.
+/// Never send a damaged carrier to the ordinary table reader: it would only
+/// see direct paragraphs and silently drop the nested table or figure.
+fn sidecar_cell(table: &Element) -> R<Option<&Element>> {
+    let properties = table.findall(&w("tblPr"));
+    if !properties.iter().any(|pr| {
+        pr.findall(&w("tblCaption"))
+            .iter()
+            .any(|c| wval(c) == Some(SIDECAR_MARKER))
+    }) {
+        return Ok(None);
+    }
+    if !table.is(&w("tbl"))
+        || properties.len() != 1
+        || properties[0].findall(&w("tblCaption")).len() != 1
+        || properties[0].findall(&w("tblpPr")).len() != 1
+    {
+        return Err(native_table_error(
+            "sidecar must have one marker and one floating position",
+        ));
+    }
+    let row = match table.children.as_slice() {
+        [pr, row] if pr.is(&w("tblPr")) => row,
+        [pr, grid, row]
+            if pr.is(&w("tblPr"))
+                && grid.is(&w("tblGrid"))
+                && matches!(grid.children.as_slice(), [col] if col.is(&w("gridCol"))) =>
+        {
+            row
+        }
+        _ => return Err(native_table_error("sidecar must have one row and column")),
+    };
+    let cell = match row.children.as_slice() {
+        [cell] => cell,
+        [pr, cell] if pr.is(&w("trPr")) => cell,
+        _ => return Err(native_table_error("sidecar must have exactly one cell")),
+    };
+    if !row.is(&w("tr")) || !cell.is(&w("tc")) {
+        return Err(native_table_error("invalid sidecar row or cell"));
+    }
+    let payload = match cell.children.as_slice() {
+        [pr, rest @ ..] if pr.is(&w("tcPr")) => {
+            if ["gridSpan", "hMerge", "vMerge"]
+                .iter()
+                .any(|tag| pr.find(&w(tag)).is_some())
+            {
+                return Err(native_table_error("sidecar cell cannot be merged"));
+            }
+            rest
+        }
+        children => children,
+    };
+    let is_caption = |p: &Element| {
+        p.is(&w("p"))
+            && style(p).as_deref() == Some("Caption")
+            && p.iter(Some(&w("drawing"))).is_empty()
+    };
+    match payload {
+        [inner, caption] if inner.is(&w("tbl")) && is_caption(caption) => {
+            // Only accept a native grid whose contents the table reader visits.
+            if inner.find(&w("tr")).is_none()
+                || inner
+                    .children
+                    .iter()
+                    .any(|c| !c.is(&w("tblPr")) && !c.is(&w("tblGrid")) && !c.is(&w("tr")))
+                || inner.findall(&w("tr")).iter().any(|row| {
+                    row.find(&w("tc")).is_none()
+                        || row
+                            .children
+                            .iter()
+                            .any(|c| !c.is(&w("trPr")) && !c.is(&w("tc")))
+                })
+                || inner.iter(Some(&w("tc"))).iter().any(|cell| {
+                    cell.children
+                        .iter()
+                        .any(|c| !c.is(&w("tcPr")) && !c.is(&w("p")))
+                })
+                || !inner.iter(Some(&w("sdt"))).is_empty()
+            {
+                return Err(native_table_error("unsupported sidecar table content"));
+            }
+        }
+        [figure] => {
+            let content = layout_control_content(figure, FIG_SDT_TAG)
+                .ok_or_else(|| native_figure_error("sidecar lost its unique figure owner"))?;
+            if !matches!(content.children.as_slice(), [picture, caption]
+                if picture.is(&w("p")) && picture.iter(Some(&w("drawing"))).len() == 1
+                    && picture.itertext().trim().is_empty() && is_caption(caption))
+            {
+                return Err(native_figure_error(
+                    "sidecar must contain one picture and its caption",
+                ));
+            }
+        }
+        _ => {
+            return Err(native_table_error(
+                "unsupported or ambiguous sidecar content",
+            ))
+        }
+    }
+    Ok(Some(cell))
 }
 
 fn abstract_section_tag(tag: &str) -> Option<(&str, bool)> {
@@ -1581,6 +1713,20 @@ impl Reader {
             let tag = local(child)?;
             if tag == "tbl" {
                 flush_all!();
+                if let Some(cell) = sidecar_cell(child)? {
+                    let payload = self.read_body(cell)?;
+                    match payload.as_slice() {
+                        [Block::Table(t)] if t.caption.is_some() => {}
+                        [Block::Figure(f)] if f.image.is_some() && f.caption.is_some() => {}
+                        _ => {
+                            return Err(native_table_error(
+                                "sidecar lost its editable object or caption",
+                            ))
+                        }
+                    }
+                    blocks.extend(payload);
+                    continue;
+                }
                 let b = match self.algorithm(child)? {
                     Some(a) => a,
                     None => self.table(child)?,
@@ -1739,22 +1885,18 @@ impl Reader {
                 }
             }
             flush_all!();
-            // a "Figure N: ..." / "Table N: ..." Caption right after the float
+            // A following Caption must not overwrite an object's own caption.
             if style == "Caption" {
-                match blocks.last() {
-                    Some(Block::Figure(_)) => {
+                match blocks.last_mut() {
+                    Some(Block::Figure(f)) if f.caption.is_none() => {
                         if let Some(cap) = self.caption_after(child, "Figure")? {
-                            if let Some(Block::Figure(f)) = blocks.last_mut() {
-                                f.caption = Some(cap);
-                            }
+                            f.caption = Some(cap);
                             continue;
                         }
                     }
-                    Some(Block::Table(_)) => {
+                    Some(Block::Table(t)) if t.caption.is_none() => {
                         if let Some(cap) = self.caption_after(child, "Table")? {
-                            if let Some(Block::Table(t)) = blocks.last_mut() {
-                                t.caption = Some(cap);
-                            }
+                            t.caption = Some(cap);
                             continue;
                         }
                     }
@@ -2011,6 +2153,14 @@ impl Reader {
             match local(el)? {
                 "bookmarkStart" | "bookmarkEnd" | "proofErr" | "del" | "moveFrom" => {}
                 "ins" | "moveTo" => field = self.runs(el, out, field)?,
+                "sdt" if sdt_tag(el) == Some(RUN_IN_GAP_TAG) => {
+                    // A user can replace the separator or add runs inside it.
+                    if !is_run_in_gap(el) {
+                        for content in el.findall(&w("sdtContent")) {
+                            field = self.runs(content, out, field)?;
+                        }
+                    }
+                }
                 "oMath" => out.push(Inline::Math(Math { latex: omath(el)? })),
                 "hyperlink" => {
                     self.runs(el, out, None)?;
@@ -3740,10 +3890,18 @@ impl Reader {
                         "native table has a nonpositive column span",
                     ));
                 }
-                let mut blocks = Vec::new();
-                for p in tc.findall(&w("p")) {
-                    blocks.push(self.paragraph(p)?.unwrap_or_else(|| paragraph(Vec::new())));
-                }
+                // A floating cell without our marker remains a real cell.
+                // Keep its nested objects in place rather than reading just
+                // their neighbouring paragraphs.
+                let blocks = if tc.find(&w("tbl")).is_some() || tc.find(&w("sdt")).is_some() {
+                    self.read_body(tc)?
+                } else {
+                    let mut blocks = Vec::new();
+                    for p in tc.findall(&w("p")) {
+                        blocks.push(self.paragraph(p)?.unwrap_or_else(|| paragraph(Vec::new())));
+                    }
+                    blocks
+                };
                 if merge == Some("continue") {
                     let Some(&(_, start_row, start_cell, expected_span)) =
                         active.iter().find(|(start, _, _, _)| *start == column)
