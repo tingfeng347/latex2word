@@ -2129,6 +2129,7 @@ impl Builder {
                                 page_break_before: false,
                             }));
                         }
+                        self.finish_acm_ccs(out);
                         if let Some(keywords) = self
                             .meta
                             .keywords

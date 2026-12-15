@@ -31,7 +31,9 @@ use tex2word_latexwalker::{Node, NodeKind};
 use super::builder::Builder;
 use super::helpers::*;
 
-pub(super) const ACM_AUTHOR_COMMANDS: &[&str] = &[
+// Read these before the body. The first \maketitle consumes the column
+// front matter, so the generic preamble fallback must not replay it.
+pub(super) const ACM_TOPMATTER_COMMANDS: &[&str] = &[
     "author",
     "affiliation",
     "email",
@@ -40,6 +42,8 @@ pub(super) const ACM_AUTHOR_COMMANDS: &[&str] = &[
     "authornotemark",
     "additionalaffiliation",
     "settopmatter",
+    "ccsdesc",
+    "keywords",
 ];
 
 #[derive(Default)]
@@ -47,7 +51,14 @@ pub(super) struct AcmSigconf {
     anonymous: bool,
     authors_per_row: Option<usize>,
     groups: Vec<AcmAuthorGroup>,
+    print_ccs: bool,
+    ccs: Vec<Node>,
     pub(super) notes: Vec<Vec<Inline>>,
+}
+
+struct AcmCcsGroup {
+    general: Vec<Inline>,
+    specifics: Vec<Vec<Inline>>,
 }
 
 #[derive(Default)]
@@ -93,6 +104,7 @@ impl AcmSigconf {
         }
         (format == "sigconf").then(|| Self {
             anonymous,
+            print_ccs: true,
             ..Self::default()
         })
     }
@@ -451,6 +463,7 @@ const PREAMBLE_CALLS: &[(&str, usize)] = &[
     ("authornotemark", 0),
     ("additionalaffiliation", 1),
     ("settopmatter", 1),
+    ("ccsdesc", 1),
     ("date", 1),
     ("keywords", 1),
     ("institute", 1),
@@ -1053,21 +1066,88 @@ impl Builder {
         }
     }
 
-    fn acm_author_command(&mut self, node: &Node, name: &str, value: &[Node]) {
+    pub(super) fn finish_acm_ccs(&mut self, out: &mut Vec<Block>) {
+        let Some(acm) = self.acm_sigconf.as_mut().filter(|acm| acm.print_ccs) else {
+            return;
+        };
+        // acmart groups by the general term in first-seen order. Only the
+        // top-level ~ separates fields, and repeated specifics still count.
+        let mut groups: Vec<AcmCcsGroup> = Vec::new();
+        for node in std::mem::take(&mut acm.ccs) {
+            let Some(&value) = brace_groups(&node).last() else {
+                continue;
+            };
+            let mut parts = value.split(|n| n.latex_verbatim() == "~");
+            let general = self.fm_inl(parts.next().unwrap_or_default());
+            if general.is_empty() {
+                continue;
+            }
+            let specific = self.fm_inl(parts.next().unwrap_or_default());
+            let group = match groups.iter_mut().find(|g| g.general == general) {
+                Some(group) => group,
+                None => {
+                    groups.push(AcmCcsGroup {
+                        general,
+                        specifics: Vec::new(),
+                    });
+                    groups.last_mut().unwrap()
+                }
+            };
+            if !specific.is_empty() {
+                let weight = opt_arg(&node)
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(100);
+                group.specifics.push(match weight {
+                    500.. => vec![emph(specific, "bold")],
+                    300.. => vec![emph(specific, "italic")],
+                    _ => specific,
+                });
+            }
+        }
+        if groups.is_empty() {
+            return;
+        }
+        let mut terms = Vec::new();
+        for group in groups {
+            if !terms.is_empty() {
+                terms.push(Inline::text("; "));
+            }
+            terms.push(Inline::text("• "));
+            terms.push(emph(group.general, "bold"));
+            if !group.specifics.is_empty() {
+                terms.push(Inline::text(" → "));
+                terms.extend(join(&group.specifics, "; "));
+            }
+        }
+        terms.push(Inline::text("."));
+        out.push(unnumbered_heading(
+            1,
+            vec![Inline::text("CCS Concepts")],
+            false,
+        ));
+        out.push(para(terms));
+    }
+
+    fn acm_topmatter_command(&mut self, node: &Node, name: &str, value: &[Node]) {
         let mut acm = self.acm_sigconf.take().unwrap();
         if name == "settopmatter" {
             for item in top_level_split(&latex_of(value), ',') {
-                if let Some(("authorsperrow", count)) =
-                    item.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
-                {
-                    acm.authors_per_row = count
-                        .trim_matches(['{', '}'])
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|n| *n > 0);
+                match item.split_once('=').map(|(k, _)| k.trim()) {
+                    Some("authorsperrow") => {
+                        acm.authors_per_row = kv_value(&item).parse().ok().filter(|n| *n > 0);
+                    }
+                    Some("printccs") => match kv_value(&item).as_str() {
+                        "false" => acm.print_ccs = false,
+                        "true" => acm.print_ccs = true,
+                        _ => {}
+                    },
+                    None if item.trim() == "printccs" => acm.print_ccs = true,
+                    _ => {}
                 }
             }
+        } else if name == "ccsdesc" {
+            // Defer inline conversion until the final printccs setting is known.
+            acm.ccs.push(node.clone());
         } else if !acm.anonymous {
             if name == "author" {
                 let author = self.author_inlines(value);
@@ -1268,8 +1348,11 @@ impl Builder {
         if !is_front_matter(name) {
             return None;
         }
-        if self.acm_sigconf.is_some() && ACM_AUTHOR_COMMANDS.contains(&name) {
-            self.acm_author_command(node, name, &group_nodes(node));
+        if self.acm_sigconf.is_some()
+            && name != "keywords"
+            && ACM_TOPMATTER_COMMANDS.contains(&name)
+        {
+            self.acm_topmatter_command(node, name, &group_nodes(node));
             return Some(Vec::new());
         }
         if matches!(

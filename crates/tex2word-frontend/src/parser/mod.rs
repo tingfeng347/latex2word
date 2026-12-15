@@ -565,7 +565,7 @@ fn fill_meta_from_preamble(preamble: &str, ctx: &Arc<ContextDb>, builder: &mut B
         skip.push("subtitle");
     }
     if builder.acm_sigconf.is_some() {
-        skip.extend(frontmatter::ACM_AUTHOR_COMMANDS.iter().copied());
+        skip.extend(frontmatter::ACM_TOPMATTER_COMMANDS.iter().copied());
     }
     fill_meta_from_preamble_calls(preamble, ctx, builder, &skip, None);
 }
@@ -1584,7 +1584,7 @@ pub fn parse_document_with_heading_owners(
             &ctx,
             &mut builder,
             &[],
-            Some(frontmatter::ACM_AUTHOR_COMMANDS),
+            Some(frontmatter::ACM_TOPMATTER_COMMANDS),
         );
     }
     if frontmatter::is_cas_class(&builder.doc_class) {
