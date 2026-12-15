@@ -264,6 +264,32 @@ class WrapTests(unittest.TestCase):
                     self.assertEqual(report['items'][0]['reason'], 'no oversized preceding graphic')
                 self.assertEqual(originals, [ET.tostring(n) for n in doc.iter(W + 'drawing', W + 'tbl', W + 'sectPr')])
 
+    def test_two_full_width_objects_can_follow_the_last_previous_page_paragraph(self):
+        for mode in ('wide', 'narrow_grid', 'no_lower_rule', 'no_transition', 'off_center'):
+            with self.subTest(mode=mode):
+                first, _ = span_reference()
+                x = 40 if mode == 'off_center' else 30
+                second = ['q 2.615385 0 0 1 30 518 cm /Plot Do Q',
+                          line(111, 95, 'Figure 8: Actual costs over a decade'),
+                          line(30, 112, 'Table 9: ' + TITLE, 5),
+                          f'{x} 476 m 370 476 l S', *rules(135, 124)[1:-1],
+                          line(30, 190, LATE if mode != 'no_transition' else 'Unrelated text')]
+                if mode != 'no_lower_rule':
+                    second.append('30 426 m 370 426 l S')
+                span = ('<w:sdt><w:sdtPr><w:tag w:val="tex2word:figure:1:spanning"/></w:sdtPr>'
+                        '<w:sdtContent>' + picture(340, 50) + para('Figure 4: Actual costs over a decade',
+                        'Caption') + '</w:sdtContent></w:sdt>')
+                grid = table() if mode == 'narrow_grid' else table().replace('1300', '3400').replace('2600', '6800')
+                doc = document(para(INTRO) + section(2, True) + span + caption(above=True) + grid
+                               + section(1, True) + para(EARLY) + para(LATE) + section(2))
+                nodes = list(doc[0])
+                originals = {n: ET.tostring(n) for n in nodes}
+                report = self.check(doc, first, second, expected='applied' if mode == 'wide' else 'skipped')
+                if mode == 'wide':
+                    self.assertEqual(report['moved_spans'], 1)
+                    self.assertEqual(list(doc[0]), nodes[:1] + nodes[6:7] + nodes[1:6] + nodes[7:])
+                    self.assertEqual(originals, {n: ET.tostring(n) for n in doc[0]})
+
     def test_blocked_or_unmatched_span_never_changes(self):
         for mode in ('text', 'types', 'keep', 'locked', 'note', 'bookmark', 'field', 'geometry', 'empty'):
             with self.subTest(mode=mode):

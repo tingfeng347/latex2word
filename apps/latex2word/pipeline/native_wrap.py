@@ -186,6 +186,31 @@ def _oversized_predecessor(items, labels, start, page, pages):
             and pictures[0][3] > frames[0].height + 12)
 
 
+def _wide_pair(group, labels, page, bounds):
+    """A top figure and a ruled table occupying the same full measure.
+
+    The caller has already matched the figure frame, both captions and the
+    cells below the second caption. Only move the group as a continuous
+    section, and only if _slot also locates the surrounding text transition.
+    """
+    if [f.kind for f in group] != ['Figure', 'Table']:
+        return False
+    figure, table = group
+    left, right, _ = bounds
+    caption = labels[table]
+    gap = caption.position.y - labels[figure].position.y
+    cols = [_number(c, 'w') for c in table.content.findall(f'{W}tblGrid/{W}gridCol')]
+    if (not 0 < gap <= 80 or len(cols) < 2 or not all(cols)
+            or abs(sum(cols) / 20 - (right - left)) > 4
+            or len(table.content.findall(W + 'tr')) < 2):
+        return False
+    # A double line at the head of a table is not a lower edge.
+    rules = [e['top'] - caption.position.y for e in page.horizontal_edges
+             if abs(e['x0'] - left) <= 4 and abs(e['x1'] - right) <= 4
+             and caption.position.y < e['top'] < page.height / 2]
+    return bool(rules) and min(rules) <= 48 and max(rules) - min(rules) >= 20
+
+
 def _spans(children, sections, items, labels, pages, ref, styles, blocked, report):
     by_start = {f.start: f for f in items}
     for (a, first), (b, center), (limit, last) in zip(sections, sections[1:], sections[2:]):
@@ -219,7 +244,8 @@ def _spans(children, sections, items, labels, pages, ref, styles, blocked, repor
                for f in group):
             info['reason'] = 'unprotected caption'
             continue
-        if len(group) > 1 and not _oversized_predecessor(items, labels, a, page, pages):
+        if (len(group) > 1 and not _oversized_predecessor(items, labels, a, page, pages)
+                and not _wide_pair(group, labels, pages[page - 1], _bounds(center))):
             info['reason'] = 'no oversized preceding graphic'
             continue
         slot = _slot(children, a, b, limit, styles, blocked, ref, label)
