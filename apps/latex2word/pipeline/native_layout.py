@@ -11,7 +11,7 @@ from lxml import etree
 import pdfplumber
 
 from run_files import file_info, sha256
-from . import (native_blocks, native_body, native_exhibits, native_faces, native_floats,
+from . import (native_blocks, native_body, native_columns, native_exhibits, native_faces, native_floats,
                native_folios, native_fonts, native_footnotes, native_front, native_headings,
                native_references, native_sidecars, native_tables, native_wrap)
 
@@ -25,7 +25,7 @@ PASSES = (('fonts', native_fonts.apply), ('body', native_body.apply),
           ('front', native_front.apply), ('headings', native_headings.apply),
           ('blocks', native_blocks.apply), ('references', native_references.apply),
           ('tables', native_tables.apply), ('faces', native_faces.apply),
-          ('floats', native_floats.apply),
+          ('columns', native_columns.apply), ('floats', native_floats.apply),
           ('exhibits', native_exhibits.apply), ('wrap', native_wrap.apply),
           ('sidecars', native_sidecars.apply))
 
