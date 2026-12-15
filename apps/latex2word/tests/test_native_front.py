@@ -232,6 +232,30 @@ class NativeFrontTests(unittest.TestCase):
         self.assertEqual(len(list(doc.iter(W + 'tc'))), 3)
         self.assertEqual([etree.tostring(doc[0][i]) for i in (3, 4, 6)], untouched)
 
+    def test_staggered_author_centers_do_not_depend_on_adjacent_table_margins(self):
+        centers = [(154, 306, 458), (230, 382)]
+        rows, tables = [self.first], []
+        for index, row in enumerate(centers):
+            cells = []
+            for j, x in enumerate(row):
+                name = f'Observer {index}{j}'
+                address = f'bird{index}{j}@example.org'
+                cells.append(f'{name}\n{address}')
+                rows.extend((line(name, 100 + 34 * index, 12, x), line(address, 112 + 34 * index, 10, x)))
+            tables.append(grid(*cells))
+        doc = document(self.title, *tables)
+        self.check(doc, page(*rows))
+        for table, targets in zip(doc[0][1:3], centers):
+            left = 72
+            for tc, target in zip(table.iter(W + 'tc'), targets):
+                self.assertEqual([edge.get(W + 'w') for edge in tc.find(f'{W}tcPr/{W}tcMar')], ['0', '0'])
+                width = int(tc.find(f'{W}tcPr/{W}tcW').get(W + 'w')) / 20
+                ind = tc.find(f'{W}p/{W}pPr/{W}ind')
+                shift = (int(ind.get(W + 'left')) - int(ind.get(W + 'right'))) / 40
+                self.assertAlmostEqual(left + width / 2 + shift, target, delta=.03)
+                left += width
+            self.assertAlmostEqual(left, 540, delta=.1)
+
     def test_wrong_missing_repeated_or_broken_reference_leaves_xml_intact(self):
         author = line('Abel Lake', 111)
         doc = document(self.title, paragraph('Subtitle', 'Abel Lake'))

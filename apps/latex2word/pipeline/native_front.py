@@ -488,6 +488,7 @@ def _teaser_top(teaser, page, last):
 
 def _grid_layout(grid, frame, image_top):
     records = []
+    staggered = len({len(row) for row in grid}) > 1
     for i, row in enumerate(grid):
         # One paragraph per cell: distribute the measured height across its
         # hard lines. Allow enough room for the larger name on the first line.
@@ -501,9 +502,7 @@ def _grid_layout(grid, frame, image_top):
         elif image_top is not None:
             after = image_top - last.y - 0.2 * last.size
         table = row[0][0].getparent().getparent().getparent()
-        # Some editors coalesce adjacent grids. A centered, short final row
-        # then starts at the previous row's left edge. Fill the same width and
-        # reproduce the measured centers with cell insets, without extra cells.
+        # Keep adjacent grids at the same full width even for a short final row.
         adjust = False
         if frame:
             left, right, _ = frame
@@ -512,6 +511,16 @@ def _grid_layout(grid, frame, image_top):
                       for j, (_, lines) in enumerate(row)]
             adjust = all(abs(dx) < width / 4 and width - 2 * abs(dx) >= max(n.right - n.left for n in lines) - 2
                          for dx, (_, lines) in zip(deltas, row))
+            insets = [dict(left=round(40 * max(0, dx)), right=round(40 * max(0, -dx))) for dx in deltas]
+            if staggered:
+                # WPS can share the outer cell margins of adjacent grids, shifting
+                # *both* rows. Keep these margins neutral and the offsets local to
+                # each centered paragraph. Do not replace custom indents.
+                for (p, _), inset in zip(row, insets):
+                    ind = p.find(f'{W}pPr/{W}ind')
+                    if ind is not None and any(v not in ('0', str(inset.get(k.removeprefix(W), 0)))
+                                               for k, v in ind.items()):
+                        adjust = False
             if adjust:
                 _set(table.find(W + 'tblPr'), 'tblW', type='dxa', w=round(20 * width) * len(row))
         for j, ((p, lines), pitch) in enumerate(zip(row, pitches)):
@@ -521,8 +530,10 @@ def _grid_layout(grid, frame, image_top):
                 tc = p.getparent().find(W + 'tcPr')
                 _set(tc, 'tcW', type='dxa', w=round(20 * width))
                 margins = _set(tc, 'tcMar')
-                _set(margins, 'left', type='dxa', w=round(40 * max(0, deltas[j])))
-                _set(margins, 'right', type='dxa', w=round(40 * max(0, -deltas[j])))
+                for side, value in insets[j].items():
+                    _set(margins, side, type='dxa', w=0 if staggered else value)
+                if staggered:
+                    _set(p.find(W + 'pPr'), 'ind', **insets[j])
             record = _format(p, lines, pitch, 0, after=after, role='author_cell')
             record.update(row=i, column=j, inset_calibrated=adjust,
                           center_pt=round(median(n.center for n in lines), 2))
