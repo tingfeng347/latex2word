@@ -489,6 +489,39 @@ def _teaser_top(teaser, page, last):
     return hits[0] if len(hits) == 1 else None
 
 
+def _teaser_caption(teaser, top, frame, page, lines):
+    """The headings pass starts after the abstract, beyond the spanning teaser."""
+    if (top is None or not frame or not _tag(teaser).endswith(':spanning')
+            or teaser.find(f'{W}sdtPr/{W}lock') is not None):
+        return
+    content = teaser.find(W + 'sdtContent')
+    if content is None or len(content) != 2 or _style(content[1]) != 'Caption':
+        return
+    p = content[1]
+    extents = content[0].findall(f'.//{WP}inline/{WP}extent')
+    if (len(extents) != 1 or abs(int(extents[0].get('cx')) / 12700 - (frame[1] - frame[0])) > 2
+            or len(_rows(p)) != 1 or next(p.iter(W + 'ins', W + 'rStyle', W + 'rPrChange'), None) is not None):
+        return
+    bottom = top + int(extents[0].get('cy')) / 12700
+    hits = _matches(p, lines)
+    if len(hits) != 1 or len(hits[0]) != 1:
+        return
+    line = hits[0][0]
+    if (not 7 <= line.size <= 14 or not line.size <= line.y - bottom <= 3 * line.size
+            or abs(line.center - (frame[0] + frame[1]) / 2) > 2
+            or not re.search(r'bold|cmbx|(?:libertine|biolinum)tb', line.font, re.I)):
+        return
+    # A bold label alone is insufficient. Check the caption body as well.
+    if any(c['fontname'].split('+')[-1] != line.font or abs(c['size'] - line.size) > .25
+           for c in page.chars if c.get('matrix') and c['text'].strip() and line.left <= c['x0'] < line.right
+           and abs(page.height - c['matrix'][5] - line.y) <= 2.2):
+        return
+    runs = _rows(p)[0]
+    if all(_val(r, 'rPr/b') in ('', '1', 'true') and _val(r, 'rPr/sz') in ('', str(round(2 * line.size)))
+           for r in runs):
+        return runs, line
+
+
 def _grid_layout(grid, frame, image_top):
     records = []
     staggered = len({len(row) for row in grid}) > 1
@@ -761,10 +794,11 @@ def _measure(document, styles, page):
     return dict(result=result, title_args=(title, match, frame, rules, pitch, after),
                 authors=authors, matched=matched, grid=grid, image_top=image_top,
                 summary=summary, widths=widths, separate=teaser is not None or bool(tables),
-                opening=_opening(summary, grid, rest, page))
+                opening=_opening(summary, grid, rest, page),
+                caption=_teaser_caption(teaser, image_top, frame, page, header))
 
 
-def _apply_layout(result, title_args, authors, matched, grid, image_top, summary, widths, separate, opening):
+def _apply_layout(result, title_args, authors, matched, grid, image_top, summary, widths, separate, opening, caption):
     _, match, frame, *_ = title_args
     records = [_title_layout(*title_args)]
     # Some source classes collect names first and affiliations second. Their
@@ -782,6 +816,13 @@ def _apply_layout(result, title_args, authors, matched, grid, image_top, summary
             records.append(_format(p, cell, pitch, before, role='subtitle', frame=frame))
         previous = cell[-1] if cell else None
     records.extend(_grid_layout(grid, frame, image_top))
+    if caption:
+        runs, line = caption
+        for r in runs:
+            props = _set(r, 'rPr')
+            _size(props, line.size)
+            _set(props, 'b', val=1)
+        result['teaser_caption'] = dict(reference_y=round(line.y, 2), half_points=round(2 * line.size), bold=True)
     if summary:
         if separate:
             previous = None
