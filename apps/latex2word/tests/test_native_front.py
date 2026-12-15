@@ -289,7 +289,7 @@ class NativeFrontTests(unittest.TestCase):
         self.assertEqual(sizes(words), [22, 18])
         self.assertEqual(sizes(note), [14, 14, 14])
         for p in (words, note):
-            self.assertEqual(p.find(f'{W}pPr/{W}ind').get(W + 'firstLine'), '0')
+            self.assertEqual(p.find(f'{W}pPr/{W}ind').get(W + 'firstLine'), '180')
             self.assertEqual(p.find(f'{W}pPr/{W}jc').get(W + 'val'), 'left')
         self.assertIsNotNone(heading.find(f'{W}pPr/{W}keepNext'))
         self.assertIsNotNone(lead.find(f'{W}pPr/{W}keepLines'))
@@ -300,7 +300,8 @@ class NativeFrontTests(unittest.TestCase):
 
     def test_publication_requires_unique_text_correct_column_and_author_marker(self):
         for change in ('ambiguous', 'wrong_marker', 'same_column', 'partial_lead', 'manual_break',
-                       'lock', 'custom_spacing', 'line_height', 'no_keep', 'empty_note', 'no_terms'):
+                       'lock', 'custom_spacing', 'line_height', 'no_keep', 'empty_note', 'no_terms',
+                       'bad_id', 'indent', 'direct_sz', 'direct_cs', 'mark_size'):
             with self.subTest(change=change):
                 doc, rows = self.publication()
                 if change == 'ambiguous':
@@ -321,6 +322,16 @@ class NativeFrontTests(unittest.TestCase):
                     etree.SubElement(doc[0][4][0], W + 'spacing', {W + 'line': '340'})
                 elif change == 'no_keep':
                     etree.SubElement(doc[0][7][0], W + 'keepLines', {W + 'val': '0'})
+                elif change == 'bad_id':
+                    next(doc[0][6].iter(W + 'numId')).set(W + 'val', 'bad')
+                elif change == 'indent':
+                    next(doc[0][4].iter(W + 'ind')).set(W + 'firstLine', '720')
+                elif change in ('direct_sz', 'direct_cs'):
+                    prop = 'sz' if change == 'direct_sz' else 'szCs'
+                    etree.SubElement(next(doc[0][4].iter(W + 'rPr')), W + prop, {W + 'val': '52'})
+                elif change == 'mark_size':
+                    mark = etree.SubElement(doc[0][4][0], W + 'rPr')
+                    etree.SubElement(mark, W + 'sz', {W + 'val': '52'})
                 elif change == 'empty_note':
                     del doc[0][5][1:]
                 else:
@@ -379,7 +390,7 @@ class NativeFrontTests(unittest.TestCase):
                  '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + run('4') +
                  '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
         caption = paragraph('Caption', '', content=run('Figure ') + field + run(': Winter tides in the bay.'))
-        for changed in ('none', 'missing_image', 'mixed_weight', 'different_text'):
+        for changed in ('none', 'missing_image', 'mixed_weight', 'different_text', 'szCs', 'open_field', 'simple', 'indirect'):
             with self.subTest(changed=changed):
                 doc = document(self.title, grid('Ana Green\nana@example.org'),
                                sdt('figure:4:spanning', image + caption), paragraph('Abstract', 'A long winter survey'))
@@ -393,11 +404,23 @@ class NativeFrontTests(unittest.TestCase):
                 if changed == 'different_text':
                     next(c for c in pdf.chars if c['text'] == 'W')['text'] = 'P'
                 p = doc[0][2][1][1]
+                if changed == 'szCs':
+                    props = etree.Element(W + 'rPr')
+                    etree.SubElement(props, W + 'szCs', {W + 'val': '56'})
+                    p[-1].insert(0, props)
+                if changed == 'open_field':
+                    del p[-2]
+                if changed == 'simple':
+                    etree.SubElement(p, W + 'fldSimple', {W + 'instr': 'PAGE'})
+                if changed == 'indirect':
+                    etree.SubElement(p, W + 'smartTag').append(p[2])
+                field_xml = [etree.tostring(n) for n in p[2:-1]]
                 old = etree.tostring(p)
                 self.check(doc, pdf)
                 if changed == 'none':
-                    self.assertEqual(sizes(p), [18, 18, 18])
-                    self.assertEqual(len(list(p.iter(W + 'b'))), 3)
+                    self.assertEqual(sizes(p), [18, 18])
+                    self.assertEqual(len(list(p.iter(W + 'b'))), 2)
+                    self.assertEqual([etree.tostring(n) for n in p[2:-1]], field_xml)
                     self.assertIsNone(p.find(f'{W}pPr/{W}spacing'))
                 else:
                     self.assertEqual(etree.tostring(p), old)
