@@ -101,6 +101,23 @@ def document(content):
                          '</w:sectPr></w:body></w:document>')
 
 
+def continued_table(note=True):
+    """A complete paragraph, then an inline heading and more text beside the caption."""
+    heading = paragraph('Trend', 'Heading2').replace(
+        '</w:pPr>', '<w:rPr><w:vanish/><w:specVanish/></w:rPr></w:pPr>')
+    marker = ('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>'
+              '<w:footnoteReference w:id="6"/></w:r>' if note else '')
+    rest = 'Later estimates were higher'
+    second = paragraph(' A new survey began ' + rest + ' A paragraph').replace(
+        '</w:p>', marker + '<w:r><w:t> continues with biodiversity estimates nearby</w:t></w:r></w:p>')
+    xml = block(heading='before').replace(paragraph(' '.join((*LINES, FULL))),
+                                          paragraph(' '.join(LINES[:3])) + heading + second)
+    commands = [cmd.replace(LINES[3], 'Trend A new survey began') for cmd in page(heading='before')]
+    full = FULL.replace('paragraph', 'paragraph6') if note else FULL
+    commands[-1:] = [f'BT /F 10 Tf 45 405 Td ({rest}) Tj ET', f'BT /F 10 Tf 45 381 Td ({full}) Tj ET']
+    return document(xml), commands
+
+
 class SidecarsTests(unittest.TestCase):
     def setUp(self):
         self.styles = ET.fromstring(f'<w:styles xmlns:w="{W[1:-1]}"><w:style w:styleId="Heading2">'
@@ -171,6 +188,56 @@ class SidecarsTests(unittest.TestCase):
         body[-1].addprevious(heading)
         body[-1].addprevious(following)
         self.check(doc, page(heading='before'))
+
+    def test_run_in_and_its_prose_share_a_narrow_line_before_full_width_resumes(self):
+        for note in (False, True):
+            with self.subTest(note=note):
+                doc, commands = continued_table(note)
+                result = self.check(doc, commands, expected=1)
+                item, = result['items']
+                self.assertEqual(item['continuation_index'], item['anchor_index'] + 2)
+
+    def test_continuation_needs_exact_boundary_heading_body_and_note(self):
+        for old, new in [('Trend', 'Trends'), ('survey began', 'survey ended'), ('higher', 'lower'),
+                         ('paragraph6', 'paragraph9'), ('nearby', 'elsewhere')]:
+            with self.subTest(old=old):
+                doc, commands = continued_table()
+                self.check(doc, [cmd.replace(old, new) for cmd in commands])
+        doc, commands = continued_table()
+        self.check(doc, [cmd.replace(LINES[2], LINES[2][:-6]).replace('Trend', 'counts Trend')
+                         for cmd in commands])  # Same stream, paragraph ends mid-line.
+        doc, commands = continued_table()
+        self.check(doc, [cmd.replace('Trend A new survey began', 'Trend')
+                         .replace('Later estimates', 'A new survey began Later estimates')
+                         for cmd in commands])  # Heading alone, not a run-in.
+        doc, commands = continued_table()
+        self.check(doc, [cmd.replace('survey began', 'survey6 began').replace('paragraph6', 'paragraph')
+                         for cmd in commands])
+        # Even an exact match cannot put a note beside the table.
+        doc, commands = continued_table()
+        body = doc[0][-2]
+        body[1][0].text = ' A new survey'
+        body[3][0].text = ' began Later estimates were higher ' + FULL
+        self.check(doc, [cmd.replace('survey began', 'survey6 began').replace('paragraph6', 'paragraph')
+                         for cmd in commands])
+
+    def test_continuation_cannot_cross_a_barrier_or_rely_on_a_hidden_heading_alone(self):
+        for tag in ('keepNext', 'keepLines', 'numPr', 'pageBreakBefore', 'ins', 'framePr'):
+            with self.subTest(tag=tag):
+                doc, commands = continued_table()
+                ET.SubElement(doc[0][-2][0], W + tag)
+                self.check(doc, commands)
+        for tag in ('br', 'tab', 'endnoteReference', 'footnoteReference'):
+            with self.subTest(tag=tag):
+                doc, commands = continued_table()
+                ET.SubElement(doc[0][-2][1], W + tag)
+                self.check(doc, commands)
+        doc, commands = continued_table()
+        doc[0][-3].find('.//' + W + 'specVanish').set(W + 'val', '0')
+        self.check(doc, commands)
+        doc, commands = continued_table()
+        ET.SubElement(doc[0][-3][0], W + 'keepNext', {W + 'val': '0'})
+        self.check(doc, commands)
 
     def test_left_text_must_continue_past_the_caption_in_the_same_paragraph(self):
         doc = document(block())

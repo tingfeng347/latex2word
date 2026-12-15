@@ -88,13 +88,13 @@ def _heading(p):
 def _continuation(rows, caption_y, left, x):
     """Read left text alongside the caption up to the first full-width row."""
     parts = []
-    for row in rows:
+    for index, row in enumerate(rows):
         # _wrap_box includes the first caption row, with a 2 pt allowance.
         if not caption_y + 2 < row.y <= caption_y + 120 or not left - 3 <= row.words[0]['x0'] <= left + 18:
             continue
         end = row.words[0]['x0']
         words = []
-        for word in row.words:
+        for word in wrap._line_words(rows, index, left, x):
             if word['x0'] - end > 7:
                 break
             words.append(word['text'])
@@ -102,13 +102,73 @@ def _continuation(rows, caption_y, left, x):
         key = floats._key(''.join(words))
         if end > x + 12:
             if len(key) >= 24:
-                return ''.join(parts) + key[:32]
+                return ''.join(parts), key
             return
         parts.append(key)
 
 
+def _plain_body(p, styles):
+    return (p.tag == W + 'p' and floats._val(p, 'pPr/pStyle') in ('', 'Normal', 'BodyText')
+            and not any(floats._paragraph_flag(p, styles, flag) for flag in ('keepNext', 'keepLines', 'numPr')))
+
+
+def _interrupted(node):
+    return next(node.iter(W + 'br', W + 'cr', W + 'tab', W + 'lastRenderedPageBreak', W + 'textDirection',
+                          W + 'endnoteReference', M + 'oMathPara'), None) is not None
+
+
+def _matches_continuation(body, beside, full):
+    """Compare through the entire first full-width line, including any note marker."""
+    text = floats._key(floats._text(body))
+    notes = list(body.iter(W + 'footnoteReference'))
+    if not notes:
+        return text.startswith(beside + full)
+    # The writer's simple numeric note must be visible at its exact offset
+    # on the full-width line. Never skip digits or wrap across the note.
+    if len(notes) != 1:
+        return False
+    note = notes[0]
+    number = note.get(W + 'id', '')
+    if (not re.fullmatch('[1-9][0-9]*', number) or len(note.attrib) != 1
+            or floats._val(note.getparent(), 'rPr/rStyle') != 'FootnoteReference'):
+        return False
+    before = []
+    for node in body.iter(W + 't', M + 't', W + 'footnoteReference'):
+        if node is note:
+            break
+        before.append(node.text or '')
+    pos = len(floats._key(''.join(before)))
+    return (len(beside) < pos < len(beside) + len(full) - len(number)
+            and (text[:pos] + number + text[pos:]).startswith(beside + full))
+
+
+def _continues_after_heading(children, anchor, styles, blocked, lines, first, narrow, full):
+    """Prove one adjacent run-in and its paragraph across the return to full width."""
+    if anchor + 2 >= len(children) or anchor + 1 in blocked or anchor + 2 in blocked:
+        return False
+    heading, body = children[anchor + 1:anchor + 3]
+    if (not _heading(heading) or not floats._paragraph_flag(heading, styles, 'keepNext')
+            or not all(floats._enabled(heading.find(f'{W}pPr/{W}rPr/{W}{tag}')) for tag in ('vanish', 'specVanish'))
+            or _interrupted(heading) or next(heading.iter(W + 'numPr', W + 'footnoteReference'), None) is not None
+            or not _plain_body(body, styles) or _interrupted(body)):
+        return False
+
+    # The first paragraph must finish on a line boundary. A heading by itself
+    # on the next line is not evidence that its kept prose fits alongside.
+    name = floats._key(floats._text(heading))
+    if not name or not narrow.startswith(first + name):
+        return False
+    offset = 0
+    for line in lines:
+        if offset == len(first):
+            return (len(line) > len(name)
+                    and _matches_continuation(body, narrow[offset + len(name):], full))
+        offset += len(line)
+    return False
+
+
 def _anchors(children, item, styles, blocked, label, ref, bounds, box, info):
-    """Match the immediately adjacent left text, allowing one short heading.
+    """Match the immediately adjacent left text and verify its continuation.
 
     A heading can be on its own PDF line or run into the adjacent paragraph.
     Do not skip any other block to find a better match further down the page.
@@ -123,16 +183,13 @@ def _anchors(children, item, styles, blocked, label, ref, bounds, box, info):
             or any(i in blocked for i in range(first, anchor + 1))):
         return
     p = children[anchor]
-    if (floats._val(p, 'pPr/pStyle') not in ('', 'Normal', 'BodyText')
-            or any(floats._paragraph_flag(p, styles, flag) for flag in ('keepNext', 'keepLines'))
-            or p.find(f'{W}pPr/{W}numPr') is not None
-            or floats._paragraph_flag(item.caption, styles, 'keepNext')):
+    if not _plain_body(p, styles) or floats._paragraph_flag(item.caption, styles, 'keepNext'):
         return
     for node in children[first:anchor + 1]:
-        if next(node.iter(W + 'br', W + 'cr', W + 'tab', W + 'lastRenderedPageBreak', W + 'textDirection',
-                          W + 'footnoteReference', W + 'endnoteReference', M + 'oMathPara'), None) is not None:
+        if _interrupted(node) or next(node.iter(W + 'footnoteReference'), None) is not None:
             return
-    width, height, _, prose = box
+    width, height, _, lines = box
+    prose = ''.join(lines)
     # The caption begins within 24 pt of the bottom rule or image. Recover
     # the first line used by _wrap_box and the preceding full line(s).
     rows = ref.rows[label.position.page]
@@ -141,7 +198,8 @@ def _anchors(children, item, styles, blocked, label, ref, bounds, box, info):
     starts = []
     for index, row in enumerate(rows):
         if y - 28 <= row.y <= y + 10 and left - 3 <= row.words[0]['x0'] <= left + 18:
-            key = floats._key(''.join(w['text'] for w in row.words if w['x0'] < right - width - 4))
+            words = wrap._line_words(rows, index, left, right - width)
+            key = floats._key(''.join(w['text'] for w in words if w['x0'] < right - width - 4))
             if key and prose.startswith(key):
                 starts.append(index)
     if len(starts) != 1:
@@ -152,7 +210,8 @@ def _anchors(children, item, styles, blocked, label, ref, bounds, box, info):
         name = floats._key(floats._text(header))
         if not name or not floats._paragraph_flag(header, styles, 'keepNext'):
             return
-        if prose.startswith(name):
+        if lines[0].startswith(name):
+            lines = [lines[0][len(name):], *lines[1:]]
             prose = prose[len(name):]
         elif start and rows[start - 1].key.endswith(name) and rows[start].y - rows[start - 1].y <= 42:
             start -= 1
@@ -165,17 +224,19 @@ def _anchors(children, item, styles, blocked, label, ref, bounds, box, info):
                 or rows[start].y - rows[start - 1].y > 48
                 or not ''.join(r.key for r in rows[max(0, start - 2):start]).endswith(tail)):
             return
-    # A short paragraph can leave the next kept heading and footnoted text
-    # beside the table. WPS may then defer that entire group to the next page.
-    # Require one unbroken paragraph from the top through the first line that
-    # crosses the gutter below the caption, even if the initial words match.
     key = floats._key(floats._text(p))
     info.update(anchor_index=anchor, paragraph_chars=len(key), beside_chars=len(prose))
     resumed = _continuation(rows, label.position.y, left, right - width)
-    if len(prose) < 80 or not resumed or not key.startswith(prose + resumed):
-        info['reason'] = 'wrap not contained in one paragraph'
-        return
-    return anchor
+    if len(prose) >= 80 and resumed:
+        tail, full = resumed
+        narrow = prose + tail
+        if key.startswith(narrow + full[:32]):
+            return anchor
+        if (item.kind == 'Table' and len(key) >= 80
+                and _continues_after_heading(children, anchor, styles, blocked, lines, key, narrow, full)):
+            info.update(continuation_index=anchor + 2, narrow_chars=len(narrow), resumed_chars=len(full))
+            return anchor
+    info['reason'] = 'unmatched wrap continuation'
 
 
 def _carrier(width, gap):

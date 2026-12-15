@@ -246,6 +246,27 @@ def _contained(children):
                     yield replace(item, start=index, nodes=(table,))
 
 
+def _line_words(rows, index, left, x):
+    """Put lowered type back into gaps in the left line, never across the gutter."""
+    words = rows[index].words
+    if index + 1 == len(rows) or rows[index + 1].words[0]['x0'] <= left + 18:
+        return words
+    # Tops alone can put a subscript on the next extraction row, sometimes
+    # alongside unrelated table cells. Require a smaller, overlapping word
+    # that fits between two existing words of this line.
+    result = list(words)
+    for fragment in rows[index + 1].words:
+        if fragment['x1'] > x - 4:
+            break
+        for a, b in zip(words, words[1:]):
+            if (b['x0'] < x - 4 and a['x1'] - 1 <= fragment['x0'] and fragment['x1'] <= b['x0'] + 1
+                    and a['top'] < fragment['top'] < min(a['bottom'], b['bottom'])
+                    and fragment['bottom'] - fragment['top'] < a['bottom'] - a['top']):
+                result.append(fragment)
+                break
+    return sorted(result, key=lambda w: w['x0'])
+
+
 def _wrap_box(item, page, label, bounds, ref):
     """Require right-edge rules or a picture, with real prose beside it."""
     left, right, width = bounds
@@ -269,22 +290,22 @@ def _wrap_box(item, page, label, bounds, ref):
         return
     rows = ref.rows[label.position.page]
     prose, ends = [], []
-    for row in rows:
+    for index, row in enumerate(rows):
         if top - 4 <= row.y <= y + 2:
-            words = [w for w in row.words if left - 3 <= w['x0'] < x - 4]
+            words = [w for w in _line_words(rows, index, left, x) if left - 3 <= w['x0'] < x - 4]
             if words and words[-1]['x1'] > x - 4:
                 return
             if words and words[0]['x0'] <= left + 18:
-                prose.extend(w['text'] for w in words)
+                prose.append(floats._key(''.join(w['text'] for w in words)))
                 ends.append(words[-1]['x1'])
     # Text resuming across the same gutter distinguishes a wrap from two
     # persistent columns, including a one-section DOCX with the wrong layout.
     resumed = False
-    for row in rows:
+    for index, row in enumerate(rows):
         if not y < row.y <= y + 120 or row.words[0]['x0'] > left + 18:
             continue
         end = row.words[0]['x1']
-        for word in row.words[1:]:
+        for word in _line_words(rows, index, left, x)[1:]:
             if word['x0'] - end > 7:
                 break
             end = max(end, word['x1'])
@@ -293,7 +314,7 @@ def _wrap_box(item, page, label, bounds, ref):
             break
     if not resumed or len(ends) < 3 or sum(4 <= x - end <= 24 for end in ends) < 2:
         return
-    return right - x, bottom - top, x - max(ends), floats._key(''.join(prose))
+    return right - x, bottom - top, x - max(ends), prose
 
 
 def _safe_wrap(table, item, width, height, following, text, styles):
@@ -356,7 +377,7 @@ def _wraps(children, section, items, labels, pages, ref, styles, blocked, report
         box = _wrap_box(item, pages[page - 1], label, bounds, ref)
         if not box:
             continue
-        width, height, gap, text = box
+        width, height, gap, lines = box
         info = dict(kind=item.kind, index=item.start, reference_page=page, number=item.number,
                     reference_number=label.number, side='right', width_pt=round(width, 2),
                     gap_pt=round(gap, 2), status='skipped')
@@ -366,7 +387,7 @@ def _wraps(children, section, items, labels, pages, ref, styles, blocked, report
             info['reason'] = 'caption outside table'
         elif (item.end >= len(children) or item.start in blocked or item.end in blocked or page in occupied
               or label.position.y > .75 * ref.heights[page] or obstructed
-              or not _safe_wrap(table, item, width, height, children[item.end], text, styles)):
+              or not _safe_wrap(table, item, width, height, children[item.end], ''.join(lines), styles)):
             info['reason'] = 'unsafe wrap geometry or anchor'
         else:
             info['status'] = 'applied'
