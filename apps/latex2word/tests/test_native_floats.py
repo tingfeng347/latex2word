@@ -279,6 +279,13 @@ class NativeFloats(unittest.TestCase):
                 else:
                     self.assert_untouched(doc, first, second)
 
+    def test_numeric_punctuation_must_agree_across_the_whole_split_paragraph(self):
+        for actual, printed in [('1.2%', '12%'), ('-10%', '+10%'), ('10%', '10')]:
+            with self.subTest(actual=actual):
+                doc = document(p(BEFORE) + p(LEAD + actual + ' ' + ' '.join(CONTINUATION))
+                               + continued_figure() + p(AFTER))
+                self.assert_untouched(doc, (BEFORE, LEAD + printed), (FIG, *CONTINUATION, AFTER))
+
     def test_continuation_needs_unbroken_text_on_both_pages_and_a_clear_majority(self):
         first = (BEFORE, LEAD)
         second = (FIG, *CONTINUATION, AFTER)

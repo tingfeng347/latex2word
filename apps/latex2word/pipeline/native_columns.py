@@ -63,6 +63,26 @@ def _prose(node):
                 yield p
 
 
+def _field_paragraphs(story):
+    """Complex fields can own entire paragraphs with no field runs of their own."""
+    protected = set()
+    depth = 0
+    for node in story.iter(W + 'p', W + 'fldChar'):
+        if node.tag == W + 'p':
+            if depth:
+                protected.add(node)
+            continue
+        protected.update(node.iterancestors(W + 'p'))
+        kind = node.get(W + 'fldCharType')
+        if kind == 'begin':
+            depth += 1
+        elif not depth or kind not in ('separate', 'end'):
+            return None
+        elif kind == 'end':
+            depth -= 1
+    return None if depth else protected
+
+
 def _candidates(document, styles):
     story = document.find(W + 'body')
     if story is None or not len(story) or story[-1].tag != W + 'sectPr':
@@ -70,6 +90,9 @@ def _candidates(document, styles):
     sections = story.findall(f'{W}p/{W}pPr/{W}sectPr') + [story[-1]]
     if sections != list(document.iter(W + 'sectPr')):
         return {}, {}  # Ambiguous ownership (e.g. nested or tracked sections).
+    protected = _field_paragraphs(story)
+    if protected is None:
+        return {}, {}
     supported = _styles(styles)
     paragraphs, groups = {}, {}
     number = len(sections) + 1
@@ -84,6 +107,8 @@ def _candidates(document, styles):
         if not geometry:
             continue
         for p in _prose(node):
+            if p in protected:
+                continue
             style = body._style(p)
             if (style not in supported or len(p.findall(W + 'pPr')) != 1 or not _plain(p.find(W + 'pPr'))
                     or any(e.tag not in (W + 'pPr', W + 'r', W + 'bookmarkStart', W + 'bookmarkEnd') for e in p)

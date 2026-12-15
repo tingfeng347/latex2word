@@ -72,6 +72,7 @@ class _Reference:
 
     def __init__(self, pages):
         self.rows = {}
+        self.lines = []
         self.labels = []
         self.heights = {}
         self.widths = {}
@@ -92,6 +93,7 @@ class _Reference:
                 key = _key(''.join(w['text'] for w in words))
                 if key:
                     rows.append(_Line(y, words, key))
+                    self.lines.append(rows[-1])
                     offsets.append(size)
                     positions.append(_Position(page_number, y))
                     stream.append(key)
@@ -432,15 +434,23 @@ def _anchors(children, occupants, reference):
             if counts[key] == 1 and (location := reference.paragraph(key)) is not None]
 
 
+def _prose_key(text):
+    # Preserve signs, decimal separators and percentages. A line-ending
+    # hyphen in alphabetic prose remains discretionary.
+    text = unicodedata.normalize('NFKC', text).casefold().replace('−', '-')
+    return ''.join(re.findall(r'[^\W_]|(?<=\d)[.,](?=\d)|[+\-](?=\d)|[%‰]', text))
+
+
 def _matches_prose(p, printed):
     """Compare the whole split paragraph, allowing one flat numeric REF cache.
 
     A later counter permutation can change that result. Do not ignore numbers
     in ordinary text or relax matching for a general field instruction.
     """
+    printed = _prose_key(printed)
     codes = list(p.iter(W + 'instrText'))
     if not codes:
-        return _key(_text(p)) == printed
+        return _prose_key(_text(p)) == printed
     if len(codes) != 1 or not re.fullmatch(r'\s*REF\s+[\w.-]+(?:\s+\\h)?\s*', codes[0].text or '', re.I):
         return False
     run = codes[0].getparent()
@@ -449,7 +459,11 @@ def _matches_prose(p, printed):
     cache = _cache(codes[0], _text(p[p.index(run) + 2]))
     if cache is None:
         return False
-    pattern = ''.join(r'\d+' if t is cache else re.escape(_key(t.text or '')) for t in p.iter(W + 't'))
+    # Join adjacent runs before checking punctuation. Keep the counter
+    # boundary explicit so it cannot swallow neighboring literal digits.
+    text = ''.join('\0' if t is cache else t.text or '' for t in p.iter(W + 't'))
+    left, right = text.split('\0')
+    pattern = re.escape(_prose_key(left)) + r'(?<!\d)\d+(?!\d)' + re.escape(_prose_key(right))
     return re.fullmatch(pattern, printed) is not None
 
 
@@ -495,10 +509,12 @@ def _continuation_gap(f, children, anchors, reference, styles, blocked):
     if (head_length < 32 or len(tail) < 2 * head_length or not key.endswith(tail)
             or reference.paragraph(tail) is None):
         return
-    head = [r.key for r in reference.rows[previous.page] if r.y >= previous.y]
-    if head[-1] == str(previous.page):  # standalone folio
+    head = [r for r in reference.rows[previous.page] if r.y >= previous.y]
+    if head and head[-1].key == str(previous.page):  # standalone folio
         head.pop()
-    if _matches_prose(paragraph, ''.join(head) + tail):
+    rows = head + reference.lines[reference.offsets.index(start):reference.offsets.index(end)]
+    printed = ''.join(w['text'] for row in rows for w in row.words)
+    if _matches_prose(paragraph, printed):
         f.continuation = head_length, len(tail)
         return prior, left
 

@@ -114,8 +114,22 @@ class NativeColumnsTests(unittest.TestCase):
         ps[0][0].insert(2, etree.Element(W + 'jc', {W + 'val': 'left'}))
         etree.SubElement(ps[1][2], W + 'br')
         etree.SubElement(ps[5][2], W + 'fldChar', {W + 'fldCharType': 'begin'})
+        etree.SubElement(ps[5][2], W + 'fldChar', {W + 'fldCharType': 'end'})
         ps[6][2][0].text += ' https://example.org'
         self.run_pass([*ps[2:5], *ps[7:]])
+
+    def test_complex_field_spanning_plain_paragraphs_excludes_all_of_its_results(self):
+        ps = self.section()
+        for p, kind in ((ps[0], 'begin'), (ps[0], 'separate'), (ps[-1], 'end')):
+            etree.SubElement(p[2], W + 'fldChar', {W + 'fldCharType': kind})
+        self.run_pass([])
+        ps[0][2].remove(ps[0][2][1])  # Orphan separator and end.
+        self.run_pass([])
+
+    def test_unterminated_field_disables_changes(self):
+        ps = self.section()
+        etree.SubElement(ps[-1][2], W + 'fldChar', {W + 'fldCharType': 'begin'})
+        self.run_pass([])
 
     def test_right_indent_and_custom_style_geometry(self):
         ps = self.section()
