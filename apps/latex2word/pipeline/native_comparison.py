@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import closing
-from ctypes import c_double
-from dataclasses import dataclass
+from ctypes import addressof, c_double, c_float, create_string_buffer
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from itertools import zip_longest
 from math import ceil, hypot, isfinite
@@ -30,15 +30,132 @@ _PDF_LOCK = Lock()  # Serialize PDFium calls even when comparing candidates in t
 _CJK = r'\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af'
 _WORD = re.compile(fr'[{_CJK}]|[^\W_{_CJK}]+')
 _IDEOGRAPH = re.compile(fr'[{_CJK}]')
+_SUBSET = re.compile(r'^[A-Z]{6}\+')
+# These are candidates for a live outline comparison, NOT equivalent names.
+# In particular CMR9, CMMI10 and the bold/italic cuts are different designs.
+_PROBE_FACES = {('CMR10', 'Computer Modern'), ('CMUSerif-Roman', 'CMU Serif')}
 
 
 @dataclass(frozen=True, slots=True)
+class _Face:
+    full_name: str | None
+    name: str | None
+    family: str | None
+    embedded: bool | None
+
+
+def _font_name(getter, font):
+    length = getter(font, None, 0)
+    if not 1 < length <= 4096:
+        return None
+    buf = create_string_buffer(length)
+    if getter(font, buf, length) != length:
+        return None
+    try:
+        name = buf.raw[:-1].decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+    return name if name.strip() and name.isprintable() else None
+
+
+def _face(font):
+    if not font:
+        return _Face(None, None, None, None)
+    full = _font_name(pdf.FPDFFont_GetBaseFontName, font)
+    family = _font_name(pdf.FPDFFont_GetFamilyName, font)
+    embedded = pdf.FPDFFont_GetIsEmbedded(font)
+    return _Face(full, _SUBSET.sub('', full) or None if full else None, family,
+                 bool(embedded) if embedded in (0, 1) else None)
+
+
+def _outline(font, code):
+    """Compare advances and directed contours in PDFium's em coordinates.
+
+    Contour order and the starting vertex can differ after subsetting. Keep
+    every control point, direction and coordinate. No geometric tolerance.
+    """
+    advance, x, y = c_float(), c_float(), c_float()
+    path = pdf.FPDFFont_GetGlyphPath(font, code, 1000)
+    if (not path or not pdf.FPDFFont_GetGlyphWidth(font, code, 1000, advance)
+            or not isfinite(advance.value) or advance.value <= 0):
+        return None
+    count = pdf.FPDFGlyphPath_CountGlyphSegments(path)
+    if not 2 <= count <= 1024:
+        return None
+    contours, edges, controls = [], [], []
+    start = None
+    for i in range(count):
+        seg = pdf.FPDFGlyphPath_GetGlyphPathSegment(path, i)
+        if not seg or not pdf.FPDFPathSegment_GetPoint(seg, x, y):
+            return None
+        point = (x.value, y.value)
+        if not all(map(isfinite, point)):
+            return None
+        kind = pdf.FPDFPathSegment_GetType(seg)
+        if kind == pdf.FPDF_SEGMENT_MOVETO and start is None:
+            start = prev = point
+        elif start is None:
+            return None
+        elif kind == pdf.FPDF_SEGMENT_BEZIERTO and len(controls) < 2:
+            controls.append(point)
+        elif ((kind == pdf.FPDF_SEGMENT_LINETO and not controls)
+              or (kind == pdf.FPDF_SEGMENT_BEZIERTO and len(controls) == 2)):
+            edges.append((prev, *controls, point))
+            controls.clear()
+            prev = point
+        else:
+            return None
+        if pdf.FPDFPathSegment_GetClose(seg):
+            if controls or not edges:
+                return None
+            if prev != start:
+                edges.append((prev, start))
+            first = min(edges)
+            contours.append(min(tuple(edges[j:] + edges[:j])
+                                for j, edge in enumerate(edges) if edge == first))
+            edges.clear()
+            start = None
+    if contours and start is None:
+        return advance.value, tuple(sorted(contours))
+    return None
+
+
+class _PageFonts:
+    """Borrowed PDFium handles are only valid while this page is open."""
+    def __init__(self):
+        self.objects = {}
+        self.fonts = {}
+        self.outlines = {}
+
+    def glyph(self, obj, code):
+        key = addressof(obj.contents)
+        if key not in self.objects:
+            font = pdf.FPDFTextObj_GetFont(obj)
+            ident = addressof(font.contents) if font else None
+            if ident not in self.fonts:
+                self.fonts[ident] = _face(font)
+            self.objects[key] = (ident, font, self.fonts[ident])
+        ident, font, face = self.objects[key]
+        proof = None
+        if (face.embedded and (face.name, face.family) in _PROBE_FACES
+                and code < 128 and chr(code).isalpha()):
+            if (ident, code) not in self.outlines:
+                self.outlines[ident, code] = _outline(font, code)
+            proof = self.outlines[ident, code]
+        return face, proof
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class _Word:
     text: str
     page: int
     x: float
     y: float
     size: float
+    raw: str
+    glyphs: tuple
+    before: str
+    right: float
 
     def point(self):
         return dict(page=self.page, x_pt=round(self.x, 4), y_pt=round(self.y, 4),
@@ -58,7 +175,8 @@ def _text(handle, count, bounds):
     """Preserve the PDFium character index through Unicode and ligature expansion."""
     left, bottom, right, top = bounds
     box = pdf.FS_RECTF()
-    letters, indices = [], []
+    fonts = _PageFonts()
+    letters, indices, glyphs, ends = [], [], [], []
     for i in range(count):
         code = pdf.FPDFText_GetUnicode(handle, i)
         if code == 0xad or (code == 2 and pdf.FPDFText_IsHyphen(handle, i) == 1):
@@ -83,7 +201,10 @@ def _text(handle, count, bounds):
         char = unicodedata.normalize('NFKC', char)
         letters.append(char)
         indices.extend([i] * len(char))
-    return ''.join(letters), indices
+        glyph = fonts.glyph(obj, code) if char != ' ' else None
+        glyphs.extend([glyph] * len(char))
+        ends.extend([box.right] * len(char))
+    return ''.join(letters), indices, glyphs, ends
 
 
 def _page(page, number, offset):
@@ -101,7 +222,8 @@ def _page(page, number, offset):
     words = []
     with closing(page.get_textpage()) as tp:
         handle = tp.raw
-        text, indices = _text(handle, tp.count_chars(), bounds)
+        text, indices, glyphs, ends = _text(handle, tp.count_chars(), bounds)
+        previous = 0
         for token in _WORD.finditer(text):
             i = indices[token.start()]
             if not (pdf.FPDFText_GetCharOrigin(handle, i, x, y)
@@ -120,7 +242,11 @@ def _page(page, number, offset):
             u, v = x.value, y.value
             px, py = ((u - left, top - v), (v - bottom, u - left),
                       (right - u, v - bottom), (top - v, right - u))[rotation]
-            words.append(_Word(token[0].casefold(), number, px, py, font))
+            before = ''.join(text[previous:token.start()].split())
+            previous = token.end()
+            end = ends[previous - 1] - left if not rotation else px + len(token[0]) * font
+            words.append(_Word(token[0].casefold(), number, px, py, font, token[0],
+                               tuple(glyphs[token.start():previous]), before, end))
     chars = Counter(c for c in text if not c.isspace())
     return _Page(size, paper, offset, chars, words)
 
@@ -157,7 +283,7 @@ def _index(pages):
 def _one_line(span):
     """Do not manufacture reference phrases from adjacent columns or page numbers."""
     return all(a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
-               and 0 <= b.x - a.x <= (len(a.text) + 2) * a.size
+               and a.x <= b.x <= a.right + 1.5 * max(a.size, b.size)
                for a, b in zip(span, span[1:]))
 
 
@@ -195,6 +321,11 @@ def _sample(key, span, index, ref, out):
     target = index.get(key)
     if not target:
         sample['status'] = 'ambiguous' if key in index else 'missing'
+        return sample
+    # A bag of characters cannot distinguish "a + b - c" from "a - b + c".
+    # Check internal non-space separators without using them to break ties.
+    if any(x.before != y.before for x, y in zip(span[1:], target[1:])):
+        sample.update(status='missing', reason='changed_separator')
         return sample
     b = target[0]
     distances = [_distance(x, y, ref, out) for x, y in zip(span, target)]
@@ -247,6 +378,67 @@ def _coverage(ref, out):
             'coverage': _ratio(common, expected), 'precision': _ratio(common, actual)}
 
 
+def _font_faces(anchors, samples, index):
+    """Count each reference position once, rejecting conflicting overlaps in either PDF."""
+    forward, reverse = {}, {}
+    for (_, span), sample in zip(anchors, samples, strict=True):
+        for word in span:
+            forward.setdefault(word, set())
+        if sample['status'] == 'matched':
+            for a, b in zip(span, index[tuple(w.text for w in span)], strict=True):
+                forward[a].add(b)
+                reverse.setdefault(b, set()).add(a)
+
+    pairs = {}
+    total = sum(len(a.raw) for a in forward)
+    conflicts = 0
+    for a, targets in forward.items():
+        if not targets:
+            continue
+        if len(targets) != 1 or len(reverse[next(iter(targets))]) != 1:
+            conflicts += len(a.raw)
+            continue
+        b, = targets
+        # Casefold can change length (e.g. ß -> ss). It is not a glyph map.
+        if len(a.raw) != len(b.raw):
+            continue
+        for left, right, (src, p), (dst, q) in zip(a.raw, b.raw, a.glyphs, b.glyphs, strict=True):
+            if left != right:
+                continue
+            key = src, dst
+            if key not in pairs:
+                pairs[key] = dict(reference=asdict(src), exported=asdict(dst), characters=0,
+                                  exact_name=0, same_design=0, substitute=0, unknown=0,
+                                  equal_outlines=set(), different_outlines=set())
+            row = pairs[key]
+            row['characters'] += 1
+            if not (src.name and dst.name and src.embedded and dst.embedded):
+                row['unknown'] += 1
+            elif src.name == dst.name:
+                row['exact_name'] += 1
+            elif p and q and p == q:
+                row['same_design'] += 1
+                row['equal_outlines'].add(left)
+            else:
+                row['substitute'] += 1
+                if p and q:
+                    row['different_outlines'].add(left)
+
+    rows = sorted(pairs.values(), key=lambda row: -row['characters'])
+    for row in rows:
+        for name in ('equal_outlines', 'different_outlines'):
+            row[name] = ''.join(sorted(row[name]))
+    paired = sum(row['characters'] for row in rows)
+    counts = {name: sum(row[name] for row in rows)
+              for name in ('exact_name', 'same_design', 'substitute', 'unknown')}
+    return dict(reference_characters=total, paired_characters=paired,
+                unpaired_characters=total - paired, conflicting_characters=conflicts,
+                coverage=_ratio(paired, total), **counts,
+                exact_name_rate=_ratio(counts['exact_name'], paired),
+                exact_or_design_rate=_ratio(counts['exact_name'] + counts['same_design'], paired),
+                pairs=rows)
+
+
 def compare(reference: Path, exported: Path) -> dict:
     """Compare already-rendered PDFs, returning only JSON data, never an acceptance flag.
 
@@ -257,6 +449,12 @@ def compare(reference: Path, exported: Path) -> dict:
     Same-page requires the whole phrase to stay put. Edges are the first/last
     eligible reference phrases in extraction order, even when lost. Null means
     no evidence or an empty denominator, not zero error.
+
+    font_faces uses deduplicated, case-sensitive NFKC word characters from
+    unique pairs. exact_name compares embedded names minus PDF subset tags.
+    same_design counts only differently named, individually verified glyphs
+    (identical outline and advance), never an entire font by association.
+    Both rates divide by paired_characters, including unknown faces.
     """
     ref, anchors = _reference(reference.read_bytes())
     out = _read(exported)
@@ -293,5 +491,6 @@ def compare(reference: Path, exported: Path) -> dict:
         'size_tolerance_pt': _SIZE_TOLERANCE_PT, 'size_mismatch_pages': mismatches,
         'max_size_delta_pt': max(deltas, default=None),
         'text': _coverage(ref_chars, out_chars), 'anchors': _stats(samples),
+        'font_faces': _font_faces((item for page in anchors for item in page), samples, index),
         'edges': _stats(edges), 'pages': pages,
     }
