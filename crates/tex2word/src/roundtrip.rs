@@ -357,7 +357,10 @@ pub fn to_latex(docx_bytes: &[u8], reconcile: bool) -> Result<Option<String>, Ro
     // Restore the cell-text anchor before diffing. Otherwise a cell change
     // and a neighbouring prose change form a single opaque replacement.
     text_edits::reconcile_tables(&root, &mut manifest_doc, &current);
-    let merged = reconcile_blocks(&manifest_doc.blocks, &current.blocks);
+    let mut merged = reconcile_blocks(&manifest_doc.blocks, &current.blocks);
+    // Keep the original anchors and all existing semantic reconciliation.
+    // A displayed citation can put several blocks in one opaque replacement.
+    text_edits::recover_plain_appends(&root, &mut merged);
     let merged_doc = Document {
         blocks: merged,
         ..manifest_doc
