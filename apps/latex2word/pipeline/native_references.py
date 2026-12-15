@@ -1,5 +1,7 @@
 """Refine already calibrated, editable bibliography entries from the open PDF."""
 from collections import Counter, defaultdict
+from collections.abc import Sequence
+from itertools import groupby
 from pathlib import Path
 import re
 from statistics import median
@@ -10,6 +12,7 @@ from fontTools.ttLib import TTFont
 from lxml import etree
 
 from . import native_body as body, native_fonts as fonts
+from .native_bibliography import DEFAULT_AFTER_TWIPS
 from .native_body import W, _key, _text, _value
 
 
@@ -228,6 +231,10 @@ def _wrap(words, column, indent, space, tracking, scale):
     return lines
 
 
+def _words(entry, widths, size):
+    return [(sum(widths[c] for c in word) * size, len(word)) for word in _text(entry.node).split()]
+
+
 def _width(entries, accepted, column, widths, report):
     groups = defaultdict(list)
     samples = []
@@ -249,7 +256,7 @@ def _width(entries, accepted, column, widths, report):
         text = _key(''.join(g['text'] for row in rows for g in row.chars))
         if text[-rows[0].begin:] != entries[i].text:
             continue
-        words = [(sum(widths[c] for c in word) * size, len(word)) for word in _text(entries[i].node).split()]
+        words = _words(entries[i], widths, size)
         if words and max(x for x, _ in words) <= column - indent:
             samples.append((words, len(rows)))
     profile = report['width_profile'] = body._width(groups)
@@ -276,13 +283,84 @@ def _width(entries, accepted, column, widths, report):
         report.update(tracking_twips=best['tracking_twips'], width_percent=best['width_percent'])
 
 
-def _update(p, report, after, hanging):
+def _page_lines(page, starts, left, indent, pitch, size):
+    """Read short tails missed by the anchors, requiring every entry in full."""
+    rows = iter(sorted(((y, chars) for y, chars in body._rows(page) if y >= starts[0][1].y),
+                       key=lambda row: row[0]))
+    counts, gaps = [], []
+    end = None
+    for entry, start in starts:
+        if end is not None:
+            gaps.append(start.y - end - pitch)
+        remaining, count = entry.text, 0
+        while remaining:
+            y, chars = next(rows, (None, None))
+            if (not chars or abs(y - (end + pitch if count else start.y)) > .06
+                    or abs(chars[0]['x0'] - left - (indent if count else 0)) > .1 * size
+                    or any(abs(c['size'] - size) > .26 for c in chars)):
+                return None
+            text = _key(''.join(c['text'] for c in chars))
+            if not text or not remaining.startswith(text):
+                return None
+            remaining = remaining[len(text):]
+            count += 1
+            end = y
+        counts.append(count)
+    if min(gaps) <= 0 or max(gaps) > pitch or max(gaps) - min(gaps) > .35:
+        return None
+    return counts, median(gaps)
+
+
+def _page_spacing(pages, entries, matches, column, widths, report):
+    """Bound a single reflowable gap when TeX stretches each page differently."""
+    if (report['line_rule'] != 'exact' or report['after_twips'] != DEFAULT_AFTER_TWIPS
+            or not isinstance(pages, Sequence) or len(matches) != len(entries)):
+        return
+    for rows in matches.values():
+        if rows[0].begin or any(a.page != b.page or a.end > b.begin for a, b in zip(rows, rows[1:])):
+            return  # Ambiguous anchors or an entry spanning a page break.
+    size, pitch = report['half_points'] / 2, report['pitch_pt']
+    indent = report['hanging_twips'] / 20
+    starts = [(entry, matches[i][0]) for i, entry in entries.items()]
+    first = starts[0][1]
+    gaps, limits = [], []
+    total = extra = 0
+    for number, group in groupby(starts, key=lambda pair: pair[1].page):
+        batch = list(group)
+        if number != first.page + len(gaps) or len(batch) < 4:
+            return
+        measured = _page_lines(pages[number], batch, first.x, indent, pitch, size)
+        if measured is None:
+            return
+        counts, gap = measured
+        overflow = 0
+        for (entry, _), count in zip(batch, counts):
+            words = _words(entry, widths, size)
+            if not words or max(w for w, _ in words) > column - indent:
+                return
+            estimate = _wrap(words, column, indent, widths[' '] * size,
+                             report['tracking_twips'], report['width_percent'])
+            overflow += max(0, estimate - count)
+        # Pay for extra wraps locally and leave one line free for natural
+        # pagination. Never transfer spare space from a looser page.
+        limits.append(gap - pitch * (overflow + 1) / (len(batch) - 1))
+        gaps.append(gap)
+        total += sum(counts)
+        extra += overflow
+    if len(gaps) < 3 or body._consensus(gaps, .35) is not None:
+        return
+    report['gap_profile'] = dict(pages=len(gaps), reference_lines=total, extra_lines=extra,
+                                 min_gap_pt=round(min(gaps), 3), max_gap_pt=round(max(gaps), 3))
+    report['after_twips'] = max(report['after_twips'], int(min(limits) * 20))
+
+
+def _update(p, report, after, hanging, *, last):
     pp = p.find(W + 'pPr')
     if report['line_rule'] == 'exact':
         spacing = body._property(pp, 'spacing')
         spacing.set(W + 'lineRule', 'exact')
         spacing.set(W + 'line', str(report['line_twips']))
-    if report['after_twips'] != after:
+    if report['after_twips'] < after or (not last and report['after_twips'] > after):
         body._property(pp, 'spacing').set(W + 'after', str(report['after_twips']))
     if report['hanging_twips'] != hanging:
         ind = body._property(pp, 'ind')
@@ -329,7 +407,8 @@ def apply(document, styles, pages, *, exact=True):
             or not 0 <= hanging <= 720 or not 0 <= after <= 480):
         return {**report, 'reason': 'insufficient plain calibrated entries'}
     try:
-        accepted = _measure(body._match(pages, entries), entries, report)
+        matches = body._match(pages, entries)
+        accepted = _measure(matches, entries, report)
     except Exception as error:  # PDF resources are resolved lazily by pdfplumber.
         return {**report, 'reason': 'unavailable reference', 'error': type(error).__name__}
     if not accepted:
@@ -343,9 +422,13 @@ def apply(document, styles, pages, *, exact=True):
     column = body._column(sections[0]) if sections else None
     if widths and column and 120 <= column <= 700:
         _width(entries, accepted, column, widths, report)
+        if (after == DEFAULT_AFTER_TWIPS and _value(sections[0], W + 'cols', 'num') in (None, '1')
+                and control.find(f'{W}sdtPr/{W}lock') is None
+                and control.find(W + 'sdtContent')[-len(ps):] == ps):
+            _page_spacing(pages, entries, matches, column, widths, report)
     if (not report['line_updates'] and after == report['after_twips'] and hanging == report['hanging_twips']
             and family == report['family'] and not report['tracking_twips']):
         return {**report, 'reason': 'no supported adjustment'}
-    for entry in entries.values():
-        _update(entry.node, report, after, hanging)
+    for i, entry in entries.items():
+        _update(entry.node, report, after, hanging, last=i == len(ps) - 1)
     return {**report, 'status': 'applied', 'changed_paragraphs': len(entries)}
