@@ -167,6 +167,16 @@ class WrapTests(unittest.TestCase):
             self.assertEqual((info['number'], info['reference_number']), ('82', '3'))
             self.assertEqual(info['reason'], 'caption outside table')
 
+    def test_small_lowered_word_in_a_line_gap_keeps_its_reading_order(self):
+        # The smaller type starts on a separate PDF extraction row.
+        commands = wrap_reference()
+        commands[6:7] = [line(30, 110, 'These', 10), line(60, 112, '12', 7),
+                         line(70, 110, 'results describe the change', 10)]
+        doc = wrap_source()
+        self.check(doc, commands)  # The number cannot simply be discarded.
+        doc[0][2][1][0].text = doc[0][2][1][0].text.replace('These', 'These 12')
+        self.check(doc, commands, expected='applied')
+
     def test_not_a_sidebar_or_wrong_anchor(self):
         page = wrap_reference()
         self.check(wrap_source(), page[:6])
