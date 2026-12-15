@@ -12,7 +12,7 @@ import pdfplumber
 
 from run_files import file_info, sha256
 from . import (native_blocks, native_body, native_exhibits, native_faces, native_floats,
-               native_folios, native_fonts, native_front, native_headings,
+               native_folios, native_fonts, native_footnotes, native_front, native_headings,
                native_references, native_sidecars, native_tables, native_wrap)
 
 DOCUMENT = 'word/document.xml'
@@ -159,6 +159,12 @@ def _part_edits(archive, roots, document, styles, pages, steps):
     # for collision checks without duplicating the media in memory.
     parts = {name: archive.read(name) if name.endswith(('.xml', '.rels')) else b''
              for name in archive.namelist()}
+    if 'word/footnotes.xml' in parts:
+        parser = etree.XMLParser(resolve_entities=False, no_network=True)
+        notes = etree.fromstring(parts['word/footnotes.xml'], parser)
+        steps['footnotes'] = native_footnotes.apply(notes, document, styles, pages)
+        if steps['footnotes']['status'] == 'applied':
+            changed['word/footnotes.xml'] = _xml(notes)
     settings = _compatibility(parts.get('word/settings.xml'), steps)
     if settings is not None:
         changed['word/settings.xml'] = settings
