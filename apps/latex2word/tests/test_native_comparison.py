@@ -194,7 +194,9 @@ class NativeComparisonTests(unittest.TestCase):
         result = compare(self.ref, self.out)
         faces = result['font_faces']
         changed = text.count('e') + text.count('s')
-        self.assertEqual(faces['pairs'][0]['different_outlines'], 'es')
+        self.assertEqual(faces['pairs'][0]['different_outlines'], 'e')
+        self.assertEqual(faces['pairs'][0]['different_advances'], 's')
+        self.assertIn('s', faces['pairs'][0]['equal_outlines'])
         self.assertEqual(faces['same_design'], len('levelmeasurements') - changed)
         self.assertEqual(faces['substitute'], changed)
         self.assertEqual(faces['unknown'], 4)  # digits outside the outline probe
@@ -282,6 +284,15 @@ class NativeComparisonTests(unittest.TestCase):
         reverse = compare(self.out, self.ref)['anchors']
         self.assertEqual(reverse['mean_distance_pt'], 0)
         self.assertGreater(reverse['mean_word_distance_pt'], 70)
+
+    def test_justified_line_with_repeated_wide_gaps_keeps_its_phrases(self):
+        sentence = FIRST + ' continue every month'
+        document(self.ref, line(sentence))
+        document(self.out, f'BT /F1 10 Tf 20 Tw 40 700 Td ({sentence}) Tj ET')
+        for a, b in ((self.ref, self.out), (self.out, self.ref)):
+            result = compare(a, b)
+            self.assertEqual(result['anchors']['matched'], 4)
+            self.assertGreater(result['anchors']['mean_word_distance_pt'], 0)
 
     def test_discretionary_line_end_hyphen_keeps_the_word(self):
         document(self.ref, line(FIRST))

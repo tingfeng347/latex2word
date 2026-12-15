@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import closing
 from ctypes import addressof, c_double, c_float, create_string_buffer
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from itertools import zip_longest
 from math import ceil, hypot, isfinite
@@ -32,7 +32,7 @@ _WORD = re.compile(fr'[{_CJK}]|[^\W_{_CJK}]+')
 _IDEOGRAPH = re.compile(fr'[{_CJK}]')
 _SUBSET = re.compile(r'^[A-Z]{6}\+')
 _MAX_GAP_EM = 2.0  # A wide blank on a common baseline can be a column gutter.
-# These are candidates for a live outline comparison, NOT equivalent names.
+# These names only identify candidates for a live outline comparison.
 # In particular CMR9, CMMI10 and the bold/italic cuts are different designs.
 _PROBE_FACES = {('CMR10', 'Computer Modern'), ('CMUSerif-Roman', 'CMU Serif')}
 
@@ -123,6 +123,7 @@ def _outline(font, code):
 
 class _PageFonts:
     """Borrowed PDFium handles are only valid while this page is open."""
+
     def __init__(self):
         self.objects = {}
         self.fonts = {}
@@ -157,6 +158,7 @@ class _Word:
     glyphs: tuple
     before: str
     gap_before: float
+    justified: bool = False
 
     def point(self):
         return dict(page=self.page, x_pt=round(self.x, 4), y_pt=round(self.y, 4),
@@ -204,20 +206,24 @@ def _text(handle, count, bounds, rotation):
                 char = ' '
         char = unicodedata.normalize('NFKC', char)
         letters.append(char)
-        indices.extend([i] * len(char))
         glyph, gap = None, 0.0
         if char != ' ':
             glyph = fonts.glyph(obj, code)
             # Measure empty space between adjacent printed boxes, including
             # punctuation. Word length is a poor proxy in a proportional face.
-            start, end = ((box.left, box.right), (box.bottom, box.top),
-                          (-box.right, -box.left), (-box.top, -box.bottom))[rotation]
+            start, end = (box.bottom, box.top) if rotation % 2 else (box.left, box.right)
+            if rotation >= 2:
+                start, end = -end, -start
             if last_end is not None:
                 gap = start - last_end
             last_end = end
-        glyphs.extend([glyph] * len(char))
+        indices.append(i)
+        glyphs.append(glyph)
         gaps.append(gap)
-        gaps.extend([0.0] * (len(char) - 1))
+        if len(char) > 1:
+            indices.extend([i] * (len(char) - 1))
+            glyphs.extend([glyph] * (len(char) - 1))
+            gaps.extend([0.0] * (len(char) - 1))
     return ''.join(letters), indices, glyphs, gaps
 
 
@@ -262,6 +268,7 @@ def _page(page, number, offset, trailing):
             words.append(_Word(token[0].casefold(), number, px, py, font, token[0],
                                tuple(glyphs[token.start():previous]), before, gap))
     chars = Counter(c for c in text if not c.isspace())
+    _mark_justification(words)
     return _Page(size, paper, offset, chars, words, ''.join(text[previous:].split()))
 
 
@@ -298,8 +305,22 @@ def _same_baseline(a, b):
     return a.page == b.page and abs(a.y - b.y) <= 0.4 * max(a.size, b.size)
 
 
+def _mark_justification(words):
+    """Three consecutive, nearly equal wide spaces can occur on justified lines."""
+    for i in range(3, len(words)):
+        end = words[i]
+        if not _MAX_GAP_EM < end.gap_before / end.size <= 3:
+            continue
+        run = words[i - 3:i + 1]
+        gaps = [w.gap_before / w.size for w in run[1:]]
+        if (min(gaps) > _MAX_GAP_EM and max(gaps) <= 3 and max(gaps) - min(gaps) <= 0.1
+                and all(_same_baseline(w, end) for w in run[:-1])):
+            for j in range(i - 2, i + 1):
+                words[j] = replace(words[j], justified=True)
+
+
 def _column_gap(a, b):
-    return b.x < a.x or b.gap_before > _MAX_GAP_EM * max(a.size, b.size)
+    return b.x < a.x or (not b.justified and b.gap_before > _MAX_GAP_EM * max(a.size, b.size))
 
 
 def _one_line(span):
@@ -426,7 +447,7 @@ def _face_pair(src, dst):
         family = 'same' if src.family == dst.family else 'different'
     return dict(reference=asdict(src), exported=asdict(dst), family_relation=family,
                 characters=0, exact_name=0, same_design=0, substitute=0, unknown=0,
-                equal_outlines=set(), different_outlines=set())
+                equal_outlines=set(), different_outlines=set(), different_advances=set())
 
 
 def _glyph_relation(src, dst, p, q):
@@ -469,14 +490,14 @@ def _font_faces(anchors, samples, index):
             row['characters'] += 1
             relation = _glyph_relation(src, dst, p, q)
             row[relation] += 1
-            if relation == 'same_design':
-                row['equal_outlines'].add(left)
-            elif relation == 'substitute' and p and q:
-                row['different_outlines'].add(left)
+            if src.name != dst.name and p and q:
+                row['equal_outlines' if p[1] == q[1] else 'different_outlines'].add(left)
+                if p[0] != q[0]:
+                    row['different_advances'].add(left)
 
     rows = sorted(pairs.values(), key=lambda row: -row['characters'])
     for row in rows:
-        for name in ('equal_outlines', 'different_outlines'):
+        for name in ('equal_outlines', 'different_outlines', 'different_advances'):
             row[name] = ''.join(sorted(row[name]))
     paired = sum(row['characters'] for row in rows)
     counts = {name: sum(row[name] for row in rows)
@@ -497,8 +518,8 @@ def compare(reference: Path, exported: Path) -> dict:
     Pages are 1-based. Size deltas include both paper and visible bounds.
     Text counts compare case-sensitive NFKC character bags by ordinal page
     and globally. Distances follow the first word of each unique casefolded
-    phrase. Internal non-space separators must agree. A same-baseline gap
-    greater than two em breaks a phrase. missing_reasons counts these losses
+    phrase. Internal non-space separators must agree. An isolated same-baseline
+    gap over two em breaks a phrase. missing_reasons counts these losses
     separately from absent word sequences. Word distances and font errors
     average all words within a phrase.
     Same-page requires the whole phrase to stay put. Edges are the first/last
@@ -511,7 +532,8 @@ def compare(reference: Path, exported: Path) -> dict:
     strings independently of style. Unembedded fonts remain unknown.
     same_design counts only differently named, individually verified glyphs
     (identical outline and advance), never an entire font by association.
-    Both rates divide by paired_characters, including unknown faces.
+    substitute covers other different embedded names. Both rates divide
+    by paired_characters, including unknown faces.
     """
     ref, anchors = _reference(reference.read_bytes())
     out = _read(exported)
