@@ -103,6 +103,7 @@ fn ambiguous_sidecars_cannot_silently_fall_back_to_a_stale_manifest() {
         sidecar(&format!("{TABLE}{NOTE}")),
         sidecar(&TABLE.replace("<w:tbl>", &format!("<w:tbl>{NOTE}"))),
         sidecar(&TABLE.replace("Caption", "Normal")),
+        sidecar(&TABLE.replace("</w:pPr>", r#"<w:pStyle w:val="Normal"/></w:pPr>"#)),
         sidecar(&TABLE.replace("Table 7:", "Figure 7:")),
         sidecar(&FIGURE.replace("tex2word:figure", "other")),
         sidecar(&FIGURE.replace("Figure 3:", "Table 3:")),
@@ -120,6 +121,27 @@ fn ambiguous_sidecars_cannot_silently_fall_back_to_a_stale_manifest() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_gap_edited_with_multiple_runs_keeps_formatting_and_tracked_changes() {
+    let read = |content: &str| {
+        read_docx(
+            &docx(&format!(r#"<w:p><w:r><w:t> </w:t></w:r>{content}</w:p>"#)),
+            None,
+        )
+        .unwrap()
+    };
+    let tagged = |runs: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:id w:val="1"/><w:tag w:val="tex2word:run-in-gap"/></w:sdtPr>
+        <w:sdtContent>{runs}</w:sdtContent></w:sdt>"#
+        )
+    };
+    let spacer = "<w:r><w:rPr/><w:t>\u{2002}</w:t></w:r>";
+    assert_eq!(read(&tagged(spacer)), read(""));
+    let runs = format!("{spacer}<w:del><w:r><w:t>Deleted</w:t></w:r></w:del><w:ins><w:r><w:rPr><w:b/></w:rPr><w:t>Added</w:t></w:r></w:ins>");
+    assert_eq!(read(&tagged(&runs)), read(&runs));
 }
 
 #[test]

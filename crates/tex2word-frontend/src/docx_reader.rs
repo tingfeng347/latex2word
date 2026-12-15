@@ -608,7 +608,7 @@ fn sdt_tag(element: &Element) -> Option<&str> {
     element.find(&w("sdtPr"))?.find(&w("tag")).and_then(wval)
 }
 
-/// Both native layout passes emit a tag-only control. Word may add an id.
+/// The native writer emits a tag-only control. Accept an optional Word id.
 fn layout_control_content<'a>(control: &'a Element, tag: &str) -> Option<&'a Element> {
     let [properties, content] = control.children.as_slice() else {
         return None;
@@ -617,6 +617,7 @@ fn layout_control_content<'a>(control: &'a Element, tag: &str) -> Option<&'a Ele
         && properties.is(&w("sdtPr"))
         && content.is(&w("sdtContent"))
         && properties.findall(&w("tag")).len() == 1
+        && properties.findall(&w("id")).len() <= 1
         && properties
             .children
             .iter()
@@ -631,13 +632,48 @@ fn is_run_in_gap(control: &Element) -> bool {
     let [run] = content.children.as_slice() else {
         return false;
     };
-    matches!(run.children.as_slice(), [text] if run.is(&w("r")) && text.is(&w("t"))
-        && matches!(text.text.as_deref(), Some(" " | "\u{2002}" | "\u{2003}")))
+    let text = match run.children.as_slice() {
+        [text] => text,
+        [pr, text] if pr.is(&w("rPr")) => text,
+        _ => return false,
+    };
+    run.is(&w("r"))
+        && text.is(&w("t"))
+        && matches!(text.text.as_deref(), Some(" " | "\u{2002}" | "\u{2003}"))
+}
+
+/// Require the native grid levels visited by `Reader::table`. A new block
+/// outside a cell paragraph would otherwise disappear during recovery.
+fn sidecar_grid(table: &Element) -> bool {
+    fn level(node: &Element, child: &str, properties: &[&str]) -> bool {
+        node.find(&w(child)).is_some()
+            && node
+                .children
+                .iter()
+                .all(|c| c.is(&w(child)) || properties.iter().any(|name| c.is(&w(name))))
+    }
+    level(table, "tr", &["tblPr", "tblGrid"])
+        && table.findall(&w("tr")).iter().all(|row| {
+            level(row, "tc", &["trPr"])
+                && row
+                    .findall(&w("tc"))
+                    .iter()
+                    .all(|cell| level(cell, "p", &["tcPr"]))
+        })
+        && table.iter(Some(&w("sdt"))).is_empty()
+}
+
+fn floating_cell_has_object(table: &Element, cell: &Element) -> bool {
+    table.find_path(&[&w("tblPr"), &w("tblpPr")]).is_some()
+        && cell
+            .children
+            .iter()
+            .any(|child| child.is(&w("tbl")) || sdt_tag(child) == Some(FIG_SDT_TAG))
 }
 
 /// `native_sidecars.py` moves whole body children into one floating cell.
-/// Never send a damaged carrier to the ordinary table reader: it would only
-/// see direct paragraphs and silently drop the nested table or figure.
+/// A damaged carrier must surface a native error to prevent the manifest
+/// from silently restoring the old content.
 fn sidecar_cell(table: &Element) -> R<Option<&Element>> {
     let properties = table.findall(&w("tblPr"));
     if !properties.iter().any(|pr| {
@@ -689,34 +725,15 @@ fn sidecar_cell(table: &Element) -> R<Option<&Element>> {
     };
     let is_caption = |p: &Element| {
         p.is(&w("p"))
+            && p.findall(&w("pPr")).len() == 1
+            && p.find(&w("pPr"))
+                .is_some_and(|pr| pr.findall(&w("pStyle")).len() == 1)
             && style(p).as_deref() == Some("Caption")
             && p.iter(Some(&w("drawing"))).is_empty()
+            && p.iter(Some(&w("sdt"))).is_empty()
     };
     match payload {
-        [inner, caption] if inner.is(&w("tbl")) && is_caption(caption) => {
-            // Only accept a native grid whose contents the table reader visits.
-            if inner.find(&w("tr")).is_none()
-                || inner
-                    .children
-                    .iter()
-                    .any(|c| !c.is(&w("tblPr")) && !c.is(&w("tblGrid")) && !c.is(&w("tr")))
-                || inner.findall(&w("tr")).iter().any(|row| {
-                    row.find(&w("tc")).is_none()
-                        || row
-                            .children
-                            .iter()
-                            .any(|c| !c.is(&w("trPr")) && !c.is(&w("tc")))
-                })
-                || inner.iter(Some(&w("tc"))).iter().any(|cell| {
-                    cell.children
-                        .iter()
-                        .any(|c| !c.is(&w("tcPr")) && !c.is(&w("p")))
-                })
-                || !inner.iter(Some(&w("sdt"))).is_empty()
-            {
-                return Err(native_table_error("unsupported sidecar table content"));
-            }
-        }
+        [inner, caption] if inner.is(&w("tbl")) && is_caption(caption) && sidecar_grid(inner) => {}
         [figure] => {
             let content = layout_control_content(figure, FIG_SDT_TAG)
                 .ok_or_else(|| native_figure_error("sidecar lost its unique figure owner"))?;
@@ -2362,7 +2379,7 @@ impl Reader {
             return Ok(None);
         }
         let tcs = trs[0].findall(&w("tc"));
-        if tcs.len() != 1 {
+        if tcs.len() != 1 || floating_cell_has_object(tbl, tcs[0]) {
             return Ok(None);
         }
         let paras = tcs[0].findall(&w("p"));
@@ -3893,7 +3910,7 @@ impl Reader {
                 // A floating cell without our marker remains a real cell.
                 // Keep its nested objects in place rather than reading just
                 // their neighbouring paragraphs.
-                let blocks = if tc.find(&w("tbl")).is_some() || tc.find(&w("sdt")).is_some() {
+                let blocks = if floating_cell_has_object(tbl, tc) {
                     self.read_body(tc)?
                 } else {
                     let mut blocks = Vec::new();
