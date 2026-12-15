@@ -1,8 +1,135 @@
 //! Narrow text-only updates for blocks whose source structure must survive.
 
-use super::prose_text;
+use super::{contains, fallback_display_text, prose_text};
+use std::collections::HashMap;
 use tex2word_ir::{Block, Document, Inline, Table};
 use tex2word_ooxml::xml::{qn, Element};
+
+// The reader drops note marks and may expose a field result as ordinary text.
+// Compare the original runs against the actual body XML, including note
+// positions, rather than taking a string suffix from a lossy projection.
+#[derive(PartialEq, Eq, Hash)]
+enum Run {
+    Text(String),
+    Footnote,
+    Endnote,
+}
+
+fn source_runs(inlines: &[Inline], runs: &mut Vec<Run>) -> Option<()> {
+    for inline in inlines {
+        match inline {
+            Inline::Text(_) | Inline::Cite(_) => {
+                let text = fallback_display_text(std::slice::from_ref(inline));
+                runs.push(Run::Text(text));
+            }
+            Inline::Footnote(_) => runs.push(Run::Footnote),
+            Inline::Endnote(_) => runs.push(Run::Endnote),
+            Inline::Emphasis(e) => source_runs(&e.inlines, runs)?,
+            Inline::FontSize(f) => source_runs(&f.inlines, runs)?,
+            Inline::Colored(c) => source_runs(&c.inlines, runs)?,
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn body_runs(paragraph: &Element) -> Option<Vec<Run>> {
+    let (properties, children) = paragraph.children.split_first()?;
+    if !properties.is(&qn("w:pPr"))
+        || properties.find(&qn("w:pStyle"))?.get(&qn("w:val"))? != "Normal"
+    {
+        return None;
+    }
+    children
+        .iter()
+        .map(|run| {
+            if !run.is(&qn("w:r")) {
+                return None;
+            }
+            let content = match run.children.as_slice() {
+                [node] => node,
+                [style, node] if style.is(&qn("w:rPr")) => node,
+                _ => return None,
+            };
+            if content.is(&qn("w:t")) {
+                Some(Run::Text(content.text.clone()?))
+            } else if content.is(&qn("w:footnoteReference")) {
+                Some(Run::Footnote)
+            } else if content.is(&qn("w:endnoteReference")) {
+                Some(Run::Endnote)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Recover one extra plain run only for an exact, unique source prefix.
+/// Repeated owners, unchanged copies and competing edits disqualify a match.
+pub(super) fn recover_plain_appends(root: &Element, merged: &mut [Block]) {
+    let Some(body) = root.find(&qn("w:body")) else {
+        return;
+    };
+    // None marks an ambiguous or already matched paragraph. Otherwise keep
+    // the source and its tentative suffix until all native copies are seen.
+    let mut owners = HashMap::new();
+    for block in merged {
+        let Block::Paragraph(p) = block else { continue };
+        if !contains(&p.inlines, |n| {
+            matches!(
+                n,
+                Inline::Cite(_) | Inline::Footnote(_) | Inline::Endnote(_)
+            )
+        }) {
+            continue;
+        }
+        let mut runs = Vec::new();
+        if source_runs(&p.inlines, &mut runs).is_some()
+            && runs
+                .iter()
+                .any(|r| matches!(r, Run::Text(t) if !t.trim().is_empty()))
+        {
+            owners
+                .entry(runs)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some((p, None)));
+        }
+    }
+    if owners.is_empty() {
+        return;
+    }
+    for paragraph in body.findall(&qn("w:p")) {
+        let Some(mut runs) = body_runs(paragraph) else {
+            continue;
+        };
+        if let Some(owner) = owners.get_mut(&runs) {
+            *owner = None;
+            continue;
+        }
+        let Some(Run::Text(extra)) = runs.pop() else {
+            continue;
+        };
+        let Some(owner) = owners.get_mut(&runs) else {
+            continue;
+        };
+        let Some((p, None)) = owner.take() else {
+            continue;
+        };
+        if !extra.trim().is_empty()
+            && paragraph
+                .children
+                .last()
+                .is_some_and(|r| r.children.len() == 1)
+        {
+            *owner = Some((p, Some(extra)));
+        }
+    }
+    for (p, text) in owners.into_values().flatten() {
+        if let Some(text) = text {
+            p.inlines.push(Inline::text(text));
+        }
+    }
+}
 
 // Word splits nested emphasis into runs and may add layout font sizes. Compare
 // their leaves, never transplant the native wrappers into the source.

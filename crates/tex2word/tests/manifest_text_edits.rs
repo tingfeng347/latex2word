@@ -158,3 +158,71 @@ fn cell_text_is_escaped_and_native_layout_font_size_is_not_imported() {
         latex(&docx, false).replacen("curated &", r"A\_50\% \& B &", 1)
     );
 }
+
+// Plain citations reappear as displayed text, so two adjacent paragraphs can
+// form a single replacement even when only the first has been edited.
+const MIXED: &str = r"\documentclass{article}\begin{document}
+Research\footnote{Keep this note.} with \textsc{Case} and \cite{alpha} ends.
+
+Adjacent \cite{beta} remains unchanged.
+\end{document}";
+
+fn append_run(docx: &[u8], extra: &str) -> Vec<u8> {
+    let end = " ends.</w:t></w:r>";
+    edit(docx, &[(end, &format!("{end}{extra}"))], true)
+}
+
+const APPEND: &str = r#"<w:r><w:t xml:space="preserve"> A_50% &amp; B.</w:t></w:r>"#;
+
+#[test]
+fn plain_append_preserves_source_citations_notes_and_adjacent_paragraphs() {
+    for source in [
+        MIXED.to_string(),
+        MIXED.replace("Adjacent \\cite{beta} remains unchanged.", ""),
+    ] {
+        let docx = convert_source(&source, ".", &ConvertOptions::default())
+            .unwrap()
+            .docx;
+        let original = latex(&docx, false);
+        assert!(original.contains(r"\footnote{Keep this note.}"));
+        assert!(original.contains(r"\citep{alpha}"));
+        assert_eq!(latex(&docx, true), original);
+        let edited = append_run(&docx, APPEND);
+        assert_eq!(latex(&edited, false), original);
+        assert_eq!(
+            latex(&edited, true),
+            original.replacen(" ends.", r" ends. A\_50\% \& B.", 1)
+        );
+    }
+}
+
+#[test]
+fn mixed_append_does_not_pick_up_field_results_or_changed_prefixes() {
+    let docx = convert_source(MIXED, ".", &ConvertOptions::default())
+        .unwrap()
+        .docx;
+    let original = latex(&docx, false);
+    let field = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>DATE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 2026</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    assert_eq!(latex(&append_run(&docx, field), true), original);
+    let changed = edit(&docx, &[(">Research</w:t>", ">Different</w:t>")], true);
+    assert_eq!(latex(&append_run(&changed, APPEND), true), original);
+}
+
+#[test]
+fn identical_display_with_different_source_notes_does_not_guess_the_owner() {
+    let source = r"\documentclass{article}\begin{document}
+Same\footnote{First note} \cite{alpha} ends.
+
+Same\footnote{Other note} \cite{alpha} ends.
+\end{document}";
+    let docx = convert_source(source, ".", &ConvertOptions::default())
+        .unwrap()
+        .docx;
+    let end = " ends.</w:t></w:r></w:p><w:sectPr";
+    let edited = edit(
+        &docx,
+        &[(end, &format!(" ends.</w:t></w:r>{APPEND}</w:p><w:sectPr"))],
+        true,
+    );
+    assert_eq!(latex(&edited, true), latex(&docx, false));
+}
