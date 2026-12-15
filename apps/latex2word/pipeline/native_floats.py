@@ -183,6 +183,7 @@ class _Float:
     side: str | None = None
     reason: str = ''
     bracket: tuple | None = None
+    continuation: tuple[int, int] | None = None
 
     @property
     def end(self):
@@ -431,6 +432,77 @@ def _anchors(children, occupants, reference):
             if counts[key] == 1 and (location := reference.paragraph(key)) is not None]
 
 
+def _matches_prose(p, printed):
+    """Compare the whole split paragraph, allowing one flat numeric REF cache.
+
+    A later counter permutation can change that result. Do not ignore numbers
+    in ordinary text or relax matching for a general field instruction.
+    """
+    codes = list(p.iter(W + 'instrText'))
+    if not codes:
+        return _key(_text(p)) == printed
+    if len(codes) != 1 or not re.fullmatch(r'\s*REF\s+[\w.-]+(?:\s+\\h)?\s*', codes[0].text or '', re.I):
+        return False
+    run = codes[0].getparent()
+    if run.getparent() is not p or p.index(run) + 2 >= len(p):
+        return False
+    cache = _cache(codes[0], _text(p[p.index(run) + 2]))
+    if cache is None:
+        return False
+    pattern = ''.join(r'\d+' if t is cache else re.escape(_key(t.text or '')) for t in p.iter(W + 't'))
+    return re.fullmatch(pattern, printed) is not None
+
+
+def _continuation_gap(f, children, anchors, reference, styles, blocked):
+    """A page-top figure may interrupt a paragraph that Word must keep whole.
+
+    Prefer the earlier gap only when at least twice as much of that paragraph
+    follows the caption as precedes it. Require adjacent prose on both sides
+    and an exact reconstruction across the page turn, not just fragment hits.
+    """
+    left, right = f.bracket
+    position = f.label.position
+    if (f.kind != 'Figure' or f.number != f.label.number or not _plain_control(f.nodes[0], FIGURE, 2)
+            or not _picture(f.content) or _paragraph_flag(f.caption, styles, 'keepNext')
+            or (right != left + 1 and (f.start != left + 1 or f.end != right))):
+        return
+    for p, flag in ((f.content, 'keepNext'), (f.caption, 'keepLines')):
+        prop = p.find(f'{W}pPr/{W}{flag}')
+        if prop is not None and not _enabled(prop):
+            return
+    # Allow the same figure to be in either gap already on a subsequent pass.
+    prior = f.start - 1 if f.end == left else left - 1
+    locations = dict(anchors)
+    previous = locations[left]
+    if (previous.page + 1 != position.page or prior not in locations or prior in blocked
+            or locations[prior].page != previous.page or locations[prior] >= previous
+            or _paragraph_flag(children[prior], styles, 'keepNext')
+            or reference.paragraph(f.key) != position):
+        return
+    paragraph = children[left]
+    if next(paragraph.iter(W + 'footnoteReference', W + 'endnoteReference', W + 'numPr', W + 'br',
+                           W + 'cr', W + 'sdt', W + 'hyperlink', M + 'oMath'), None) is not None:
+        return
+    # Both keys are unique. Take only complete rows between the full caption
+    # and the next body anchor, never a fragment of either boundary line.
+    start = reference.stream.find(f.key) + len(f.key)
+    end = reference.stream.find(_key(_text(children[right]))[:32])
+    if start not in reference.offsets or end not in reference.offsets or start >= end:
+        return
+    tail = reference.stream[start:end]
+    key = _key(_text(paragraph))
+    head_length = len(key) - len(tail)
+    if (head_length < 32 or len(tail) < 2 * head_length or not key.endswith(tail)
+            or reference.paragraph(tail) is None):
+        return
+    head = [r.key for r in reference.rows[previous.page] if r.y >= previous.y]
+    if head[-1] == str(previous.page):  # standalone folio
+        head.pop()
+    if _matches_prose(paragraph, ''.join(head) + tail):
+        f.continuation = head_length, len(tail)
+        return prior, left
+
+
 def _slot(f, children, occupants, anchors, reference, styles, blocked):
     """Find a unique paragraph gap containing this caption in PDF reading order."""
     position = f.label.position
@@ -475,6 +547,9 @@ def _slot(f, children, occupants, anchors, reference, styles, blocked):
                   len(''.join(t.text or '' for t in p.iter(W + 't'))) < 10 and slot == right):
             return None
     f.bracket = left, right
+    if earlier := _continuation_gap(f, children, anchors, reference, styles, blocked):
+        f.bracket = earlier
+        slot = left
     if f.start <= slot <= f.end:
         return f.start
     return slot
@@ -783,6 +858,9 @@ def apply(document, styles, pages):
             else:
                 record['before_index'] = moves[f]
             record['anchor'] = 'consecutive floats' if f in tail else 'body paragraphs'
+            if f.continuation:
+                record['anchor'] = 'paragraph continuation'
+                record['prefix_chars'], record['continuation_chars'] = f.continuation
             if f.bracket:
                 record['paragraph_indices'] = list(f.bracket)
         elif f.start in multi:

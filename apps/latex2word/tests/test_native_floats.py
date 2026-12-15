@@ -23,6 +23,11 @@ ROW_B = 'Morning minimum Evening maximum'
 PIC = '<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r></w:p>'
 CAP = f'Table 1: {A}'
 FIG = f'Figure 1: {F}'
+LEAD = 'The methods compared in the first trial rely on Table '
+CONTINUATION = ('Repeated assessments then show the same effect',
+                'across several independent sets of measurements.',
+                'Each experiment uses a different sampling interval',
+                'to avoid introducing a bias into the final score.')
 
 
 def reference(*pages):
@@ -86,6 +91,12 @@ def caption(number, title):
     return p('Table ', 'Caption', '<w:keepLines/>',
              f'<w:bookmarkStart w:id="{number}" w:name="tab{number}"/>{seq}'
              f'<w:bookmarkEnd w:id="{number}"/>{text(": " + title)}')
+
+
+def continued_figure():
+    picture = PIC.replace('<w:p>', '<w:p><w:pPr><w:keepNext/></w:pPr>')
+    title = caption(1, F).replace('Table', 'Figure').replace('tab1', 'fig1')
+    return control('figure', picture + title)
 
 
 class NativeFloats(unittest.TestCase):
@@ -235,6 +246,75 @@ class NativeFloats(unittest.TestCase):
                 self.assertEqual(len(list(doc.iter(W + 'keepNext'))), 1)
                 self.assertEqual(len(list(doc.iter(W + 'keepLines'))), 1)
                 self.assertFalse(list(doc.iter(W + 'pageBreakBefore', W + 'br')))
+
+    def test_figure_before_dominant_continuation_keeps_paragraph_and_fields_whole(self):
+        # The cached REF changes between formats. Only the result digit differs.
+        paragraph = p(LEAD, extra=field(r'REF tab2 \h', 4) + text(' for input. ' + ' '.join(CONTINUATION)))
+        pages = ((BEFORE, LEAD + '3 for input.', '1'), (FIG, *CONTINUATION, AFTER))
+        for delayed in (True, False):
+            end = (p(AFTER), continued_figure())
+            doc = document(p(BEFORE) + paragraph + ''.join(end if delayed else reversed(end)))
+            body = doc.find(W + 'body')
+            before, split = body[:2]
+            figure = body.find(W + 'sdt')
+            originals = [ET.tostring(node) for node in (split, figure)]
+            result = self.run_apply(doc, *pages)
+            self.assertEqual((result['moved'], result['seq_updated'], result['ref_updated']), (1, 0, 0))
+            self.assertEqual(list(body[:3]), [before, figure, split])
+            self.assertEqual([ET.tostring(node) for node in (split, figure)], originals)
+            self.assertEqual(result['items'][0]['paragraph_indices'], [0, 1])
+            self.assertEqual(result['items'][0]['anchor'], 'paragraph continuation')
+
+    def test_continuation_only_allows_a_verified_field_result_to_differ(self):
+        first = (BEFORE, LEAD + '3')
+        second = (FIG, *CONTINUATION, AFTER)
+        for result in (text('3'), text('4'), field(r'REF tab2 \r', 4), field('PAGEREF tab2', 4)):
+            with self.subTest(result=result):
+                paragraph = p(LEAD, extra=result + text(' '.join(CONTINUATION)))
+                doc = document(p(BEFORE) + paragraph + continued_figure() + p(AFTER))
+                if result == text('3'):
+                    record = self.run_apply(doc, first, second)['items'][0]
+                    self.assertEqual((record['before_index'], record['paragraph_indices']), (1, [0, 1]))
+                    self.assertGreaterEqual(record['continuation_chars'], 2 * record['prefix_chars'])
+                else:
+                    self.assert_untouched(doc, first, second)
+
+    def test_continuation_needs_unbroken_text_on_both_pages_and_a_clear_majority(self):
+        first = (BEFORE, LEAD)
+        second = (FIG, *CONTINUATION, AFTER)
+        xml = p(BEFORE) + p(LEAD + ' '.join(CONTINUATION)) + continued_figure() + p(AFTER)
+        for pages in ((first + ('unrelated text',), second),
+                      ((BEFORE, LEAD.replace('trial', 'study')), second),
+                      (first, (FIG, 'Other prose', *CONTINUATION, AFTER)),
+                      (first, (FIG + ' ' + CONTINUATION[0], *CONTINUATION[1:], AFTER)),
+                      (first, (FIG, *CONTINUATION, 'Other prose ' + AFTER)),
+                      (first, (FIG, *CONTINUATION[:-1], AFTER)),
+                      (first, (FIG, *CONTINUATION, 'Other prose', AFTER)),
+                      ((BEFORE, LEAD, *CONTINUATION[:2]), (FIG, *CONTINUATION[2:], AFTER)),
+                      (first, ('Figure 2: ' + F, *CONTINUATION, AFTER)),
+                      (first, second, (AFTER,))):
+            with self.subTest(pages=pages):
+                self.assert_untouched(document(xml), *pages)
+        self.assert_untouched(document(xml, columns=2), first, second)
+
+    def test_continuation_never_crosses_protected_boundaries_or_breaks_keep_chains(self):
+        paragraph = p(LEAD + ' '.join(CONTINUATION))
+        figure = continued_figure()
+        for flag in ('keepNext', 'keepLines'):
+            no_keep = figure.replace(f'<w:{flag}/>', f'<w:{flag} w:val="0"/>')
+            self.assert_untouched(document(p(BEFORE) + paragraph + no_keep + p(AFTER)),
+                                  (BEFORE, LEAD), (FIG, *CONTINUATION, AFTER))
+        for pair in (p(BEFORE, prop='<w:keepNext/>') + paragraph,
+                     p(BEFORE, 'Heading1') + paragraph,
+                     p(BEFORE) + p('', prop='<w:sectPr/>') + paragraph,
+                     p(BEFORE, extra='<w:bookmarkStart w:id="7" w:name="section"/>')
+                     + p(LEAD + ' '.join(CONTINUATION), extra='<w:bookmarkEnd w:id="7"/>'),
+                     p(BEFORE, extra='<w:r><w:fldChar w:fldCharType="begin"/></w:r>')
+                     + p(LEAD + ' '.join(CONTINUATION), extra='<w:r><w:fldChar w:fldCharType="end"/></w:r>'),
+                     p(BEFORE) + paragraph.replace('</w:p>', '<w:r><w:footnoteReference w:id="2"/></w:r></w:p>')):
+            with self.subTest(pair=pair):
+                self.assert_untouched(document(pair + figure + p(AFTER)),
+                                      (BEFORE, LEAD), (FIG, *CONTINUATION, AFTER))
 
     def test_table_above_only_when_rows_identify_the_side(self):
         doc = document(p(BEFORE) + p(AFTER) + table() + p(CAP, 'Caption'), columns=2)
