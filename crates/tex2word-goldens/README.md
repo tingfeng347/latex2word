@@ -96,3 +96,19 @@ for stage in convert reverse_all; do
     cmp "$audit/generated/$stage.json" "crates/tex2word-goldens/tests/fork/$stage.json"
 done
 ```
+
+## Inline nested cells on DOCX readback
+
+The reader now keeps the inner table in the first cell of `228fe155a133d923`
+(`Zeta` beside `B`) and the second cell of `4acf7d957fa31b5c` (`outer` beside
+a two-by-two table containing `a` through `d`). The list item in the former
+still reads as paragraph text. Only the `read` and `foreign` digests change.
+All package, reconciliation and edit expectations remain pinned. The migration
+uses explicit expected trees and LaTeX, with no calls to the implementation.
+
+```sh
+review=$(mktemp -d)
+git show b737f2e^:crates/tex2word-goldens/tests/fork/reverse_all.json > "$review/parent.json"
+python3 tools/golden/gen_nested_readback_deltas.py "$review/parent.json" "$review/out"
+cmp "$review/out/reverse_all.json" crates/tex2word-goldens/tests/fork/reverse_all.json
+```
