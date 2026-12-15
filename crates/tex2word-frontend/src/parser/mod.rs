@@ -751,12 +751,13 @@ fn resolve_bibliography(
         // In sigconf the author/year fields describe the references, not
         // their visible labels. Preserve BBL order even for uncited entries.
         let mut nocite = nocite;
-        let style = if acm_numeric
+        let acm_numeric = acm_numeric
             && builder.thebib_items.is_empty()
             && bbl_items.values().all(|item| {
                 !item.csl_fields.contains_key("_label")
                     || item.csl_fields.contains_key("_author_label")
-            }) {
+            });
+        let style = if acm_numeric {
             nocite.push("*".into());
             "numeric".to_owned()
         } else {
@@ -771,7 +772,7 @@ fn resolve_bibliography(
         if bstyle == "numeric" {
             bibliography::numeric_metadata(&mut bbl_items, None);
         }
-        tex2word_bib::render::resolve_citations(
+        let resolved = tex2word_bib::render::resolve_citations(
             doc,
             &bbl_items,
             &bstyle,
@@ -779,6 +780,9 @@ fn resolve_bibliography(
             csl_path,
             &nocite,
         );
+        if acm_numeric {
+            bibliography::format_acm_citations(doc, &resolved);
+        }
         builder
             .report
             .info("\\bibliography", "used the .bbl (formatted .bst output)");

@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use tex2word_bib::{bbl, bibtex, render};
-use tex2word_ir::{CSLItem, ConversionReport, Dict, Document, Inline, Value};
+use tex2word_ir::{walk, CSLItem, Cite, ConversionReport, Dict, Document, Inline, Value};
 
 use super::builder::Builder;
 
@@ -262,6 +262,56 @@ pub(crate) fn numeric_metadata(items: &mut Dict<CSLItem>, prefix: Option<&str>) 
         }
         items.insert(item.id.clone(), item);
     }
+}
+
+/// acmart's default `acmnumeric` selects natbib `sort&compress`. Work on
+/// resolved BBL numbers only: even a missing key can look like a number.
+fn acm_numeric_marker(cite: &Cite, biblio: &render::Biblio) -> Option<String> {
+    if cite.keys.len() < 2 || !matches!(cite.mode.as_str(), "paren" | "bare" | "num") {
+        return None;
+    }
+    let mut numbers = cite
+        .keys
+        .iter()
+        .map(|key| biblio.numbers.get(key).copied())
+        .collect::<Option<Vec<_>>>()?;
+    numbers.sort_unstable();
+    let mut parts = Vec::new();
+    for run in numbers.chunk_by(|a, b| a + 1 == *b) {
+        match run {
+            [first, _, .., last] => parts.push(format!("{first}–{last}")),
+            _ => parts.extend(run.iter().map(i64::to_string)),
+        }
+    }
+    let mut marker = parts.join(", ");
+    if cite.mode == "num" {
+        return Some(marker);
+    }
+    if let Some(pre) = &cite.prefix {
+        marker = format!("{pre} {marker}");
+    }
+    if let Some(post) = &cite.suffix {
+        marker = format!("{marker}, {post}");
+    }
+    if cite.mode == "paren" {
+        marker = format!("[{marker}]");
+    }
+    Some(marker)
+}
+
+/// Keep all original keys in source order for citation fields and LaTeX readback.
+pub(super) fn format_acm_citations(doc: &mut Document, biblio: &render::Biblio) {
+    let format = |inlines: &mut Vec<Inline>| {
+        for inline in inlines {
+            if let Inline::Cite(cite) = inline {
+                if let Some(marker) = acm_numeric_marker(cite, biblio) {
+                    cite.rendered = Some(marker);
+                }
+            }
+        }
+    };
+    walk::meta_inline_lists_mut(&mut doc.meta, format);
+    walk::inline_lists_mut(&mut doc.blocks, format);
 }
 
 pub(crate) fn selected_style(
