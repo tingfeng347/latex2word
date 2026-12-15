@@ -72,7 +72,29 @@ def _plain_runs(p):
             yield run
 
 
-def _paragraphs(body):
+def _field_boundaries(body):
+    """Protect field results spanning multiple runs, paragraphs or containers."""
+    protected = set()
+    depth = 0
+    for i, node in enumerate(body):
+        if depth:
+            protected.add(i)
+        for marker in node.iter(W + 'fldChar'):
+            kind = marker.get(W + 'fldCharType')
+            if marker.getparent().tag != W + 'r' or marker.getparent().getparent() is not node:
+                protected.add(i)
+            if kind == 'begin':
+                depth += 1
+            elif not depth or kind not in ('separate', 'end'):
+                return set(range(len(body)))
+            elif kind == 'end':
+                depth -= 1
+        if depth:
+            protected.add(i)
+    return protected
+
+
+def _paragraphs(body, *, inline=None):
     headings = [i for i, p in enumerate(body) if p.tag == W + 'p'
                 and _style(p).startswith(('Heading', 'UnnumberedHeading'))]
     start = headings[0] + 1 if headings else 0
@@ -80,12 +102,13 @@ def _paragraphs(body):
         return {}  # No reliable boundary between front matter and prose.
     paragraphs = {}
     column = None
+    protected = _field_boundaries(body)
     for i, p in reversed(list(enumerate(body))[start:]):
         section = p if p.tag == W + 'sectPr' else p.find(f'{W}pPr/{W}sectPr')
         if section is not None:
             column = _column(section)
             continue
-        if p.tag != W + 'p' or _style(p) != 'Normal':
+        if i in protected or p.tag != W + 'p' or _style(p) != 'Normal':
             continue
         pp = p.find(W + 'pPr')
         if (_value(pp, W + 'jc') not in (None, 'both', 'left', 'start')
@@ -96,7 +119,13 @@ def _paragraphs(body):
         indent = pp.find(W + 'ind')
         if indent is not None and set(indent.attrib) - {W + 'firstLine'}:
             continue
-        if next(p.iter(M + 'oMath', M + 'oMathPara', W + 'drawing', W + 'object', W + 'pict',
+        equations = list(p.iter(M + 'oMath'))
+        if equations and (inline is None or pp.find(W + 'spacing') is not None
+                          or _value(pp, W + 'jc') != 'both' or pp.find(W + 'ind') is not None
+                          or any(eq.getparent() is not p or eq.find('.//' + M + 't') is None
+                                 for eq in equations)):
+            continue
+        if next(p.iter(M + 'oMathPara', W + 'drawing', W + 'object', W + 'pict',
                        W + 'tbl', W + 'br', W + 'cr', W + 'tab', W + 'del', W + 'ins',
                        W + 'txbxContent', W + 'moveFrom', W + 'moveTo'), None) is not None:
             continue
@@ -111,7 +140,8 @@ def _paragraphs(body):
         text = _key(raw)
         runs = list(_plain_runs(p))
         if len(text) >= 2 * ANCHOR and sum(len(_key(_text(r))) for r in runs) >= 0.5 * len(text):
-            paragraphs[i] = _Paragraph(p, text, runs, column)
+            destination = inline if equations else paragraphs
+            destination[i] = _Paragraph(p, text, runs, column)
     return paragraphs
 
 
@@ -193,8 +223,8 @@ def _consensus(values, tolerance, minimum=3):
     return None
 
 
-def _measure(matches, paragraphs, report):
-    """Vote by paragraph, not by glyph or line. Reject non-unique PDF evidence."""
+def _observations(matches, paragraphs):
+    """Reject non-unique or inconsistent PDF evidence for each paragraph."""
     samples = {}
     for i, lines in matches.items():
         lines.sort(key=lambda line: line.begin)
@@ -213,6 +243,12 @@ def _measure(matches, paragraphs, report):
         pitch = _consensus(pairs, 0.35, minimum=1)
         if pitch is not None:
             samples[i] = (face, round(size * 2), pitch, len(pairs))
+    return samples
+
+
+def _measure(matches, paragraphs, report):
+    """Vote by paragraph, not by glyph or line."""
+    samples = _observations(matches, paragraphs)
     report.update(matched_paragraphs=len(matches), paired_paragraphs=len(samples))
     if len(samples) < max(3, 0.3 * len(paragraphs)):
         return {}
@@ -480,13 +516,13 @@ def _property(pp, tag):
     return node
 
 
-def _apply_paragraph(p, report, indent, after, before, update_size, width):
+def _apply_paragraph(p, report, indent, after, before, update_size, width, *, rule='exact'):
     changed = False
     pp = p.node.find(W + 'pPr')
     spacing = _property(pp, 'spacing')
     if not any(W + k in spacing.attrib for k in ('line', 'lineRule')):
         spacing.set(W + 'line', str(report['line_twips']))
-        spacing.set(W + 'lineRule', 'exact')
+        spacing.set(W + 'lineRule', rule)
         report['line_updates'] += 1
         changed = True
     for side, value in (('after', after), ('before', before)):
@@ -543,6 +579,31 @@ def _safe_height(p, half):
     return True
 
 
+def _inline_prose(inline, matches, report):
+    """Use a plain-prose width profile without letting formulas vote for it.
+
+    Only direct, unstyled word runs can be fitted. The math object keeps its
+    own metrics and the line must be able to grow to contain its full height.
+    """
+    profiles = {item['column_pt']: item for item in report.get('width_profiles', ())
+                if 'width_percent' in item and (item['width_percent'] != 100 or item['tracking_twips'])}
+    if not profiles or report.get('assumed_substitution'):
+        return
+    for i, (face, half, pitch, _) in sorted(_observations(matches, inline).items()):
+        p = inline[i]
+        if (p.column not in profiles or face != report['reference_font'] or half != report['half_points']
+                or abs(pitch - report['pitch_pt']) > .35 or not _safe_height(p, half)
+                or sum(c.isascii() for c in p.text) < .8 * len(p.text)):
+            continue
+        # A narrow passage flowing beside a table can have the same type as
+        # the main column. Require two actual lines reaching the full measure.
+        full = [line for line in matches[i] if .92 * p.column <= line.chars[-1]['x1'] - line.x <= 1.02 * p.column]
+        if len(full) < 2:
+            continue
+        _apply_paragraph(p, report, None, None, None, False, profiles[p.column], rule='atLeast')
+        report.setdefault('inline_math_indices', []).append(i)
+
+
 def apply(document, styles, pages):
     """Calibrate matching top-level Normal prose. The caller owns XML and PDF."""
     report = dict(status='skipped', changed_paragraphs=0, changed_runs=0, size_updates=0,
@@ -552,12 +613,14 @@ def apply(document, styles, pages):
     if body is None or normal is None or any(normal.find(W + key) is not None
                                             for key in ('basedOn', 'pPr', 'rPr')):
         return {**report, 'reason': 'missing_body_or_custom_normal'}
-    paragraphs = _paragraphs(body)
+    inline = {}
+    paragraphs = _paragraphs(body, inline=inline)
     report['eligible_paragraphs'] = len(paragraphs)
     if len(paragraphs) < 3:
         return {**report, 'reason': 'insufficient_plain_prose'}
     try:
-        matches = _match(pages, paragraphs)
+        all_matches = _match(pages, paragraphs | inline)
+        matches = {i: lines for i, lines in all_matches.items() if i in paragraphs}
     except Exception as error:  # pdfplumber resolves page resources lazily
         return {**report, 'reason': 'pdf_unavailable', 'error': type(error).__name__}
     accepted = _measure(matches, paragraphs, report)
@@ -580,6 +643,8 @@ def apply(document, styles, pages):
                         and not any(styles.find(pp + W + tag) is not None for tag in ('ind', 'rPr'))
                         and not _value(styles, rp + W + 'rFonts', 'hint'))
         profiles = _profiles(accepted, paragraphs, family, report, check_breaks=check_breaks)
+        if check_breaks and half == str(report['half_points']) and inline:
+            _inline_prose(inline, {i: lines for i, lines in all_matches.items() if i in inline}, report)
     before = _value(styles, pp + W + 'spacing', 'before')
     after = _value(styles, pp + W + 'spacing', 'after')
     changes = _indent_updates(indents, paragraphs, report) if styles.find(pp + W + 'ind') is None else {}

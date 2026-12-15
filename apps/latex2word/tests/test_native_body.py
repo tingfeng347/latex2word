@@ -195,6 +195,70 @@ class NativeBodyTests(unittest.TestCase):
         with patch.object(native_body, '_metrics', side_effect=assumed):
             self.assertFalse(apply(copy, self.styles, pages).get('break_adjustments'))
 
+    def add_inline(self, index):
+        p = self.ps[index]
+        math = etree.SubElement(p, M + 'oMath')
+        etree.SubElement(etree.SubElement(math, M + 'r'), M + 't').text = 'δ'
+        self.styles.find(f'{W}docDefaults/{W}rPrDefault/{W}rPr/{W}sz').set(W + 'val', '20')
+        return math
+
+    def test_inline_equations_borrow_width_only_from_measured_plain_text(self):
+        math = self.add_inline(6)
+        p = self.ps[6]
+        original = etree.tostring(math)
+        explicit = etree.SubElement(p, W + 'r')
+        etree.SubElement(etree.SubElement(explicit, W + 'rPr'), W + 'i')
+        etree.SubElement(explicit, W + 't').text = 'variable'
+        frozen = etree.tostring(explicit)
+        pages = self.pages()
+        report = apply(self.document, self.styles, pages)
+        self.assertEqual(report['inline_math_indices'], [6])
+        self.assertEqual(report['paired_paragraphs'], 7)
+        self.assertEqual(report['width_profiles'][0]['width_paragraphs'], 7)
+        self.assertEqual(etree.tostring(math), original)
+        self.assertEqual(etree.tostring(explicit), frozen)
+        self.assertEqual(p[0].find(W + 'spacing').get(W + 'lineRule'), 'atLeast')
+        self.assertIsNone(p[0].find(W + 'ind'))
+        self.assertEqual(p[1].find(f'{W}rPr/{W}w').get(W + 'val'),
+                         self.ps[2][1].find(f'{W}rPr/{W}w').get(W + 'val'))
+        self.check_unchanged(pages)
+
+    def test_inline_math_cannot_establish_its_own_profile(self):
+        for i in range(5):
+            self.add_inline(i)
+        frozen = [etree.tostring(p) for p in self.ps[:5]]
+        self.assertEqual(apply(self.document, self.styles, self.pages())['status'], 'applied')
+        self.assertEqual(frozen, [etree.tostring(p) for p in self.ps[:5]])
+
+    def test_inline_math_requires_independent_font_pitch_and_field_evidence(self):
+        for case in ('custom_spacing', 'heading_size', 'display', 'unmatched', 'pitch', 'field', 'column'):
+            with self.subTest(case=case):
+                self.ps = [_p(i) for i in range(8)]
+                self.body[:-1] = self.ps
+                math = self.add_inline(6)
+                p = self.ps[6]
+                if case == 'custom_spacing':
+                    etree.SubElement(p[0], W + 'spacing', {W + 'line': '300'})
+                if case == 'heading_size':
+                    self.styles.find(f'{W}docDefaults/{W}rPrDefault/{W}rPr/{W}sz').set(W + 'val', '28')
+                if case == 'display':
+                    p.remove(math)
+                    etree.SubElement(p, M + 'oMathPara').append(math)
+                if case == 'field':
+                    for n, field in [(5, 'begin'), (7, 'end')]:
+                        etree.SubElement(etree.SubElement(self.ps[n], W + 'r'), W + 'fldChar',
+                                         {W + 'fldCharType': field})
+                if case == 'column':
+                    sect = deepcopy(self.body[-1])
+                    sect.find(W + 'cols').set(W + 'num', '1')
+                    self.body[6:6] = [deepcopy(self.body[-1])]
+                    self.body[-1] = sect
+                frozen = etree.tostring(p)
+                pages = self.pages(indices=range(6) if case == 'unmatched' else range(8),
+                                   pitch=lambda i: 14 if case == 'pitch' and i == 6 else 12)
+                apply(self.document, self.styles, pages)
+                self.assertEqual(etree.tostring(p), frozen)
+
     def test_excludes_other_stories_front_matter_and_non_prose(self):
         # Even words which exactly match a PDF paragraph must not make these
         # structures eligible. A separate set of paragraphs still calibrates.
