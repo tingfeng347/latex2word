@@ -29,6 +29,29 @@ def _geometry(section):
         return _Columns(width, height, (left, right - column), column)
 
 
+def opening_columns(block, page):
+    """The full-width title ends *before* block. Its next sectPr owns the opening."""
+    carrier = block.getprevious()
+    if carrier is None or not wrap._carrier(carrier) or getattr(page, 'rotation', 0):
+        return None
+    first = carrier[0][0]
+    story = block.getparent()
+    sections = story.findall(f'{W}p/{W}pPr/{W}sectPr') + story.findall(W + 'sectPr')
+    if (len(sections) < 2 or sections[0] is not first or wrap._columns(first) != 1
+            or sections != list(story.iter(W + 'sectPr'))):
+        return None
+    second = sections[1]
+    if any(body._value(s, W + 'type') != 'continuous' for s in (first, second)):
+        return None
+    for key in ('pgSz', 'pgMar'):
+        a, b = first.find(W + key), second.find(W + key)
+        if a is None or b is None or a.attrib != b.attrib:
+            return None
+    geo = _geometry(second)
+    if geo and abs(geo.width - page.width) <= 1 and abs(geo.height - page.height) <= 1:
+        return geo
+
+
 def _plain(pp):
     # Never override a local/inherited alignment, list, frame or writing direction.
     if pp is None:

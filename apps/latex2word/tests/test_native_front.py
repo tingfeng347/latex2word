@@ -256,6 +256,80 @@ class NativeFrontTests(unittest.TestCase):
                 left += width
             self.assertAlmostEqual(left, 540, delta=.1)
 
+    def publication(self):
+        def flush(text, y, size, x, font='Roman'):
+            return line(text, y, size, x + len(text) * size / 4, font)
+
+        author = grid('Sam Bell\nsam@example.org').replace(
+            '<w:r><w:br/>', run('2', '<w:vertAlign w:val="superscript"/>') + '<w:r><w:br/>')
+        section = SECTION.replace('<w:cols w:num="2"/>', '')
+        title = sdt('abstract-section-title:1', paragraph('ArticleAbstractHeading', 'Summary'))
+        summary = sdt('abstract-section:1:abstract', title + paragraph('Normal', 'We describe a marine survey.'))
+        props = '<w:ind w:firstLine="180"/><w:jc w:val="both"/>'
+        words = paragraph('Normal', '', props=props, content=run('Keywords: ', '<w:b/>') + run('Tides, Water, Waves'))
+        note = paragraph('Normal', '', props=props, content=run('2', '<w:vertAlign w:val="superscript"/>')
+                         + run(' ') + run('Corresponding contributor.'))
+        heading = paragraph('Heading1', 'Fieldwork', props='<w:numPr><w:numId w:val="5"/></w:numPr>')
+        prose = ['Our survey of marine birds near the shore', 'is based on observations over many years.',
+                 'Every observation was verified twice.']
+        doc = document(self.title, author, f'<w:p><w:pPr>{section}</w:pPr></w:p>', summary,
+                       words, note, heading, paragraph('Normal', ' '.join(prose)))
+        rows = [self.first, line('Sam Bell', 100, 12), line('sam@example.org', 113),
+                flush('Summary', 438, 11, 72), flush('We describe a marine survey.', 452, 9, 72),
+                flush('Index entries only in reference', 477, 9, 72),
+                flush('Correspondingcontributor.', 509, 7, 75), flush('Keywords', 455, 11, 324, 'Times-Bold'),
+                flush('Tides,Water,Waves', 469, 9, 324), flush('Additional text from publisher', 493, 8, 324),
+                flush('1 Fieldwork', 523, 11, 324), *(flush(t, 537 + 11 * i, 9, 324) for i, t in enumerate(prose))]
+        return doc, rows
+
+    def test_existing_publication_text_and_soft_column_start(self):
+        doc, rows = self.publication()
+        report = self.check(doc, page(*rows))
+        words, note, heading, lead = doc[0][4:8]
+        self.assertEqual(sizes(words), [22, 18])
+        self.assertEqual(sizes(note), [14, 14, 14])
+        for p in (words, note):
+            self.assertEqual(p.find(f'{W}pPr/{W}ind').get(W + 'firstLine'), '0')
+            self.assertEqual(p.find(f'{W}pPr/{W}jc').get(W + 'val'), 'left')
+        self.assertIsNotNone(heading.find(f'{W}pPr/{W}keepNext'))
+        self.assertIsNotNone(lead.find(f'{W}pPr/{W}keepLines'))
+        self.assertIsNone(lead.find(f'{W}pPr/{W}keepNext'))
+        self.assertLessEqual(spacing(heading, 'before'), 2 * 13 * 20)
+        self.assertEqual(report['publication']['reference_heading_column'], 2)
+        self.assertEqual([n.tag for n in doc[0][4:8]], [W + 'p'] * 4)
+
+    def test_publication_requires_unique_text_correct_column_and_author_marker(self):
+        for change in ('ambiguous', 'wrong_marker', 'same_column', 'partial_lead', 'manual_break',
+                       'lock', 'custom_spacing', 'line_height', 'no_keep', 'empty_note', 'no_terms'):
+            with self.subTest(change=change):
+                doc, rows = self.publication()
+                if change == 'ambiguous':
+                    rows.append(line('Corresponding contributor.', 532, 7, 118))
+                elif change == 'wrong_marker':
+                    next(doc[0][5].iter(W + 't')).text = '3'
+                elif change == 'same_column':
+                    rows[-4] = line('1 Fieldwork', 523, 11, 102.25)
+                elif change == 'partial_lead':
+                    rows.pop()
+                elif change == 'manual_break':
+                    etree.SubElement(doc[0][5][-1], W + 'br', {W + 'type': 'column'})
+                elif change == 'lock':
+                    etree.SubElement(doc[0][3][0], W + 'lock', {W + 'val': 'contentLocked'})
+                elif change == 'custom_spacing':
+                    etree.SubElement(doc[0][6][0], W + 'spacing', {W + 'before': '40'})
+                elif change == 'line_height':
+                    etree.SubElement(doc[0][4][0], W + 'spacing', {W + 'line': '340'})
+                elif change == 'no_keep':
+                    etree.SubElement(doc[0][7][0], W + 'keepLines', {W + 'val': '0'})
+                elif change == 'empty_note':
+                    del doc[0][5][1:]
+                else:
+                    rows.pop(7)
+                before = [etree.tostring(n) for n in doc[0][4:]]
+                report = self.check(doc, page(*rows))
+                self.assertNotIn('publication', report)
+                self.assertEqual([etree.tostring(n) for n in doc[0][4:]], before)
+
     def test_wrong_missing_repeated_or_broken_reference_leaves_xml_intact(self):
         author = line('Abel Lake', 111)
         doc = document(self.title, paragraph('Subtitle', 'Abel Lake'))
@@ -297,6 +371,36 @@ class NativeFrontTests(unittest.TestCase):
         self.skip(doc, page(*rows[:-1], line('sara@example.org', 112, 10, 180)))
         self.skip(doc, page(*rows[:-1], line('sara@example.org', 112, 10, 420),
                             line('jan@example.org', 115, 10, 185)))
+
+    def test_spanning_teaser_caption_needs_matching_image_and_uniform_weight(self):
+        image = '''<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+            <wp:extent cx="5943600" cy="1270000"/></wp:inline></w:drawing></w:r></w:p>'''
+        field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>SEQ Figure</w:instrText></w:r>'
+                 '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + run('4') +
+                 '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+        caption = paragraph('Caption', '', content=run('Figure ') + field + run(': Winter tides in the bay.'))
+        for changed in ('none', 'missing_image', 'mixed_weight', 'different_text'):
+            with self.subTest(changed=changed):
+                doc = document(self.title, grid('Ana Green\nana@example.org'),
+                               sdt('figure:4:spanning', image + caption), paragraph('Abstract', 'A long winter survey'))
+                pdf = page(self.first, line('Ana Green', 102, 12), line('ana@example.org', 114),
+                           line('Figure 4: Winter tides in the bay.', 246, 9, font='Times-Bold'),
+                           line('A long winter survey', 262, 9))
+                if changed != 'missing_image':
+                    pdf.images = [dict(width=468, height=100, top=130)]
+                if changed == 'mixed_weight':
+                    next(c for c in pdf.chars if c['text'] == 'W')['fontname'] = 'Times-Roman'
+                if changed == 'different_text':
+                    next(c for c in pdf.chars if c['text'] == 'W')['text'] = 'P'
+                p = doc[0][2][1][1]
+                old = etree.tostring(p)
+                self.check(doc, pdf)
+                if changed == 'none':
+                    self.assertEqual(sizes(p), [18, 18, 18])
+                    self.assertEqual(len(list(p.iter(W + 'b'))), 3)
+                    self.assertIsNone(p.find(f'{W}pPr/{W}spacing'))
+                else:
+                    self.assertEqual(etree.tostring(p), old)
 
     def test_contact_directory_with_email_is_not_an_author_grid(self):
         table = grid('Desk West\nwest@example.org', 'Desk East\neast@example.org')

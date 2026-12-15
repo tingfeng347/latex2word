@@ -190,3 +190,24 @@ class NativeColumnsTests(unittest.TestCase):
         self.section()
         self.pages.append(SimpleNamespace())
         self.assertEqual(self.run_pass([])['reason'], 'unavailable reference')
+
+    def test_opening_columns_require_a_compatible_continuous_transition(self):
+        ps = self.section(final=False)
+        page = self.pages[0]
+        second = self.story[-1][0][0]
+        first = deepcopy(self.story[-1])
+        first[0][0].remove(first[0][0].find(W + 'cols'))
+        self.story.insert(0, first)
+        self.story.append(deepcopy(first[0][0]))  # A later section is not the owner.
+        self.assertEqual(columns.opening_columns(ps[0], page).starts, (60, 310))
+        self.assertIsNone(columns.opening_columns(ps[1], page))
+        for part, key, val in [('type', 'val', 'nextPage'), ('pgMar', 'left', '1800'),
+                               ('pgSz', 'h', '15200'), ('cols', 'equalWidth', '0')]:
+            prop = second.find(W + part)
+            saved = dict(prop.attrib)
+            prop.set(W + key, val)
+            self.assertIsNone(columns.opening_columns(ps[0], page))
+            prop.attrib.clear()
+            prop.attrib.update(saved)
+        page.rotation = 90
+        self.assertIsNone(columns.opening_columns(ps[0], page))
