@@ -17,6 +17,8 @@ use tex2word_ooxml::{
 
 use crate::difflib;
 
+mod text_edits;
+
 pub const MANIFEST_VERSION: i64 = 1;
 
 /// Indices of ordinary \ref nodes that target equations. The Python-shaped
@@ -323,7 +325,10 @@ pub fn to_latex(docx_bytes: &[u8], reconcile: bool) -> Result<Option<String>, Ro
             "native inline math count changed ({source_inline_math} source, {current_inline_math} native); inserted or deleted formulas need source owners before reconciliation",
         )));
     }
-    reconcile_source_notes(docx_bytes, &mut manifest_doc).map_err(RoundtripError)?;
+    let archive = Archive::new(docx_bytes).map_err(RoundtripError)?;
+    let root = fromstring(&archive.read("word/document.xml").map_err(RoundtripError)?)
+        .map_err(|error| RoundtripError(format!("invalid word/document.xml: {error}")))?;
+    reconcile_source_notes(&archive, &root, &mut manifest_doc).map_err(RoundtripError)?;
     if !original_columns.is_empty()
         && (manifest_doc.meta.columns != current.meta.columns
             || original_columns != column_changes(&current.blocks))
@@ -349,6 +354,9 @@ pub fn to_latex(docx_bytes: &[u8], reconcile: bool) -> Result<Option<String>, Ro
             "native figure ownership changed or was removed; original spanning figure content cannot be restored automatically".into(),
         ));
     }
+    // Restore the cell-text anchor before diffing. Otherwise a cell change
+    // and a neighbouring prose change form a single opaque replacement.
+    text_edits::reconcile_tables(&root, &mut manifest_doc, &current);
     let merged = reconcile_blocks(&manifest_doc.blocks, &current.blocks);
     let merged_doc = Document {
         blocks: merged,
@@ -446,10 +454,11 @@ fn remove_source_notes(document: &mut Document, footnote: bool) {
 
 /// Keep source notes only when each active native reference still maps to a
 /// complete note part. A fully deleted reference set makes its notes orphaned.
-fn reconcile_source_notes(docx: &[u8], document: &mut Document) -> Result<(), String> {
-    let archive = Archive::new(docx)?;
-    let root = fromstring(&archive.read("word/document.xml")?)
-        .map_err(|error| format!("invalid word/document.xml: {error}"))?;
+fn reconcile_source_notes(
+    archive: &Archive<'_>,
+    root: &Element,
+    document: &mut Document,
+) -> Result<(), String> {
     for (footnote, reference, note_tag, part) in [
         (
             true,
@@ -464,14 +473,14 @@ fn reconcile_source_notes(docx: &[u8], document: &mut Document) -> Result<(), St
             "word/endnotes.xml",
         ),
     ] {
-        let active = active_note_references(&root, reference)?;
+        let active = active_note_references(root, reference)?;
         if active.is_empty() {
             if source_note_count(document, footnote) > 0 {
                 remove_source_notes(document, footnote);
             }
             continue;
         }
-        let available = note_part_ids(&archive, part, note_tag)?;
+        let available = note_part_ids(archive, part, note_tag)?;
         let source_count = source_note_count(document, footnote);
         if active != available || active.len() != source_count {
             return Err(format!(
@@ -1017,6 +1026,12 @@ fn reconcile_inline(original: &Block, current: &Block) -> Block {
         // reference. Never revive its old primitive after a visible Word edit.
         if fallback_edited {
             return current.clone();
+        }
+        if contains(&o.inlines, |n| matches!(n, Inline::Ref(_))) {
+            let mut edited = o.clone();
+            if text_edits::update_run(&mut edited.inlines, &c.inlines) == Some(true) {
+                return Block::Paragraph(edited);
+            }
         }
         return original.clone();
     }
