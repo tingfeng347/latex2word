@@ -8,6 +8,10 @@
 
 工作台和 CLI 负责转换、导出和测量差异。Agent 可以运行 [`tex2word review`](../docs/features/fidelity-review.md) 取得逐页差异报告，并根据原版和 WPS 实际导出的证据决定如何调整 DOCX。
 
+## 编辑与回写的独立检查
+
+按[编辑后重排和回写步骤](../docs/features/wps-renderer.md#验证编辑后重排)生成副本。在 WPS 实导中核对插入位置、后文移动和对象保留，再对原件、副本分别执行 `to-latex` 并运行 `native_reflow.py readback`。转换命令成功仍可能漏掉整次编辑。记录两套检查结果，另行核实实际插入位置、引用键和公式。
+
 ## 每轮决策
 
 1. 记录项目入口、原版 PDF、高保真 PDF、当前 DOCX、WPS PDF 和导出回执。核对产物哈希、实际页数和页尺寸。用正文首末锚点与完整图表标题对齐页面。标题识别不确定时标记并补采证据。
