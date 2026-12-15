@@ -3,12 +3,14 @@ from copy import deepcopy
 from io import BytesIO
 import json
 import unittest
+from unittest.mock import patch
 
 from lxml import etree
 import pdfplumber
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from pipeline import native_body, native_faces
 from pipeline.native_body import apply, W, M
 
 
@@ -41,7 +43,7 @@ class NativeBodyTests(unittest.TestCase):
         self.body[:0] = self.ps
 
     def pages(self, indices=range(8), *, pitch=lambda i: 12, size=lambda i: 10, indent=lambda i: 6,
-              gap=3, scale=98, font='Times-Roman'):
+              gap=3, scale=98, font='Times-Roman', lines=_lines):
         writer = PdfWriter()
         page = writer.add_blank_page(width=612, height=792)
         face = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
@@ -51,9 +53,10 @@ class NativeBodyTests(unittest.TestCase):
             NameObject('/F1'): writer._add_object(face)})})
         rows = []
         for i in indices:
-            for j, line in enumerate(_lines(i)):
+            paragraph = lines(i)
+            for j, line in enumerate(paragraph):
                 x = 72 + (i // 4) * 243 + (indent(i) if j == 0 else 0)
-                y = 720 - (i % 4) * (3 * pitch(i) + gap) - j * pitch(i)
+                y = 720 - (i % 4) * (len(paragraph) * pitch(i) + gap) - j * pitch(i)
                 rows.append(f'BT /F1 {size(i)} Tf {scale} Tz {x} {y} Td ({line}) Tj ET')
         stream = DecodedStreamObject()
         stream.set_data('\n'.join(rows).encode('ascii'))
@@ -101,6 +104,96 @@ class NativeBodyTests(unittest.TestCase):
         self.assertEqual(pages[0].chars, source)
         self.assertFalse(pages[0].pdf.stream.closed)
         self.check_unchanged(pages)
+
+    def break_pages(self):
+        def lines(i):
+            last = ('Along the shore' if i == 6 else 'I' if i == 7 else 'In the valley')
+            return (*(f'In the morning station {i:02}{j} tracks rainfall over the lake {j:02}' for j in range(3)),
+                    f'{last} station {i:03} measures the wind speed at noon')
+
+        for i, p in enumerate(self.ps):
+            p[1][0].text = ' '.join(lines(i))
+        return self.pages(lines=lines, indent=lambda i: 0)
+
+    def test_tracking_uses_actual_word_boundaries_within_one_paragraph(self):
+        pages = self.break_pages()
+        before = [native_body._text(p) for p in self.ps]
+        report = apply(self.document, self.styles, pages)
+        profile, = report['width_profiles']
+        self.assertEqual(profile['tracking_twips'], -2, report)
+        adjustments = report['break_adjustments']
+        self.assertEqual({item['body_index'] for item in adjustments}, set(range(7)), report)
+        self.assertTrue(all(item['breaks'] == 3 for item in adjustments))
+        # Check both sides of each break independently of the fitted model.
+        metrics = native_body._metrics('Times New Roman', {})
+        for i, p in enumerate(self.ps):
+            rp = p[1][0]
+            tracking = int(native_body._value(rp, W + 'spacing') or 0)
+            scale = int(native_body._value(rp, W + 'w') or 100)
+            self.assertEqual(scale, profile['width_percent'])
+            if i == 7:  # Even untracked, the last line's initial I would fit.
+                self.assertEqual(tracking, -2)
+                continue
+            line = before[i].split(' 00 ')[0] + ' 00'
+            for text, fits in ((line, True), (line + ' In', False)):
+                width = sum(metrics[c] * 10 for c in text) * scale / 100 + len(text) * tracking / 20
+                self.assertEqual(width < 225, fits)
+        self.assertEqual(before, [native_body._text(p) for p in self.ps])
+        self.assertIsNone(self.body.find('.//' + W + 'br'))
+        self.check_unchanged(pages)
+
+    def test_faces_can_reproduce_local_tracking_but_not_an_explicit_edit(self):
+        pages = self.break_pages()
+        report = apply(self.document, self.styles, pages)
+        self.ps[0][1][0].find(W + 'spacing').set(W + 'val', '3')
+        paragraphs = native_faces._paragraphs(self.body)
+        targets = {i: native_faces._target(p, 22) for i, p in paragraphs.items()}
+        evidence = {i: (report['reference_font'],) for i in targets}
+        matches = native_body._match(pages, paragraphs)
+        confirmed = native_faces._body_adjustments(matches, paragraphs, targets, 'Times New Roman', evidence)
+        # The last paragraph retained the column profile and cannot validate it alone.
+        self.assertEqual(confirmed, set(range(1, 7)))
+
+    def test_inherited_indent_and_non_default_kerning_disable_local_fit(self):
+        pages = self.break_pages()
+        for target, tag in (('pPr', 'ind'), ('rPr', 'kern')):
+            styles = deepcopy(self.styles)
+            etree.SubElement(styles.find('.//' + W + target), W + tag, {W + 'val': '10'})
+            result = apply(deepcopy(self.document), styles, pages)
+            self.assertFalse(result.get('break_adjustments'))
+
+    def test_no_local_fit_with_unreliable_breaks_or_inherited_metrics(self):
+        pages = self.break_pages()
+        self.ps[0][1][0].text = self.ps[0][1][0].text.replace(' 00 In', ' 00In')
+        self.ps[1][1][0].text = self.ps[1][1][0].text.replace('lake', 'lake,', 1)
+        self.ps[2][0].insert(1, etree.Element(W + 'ind', {W + 'firstLine': '320'}))
+        p = self.ps[3]
+        start, separator, end = p[1][0].text.partition(' 02 ')
+        p[1][0].text = start + separator
+        special = etree.SubElement(p, W + 'r')
+        etree.SubElement(etree.SubElement(special, W + 'rPr'), W + 'rFonts', {W + 'ascii': 'Consolas'})
+        etree.SubElement(special, W + 't').text = end
+        frozen = etree.tostring(special)
+        # A visually aligned row in another column is not a continuation.
+        for g in pages[0].chars:
+            if g['matrix'][5] == 684 and g['x0'] > 300:
+                g['x0'] += 42
+                g['x1'] += 42
+        for g in pages[0].chars:
+            if g['matrix'][5] == 633 and g['x0'] > 300:
+                g['fontname'] = 'OtherFace'
+        copy = deepcopy(self.document)
+        report = apply(self.document, self.styles, pages)
+        self.assertEqual([a['body_index'] for a in report['break_adjustments']], [6], report)
+        self.assertEqual(etree.tostring(special), frozen)
+        metrics = native_body._metrics('Times New Roman', {})
+
+        def assumed(family, record):
+            record['assumed_substitution'] = True
+            return metrics
+
+        with patch.object(native_body, '_metrics', side_effect=assumed):
+            self.assertFalse(apply(copy, self.styles, pages).get('break_adjustments'))
 
     def test_excludes_other_stories_front_matter_and_non_prose(self):
         # Even words which exactly match a PDF paragraph must not make these
