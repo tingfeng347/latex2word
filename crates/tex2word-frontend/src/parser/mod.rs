@@ -726,6 +726,7 @@ fn load_bbl(base_dir: &str) -> io::Result<Dict<CSLItem>> {
 
 fn resolve_bibliography(
     doc: &mut Document,
+    acm_numeric: bool,
     builder: &mut Builder,
     base_dir: &str,
     csl_path: Option<&str>,
@@ -747,6 +748,20 @@ fn resolve_bibliography(
         for (k, v) in builder.thebib_items.iter() {
             bbl_items.insert(k.clone(), v.clone());
         }
+        // In sigconf the author/year fields describe the references, not
+        // their visible labels. Preserve BBL order even for uncited entries.
+        let mut nocite = nocite;
+        let style = if acm_numeric
+            && builder.thebib_items.is_empty()
+            && bbl_items.values().all(|item| {
+                !item.csl_fields.contains_key("_label")
+                    || item.csl_fields.contains_key("_author_label")
+            }) {
+            nocite.push("*".into());
+            "numeric".to_owned()
+        } else {
+            style
+        };
         let bstyle = bibliography::selected_style(
             &bbl_items,
             &style,
@@ -1680,7 +1695,11 @@ pub fn parse_document_with_heading_owners(
     }
     doc.meta.columns =
         detect_columns(&expanded).max(if builder.acm_sigconf.is_some() { 2 } else { 1 });
-    resolve_bibliography(&mut doc, &mut builder, base_dir, csl_path)?;
+    let acm_numeric = builder.acm_sigconf.is_some()
+        && builder.bib_style == "ACM-Reference-Format"
+        && csl_path.is_none()
+        && acm_default_citations(&expanded);
+    resolve_bibliography(&mut doc, acm_numeric, &mut builder, base_dir, csl_path)?;
     Ok((doc, builder.report))
 }
 

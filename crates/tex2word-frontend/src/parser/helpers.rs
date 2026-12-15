@@ -933,6 +933,17 @@ lazy_re!(
     r"\\(?:if[A-Za-z@]*|If[A-Za-z@]*|@if[A-Za-z@]*|nottoggle|notbool)(?![A-Za-z@])"
 );
 
+/// ACM-Reference-Format stores natbib author/year metadata even in numbered
+/// proceedings. Examples inside literal environments do not change the mode.
+/// Leave explicit or uncertain overrides to the existing bibliography path.
+pub(super) fn acm_default_citations(source: &str) -> bool {
+    let active = PACKAGE_LITERAL_RE.sub("", &crate::preprocess::strip_comments(source));
+    let overrides = tex2word_ir::re::Regex::new(
+        r"\\(?:citestyle|setcitestyle|bibpunct|bibstyle|NAT@\w+)(?![A-Za-z@])|\bnatbib\b|\bbiblatex\b|\bauthoryear\b",
+    );
+    !overrides.is_match(&active)
+}
+
 /// units and siunitx assign different meanings to \unit's optional argument.
 /// Only statically active preamble declarations and their local package
 /// dependencies establish units syntax; document examples are not imports.
