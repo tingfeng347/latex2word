@@ -354,7 +354,92 @@ def _width(groups):
     return report
 
 
-def _profiles(accepted, paragraphs, family, report):
+def _break_text(line, size, face, *, first_word=False):
+    """Recover literal words with the same gap test as _line_width."""
+    text = []
+    for j, g in enumerate(line.chars):
+        if j and g['x0'] - line.chars[j - 1]['x1'] > 0.105 * size:
+            if first_word:
+                break
+            text.append(' ')
+        if g['fontname'].split('+')[-1] != face or abs(g['size'] - size) > 0.3:
+            return None
+        text.append(unicodedata.normalize('NFKC', g['text']))
+    return ''.join(text)
+
+
+def _break_samples(p, lines, metrics, report, profile):
+    """Measure the current line and the same line plus the next actual word."""
+    size, face = report['half_points'] / 2, report['reference_font']
+    pp = p.node.find(W + 'pPr')
+    if (lines[0].begin != 0 or not 0 <= len(p.text) - lines[-1].end < ANCHOR
+            or _value(pp, W + 'ind', 'firstLine') not in (None, '0')
+            or _value(pp, W + 'spacing', 'line') not in (None, str(report['line_twips']))
+            or _value(pp, W + 'spacing', 'lineRule') not in (None, 'exact')
+            or any(a.end != b.begin for a, b in zip(lines, lines[1:]))):
+        return
+
+    # Map the alphanumeric match offsets back to literal DOCX text. Mask fields
+    # and styled islands, retaining their offsets. native_faces also replays
+    # this calculation with the body's spacing, width and size already written.
+    runs = {r for r in p.runs if all(c.tag in (W + 'spacing', W + 'w', W + 'sz')
+                                     for c in r.findall(f'{W}rPr/*'))}
+    raw = _text(p.node)
+    plain = ''.join((t.text or '') if t.getparent() in runs else '\0' * len(t.text or '')
+                    for t in p.node.iter(W + 't'))
+    words = {}
+    pos = 0
+    for word in re.finditer(r'\S+', raw):
+        words[pos] = word.span()
+        pos += len(_key(word[0]))
+    if pos != len(p.text):
+        return
+    for line, following in zip(lines, lines[1:]):
+        if (line.begin not in words or line.end not in words or not _same_column(line, following)
+                or abs(line.x - following.x) > 0.15 * size
+                or abs(following.y - line.y - report['pitch_pt']) > 0.35
+                or abs(line.chars[-1]['x1'] - line.x - p.column) > 0.25 * size):
+            continue
+        start, _ = words[line.begin]
+        cut, end = words[line.end]
+        text, word = plain[start:cut - 1], plain[cut:end]
+        if (plain[cut - 1] != ' ' or not text or not word or '-' in word
+                or not plain[start:end].isascii() or not set(plain[start:end]) <= metrics.keys()
+                or text != _break_text(line, size, face)
+                or word != _break_text(following, size, face, first_word=True)):
+            continue
+        sample = _line_width(line, p.column, metrics, size, face)
+        if sample and abs(sample[0] - profile['glyph_ratio']) <= 0.055:
+            factor = size * profile['width_percent'] / 100
+            yield (sum(metrics[c] for c in text) * factor, len(text),
+                   sum(metrics[c] for c in plain[start:end]) * factor, end - start)
+
+
+def _relax_tracking(i, p, lines, metrics, report, profile):
+    """Undo only excess compression. One tracking value must fit all breaks."""
+    old = profile.get('tracking_twips', 0)
+    if old >= 0 or profile['width_percent'] > 100 or len(lines) < 4:
+        return profile
+    samples = list(_break_samples(p, lines, metrics, report, profile))
+    if len(samples) < max(3, (len(lines) - 1) / 2):
+        return profile
+    # A greedy line must fit, but adding its following word must overflow.
+    # Do not extrapolate one bad break across the column or shrink any glyphs.
+    extra = max(p.column - (plus + n * old / 20) for _, _, plus, n in samples)
+    if extra <= 0:
+        return profile
+    for tracking in range(old + 1, 1):
+        margin = min(min(p.column - (width + count * tracking / 20),
+                         plus + n * tracking / 20 - p.column) for width, count, plus, n in samples)
+        if margin >= 0.05 * report['half_points'] / 2:
+            report.setdefault('break_adjustments', []).append(dict(
+                body_index=i, column_pt=p.column, breaks=len(samples), previous_twips=old,
+                tracking_twips=tracking, extra_pt=round(extra, 3), clearance_pt=round(margin, 3)))
+            return {**profile, 'tracking_twips': tracking}
+    return profile
+
+
+def _profiles(accepted, paragraphs, family, report, *, check_breaks=True):
     metrics = _metrics(family, report)
     if not metrics:
         return {}
@@ -371,9 +456,13 @@ def _profiles(accepted, paragraphs, family, report):
                 samples[p.column][i].append(sample)
     profiles = {column: _width(groups) for column, groups in samples.items()}
     report['width_profiles'] = [dict(column_pt=c, **data) for c, data in sorted(profiles.items())]
-    return {i: profiles[p.column] for i in accepted if (p := paragraphs[i]).column in profiles
-            and _value(p.node, f'{W}pPr/{W}jc') == 'both'
-            and sum(ch.isascii() for ch in p.text) >= 0.8 * len(p.text)}
+    result = {i: profiles[p.column] for i in accepted if (p := paragraphs[i]).column in profiles
+              and _value(p.node, f'{W}pPr/{W}jc') == 'both'
+              and sum(ch.isascii() for ch in p.text) >= 0.8 * len(p.text)}
+    if check_breaks and not report.get('assumed_substitution'):
+        for i, profile in result.items():
+            result[i] = _relax_tracking(i, paragraphs[i], accepted[i], metrics, report, profile)
+    return result
 
 
 # w:pPr is an ordered sequence. Do not move existing properties.
@@ -487,7 +576,10 @@ def apply(document, styles, pages):
     if (not any(styles.find(rp + W + tag) is not None for tag in ('w', 'spacing', 'position', 'b', 'i'))
             and not any(_value(styles, rp + W + 'rFonts', attr) for attr in ('asciiTheme', 'hAnsiTheme'))
             and _value(styles, rp + W + 'rFonts', 'hAnsi') in (None, family)):
-        profiles = _profiles(accepted, paragraphs, family, report)
+        check_breaks = (not any(e.tag not in (W + 'rFonts', W + 'sz', W + 'szCs') for e in styles.findall(rp + '*'))
+                        and not any(styles.find(pp + W + tag) is not None for tag in ('ind', 'rPr'))
+                        and not _value(styles, rp + W + 'rFonts', 'hint'))
+        profiles = _profiles(accepted, paragraphs, family, report, check_breaks=check_breaks)
     before = _value(styles, pp + W + 'spacing', 'before')
     after = _value(styles, pp + W + 'spacing', 'after')
     changes = _indent_updates(indents, paragraphs, report) if styles.find(pp + W + 'ind') is None else {}
