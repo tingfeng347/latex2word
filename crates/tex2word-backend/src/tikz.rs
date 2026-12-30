@@ -1860,6 +1860,7 @@ fn parse_path(
     let mut cmd = ' ';
     let mut cur = (0.0, 0.0);
     let mut start = (0.0, 0.0);
+    let mut cubic_control = None;
     while i < tokens.len() {
         if tokens[i].len() == 1 && tokens[i].as_bytes()[0].is_ascii_alphabetic() {
             cmd = tokens[i].chars().next().unwrap();
@@ -1868,6 +1869,7 @@ fn parse_path(
         if cmd == 'Z' || cmd == 'z' {
             out.push(("a:close".into(), vec![]));
             cur = start;
+            cubic_control = None;
             cmd = ' ';
             continue;
         }
@@ -1892,6 +1894,7 @@ fn parse_path(
                     if rel { old.1 + y } else { y },
                 );
                 cur = p;
+                cubic_control = None;
                 if upper == 'M' {
                     start = p;
                     ("a:moveTo", vec![p])
@@ -1902,11 +1905,13 @@ fn parse_path(
             'H' => {
                 let x = read(&mut i)?;
                 cur = (if rel { old.0 + x } else { x }, old.1);
+                cubic_control = None;
                 ("a:lnTo", vec![cur])
             }
             'V' => {
                 let y = read(&mut i)?;
                 cur = (old.0, if rel { old.1 + y } else { y });
+                cubic_control = None;
                 ("a:lnTo", vec![cur])
             }
             'C' => {
@@ -1920,7 +1925,28 @@ fn parse_path(
                     ));
                 }
                 cur = p[2];
+                cubic_control = Some(p[1]);
                 ("a:cubicBezTo", p)
+            }
+            'S' => {
+                let reflected = cubic_control
+                    .map(|(x, y)| (2.0 * old.0 - x, 2.0 * old.1 - y))
+                    .unwrap_or(old);
+                let x = read(&mut i)?;
+                let y = read(&mut i)?;
+                let control = (
+                    if rel { old.0 + x } else { x },
+                    if rel { old.1 + y } else { y },
+                );
+                let x = read(&mut i)?;
+                let y = read(&mut i)?;
+                let end = (
+                    if rel { old.0 + x } else { x },
+                    if rel { old.1 + y } else { y },
+                );
+                cur = end;
+                cubic_control = Some(control);
+                ("a:cubicBezTo", vec![reflected, control, end])
             }
             'Q' => {
                 let mut p = Vec::new();
@@ -1933,6 +1959,7 @@ fn parse_path(
                     ));
                 }
                 cur = p[1];
+                cubic_control = None;
                 ("a:quadBezTo", p)
             }
             other => return Err(format!("SVG path command {other} is not supported")),
@@ -2056,6 +2083,31 @@ fn append_text_shape(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_svg_smooth_cubic_paths_reflect_the_previous_control_point() {
+        let commands = super::parse_path(
+            "M0 0 C10 0 20 10 30 10 S50 20 60 10",
+            super::SvgMatrix::parse(None).unwrap(),
+            0.0,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(commands[1].0, "a:cubicBezTo");
+        assert_eq!(commands[2].0, "a:cubicBezTo");
+        assert_eq!(
+            commands[2].1[0],
+            (40.0 * super::EMU_PER_BP, 10.0 * super::EMU_PER_BP)
+        );
+        assert_eq!(
+            commands[2].1[1],
+            (50.0 * super::EMU_PER_BP, 20.0 * super::EMU_PER_BP)
+        );
+        assert_eq!(
+            commands[2].1[2],
+            (60.0 * super::EMU_PER_BP, 10.0 * super::EMU_PER_BP)
+        );
+    }
+
     #[test]
     fn native_composite_body_keeps_comments_nested_labels_and_definition_order() {
         let source = concat!(
