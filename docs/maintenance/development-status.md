@@ -1,5 +1,18 @@
 # 当前验证状态
 
+## 2026-12-30 当前主线回归
+
+当前分支 `codex/tingfeng347-latex2word` 已合并 `flow-publishing-1215`。该分支提供只读的 ACM publication 证据提取和严格拒绝条件，不参与 DOCX 写入。使用包根目录和工作台依赖运行 Python 测试：
+
+| 检查 | 本机结果 |
+| --- | --- |
+| Python 工作台全量回归 | 620 个测试通过，耗时约 187 秒。 |
+| ACM publication 新增回归 | 5 个测试通过，覆盖元数据冲突、DOI 链接、字体、几何和文档不变性。 |
+| Python 字节码编译 | `python -m compileall -q apps/latex2word` 通过。 |
+| Rust 即时回归 | 当前执行环境没有 `cargo`，未能现场重跑。仓库已有记录显示非 golden 工作区回归通过，golden 套件仍有已知失败。 |
+
+这次回归没有重新进行 WPS 图形界面整篇排版验收。复杂论文的分页和版式结论仍以具体项目的 WPS 验收报告为准。
+
 ## 2026-12-14 代码整理回归
 
 本机以 `3a53cf9` 为整理前的基线，按[架构文档](../ARCHITECTURE.md#local-workbench)中的入口运行测试。
