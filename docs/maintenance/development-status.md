@@ -9,7 +9,7 @@
 | Python 工作台全量回归 | 620 个测试通过，耗时约 187 秒。 |
 | ACM publication 新增回归 | 5 个测试通过，覆盖元数据冲突、DOI 链接、字体、几何和文档不变性。 |
 | Python 字节码编译 | `python -m compileall -q apps/latex2word` 通过。 |
-| Rust 即时回归 | 当前执行环境没有 `cargo`，未能现场重跑。仓库已有记录显示非 golden 工作区回归通过，golden 套件仍有已知失败。 |
+| Rust workspace 全量回归 | `cargo fmt --all --check`、`cargo test --workspace --locked --no-fail-fast` 和 `cargo clippy --workspace --locked --all-targets -- -D warnings` 均通过。golden 套件中的此前 6 个失败在当前主线已全部通过。 |
 
 这次回归没有重新进行 WPS 图形界面整篇排版验收。复杂论文的分页和版式结论仍以具体项目的 WPS 验收报告为准。
 
