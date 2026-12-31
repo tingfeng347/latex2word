@@ -40,6 +40,7 @@ POPPLER = None
 FONT_PATHS = {}
 FONT_MODE = 'embedded'
 NATIVE_ROTATION = True
+NATIVE_MATH_TEXT = False
 LAYOUT_PROFILE = 'portable'
 ROTATION_CALIBRATION = {
     'portable': {'min_font_size_pt': 8.0, 'x_offset_pt': 0.0, 'y_offset_pt': 0.0},
@@ -60,9 +61,10 @@ SYSTEM_FONT_FILES = {
 
 
 def configure_tools(opts):
-    global POPPLER, FONT_PATHS, FONT_MODE, NATIVE_ROTATION, LAYOUT_PROFILE
+    global POPPLER, FONT_PATHS, FONT_MODE, NATIVE_ROTATION, NATIVE_MATH_TEXT, LAYOUT_PROFILE
     FONT_MODE=opts.font_mode
     NATIVE_ROTATION=opts.rotation_mode=='native'
+    NATIVE_MATH_TEXT=opts.native_math_text
     LAYOUT_PROFILE=opts.layout_profile
     candidate = opts.pdftoppm or os.environ.get('TEX2WORD_PDFTOPPM') or shutil.which('pdftoppm')
     if not candidate or not Path(candidate).is_file():
@@ -122,7 +124,7 @@ def unmapped(ch):
 
 def can_native_rotate(ch):
     a,b,c,d=ch['matrix'][:4]
-    return (NATIVE_ROTATION and FONT_MODE=='system' and not unmapped(ch) and
+    return (NATIVE_ROTATION and not unmapped(ch) and
             abs(a)<1e-6 and abs(d)<1e-6 and abs(b)>1e-6 and abs(c+b)<1e-6)
 
 
@@ -162,10 +164,10 @@ def fallback_reason(ch):
         if 'txmia' in ch['fontname'].lower() and any(
             unicodedata.category(c) == 'Sm' for c in ch['text']
         ):
-            return None if wps_text_relation(ch) else 'source_math_relation'
+            return None if (NATIVE_MATH_TEXT or wps_text_relation(ch)) else 'source_math_relation'
         if wps_small_euler_label(ch):
             return None
-        if any(name in ch['fontname'].lower() for name in ('eufm','rsfs','msbm','cmex','ntxsups')):
+        if not NATIVE_MATH_TEXT and any(name in ch['fontname'].lower() for name in ('eufm','rsfs','msbm','cmex','ntxsups')):
             return 'special_math_font'
         for letter in ch['text']:
             name=unicodedata.name(letter, '')
@@ -193,7 +195,8 @@ def make_glyph_sprites(pdf_path,pages,out):
                 if '/Resources' in obj:collect(obj['/Resources'])
         collect(reader.pages[pi]['/Resources'])
         for ch in page.chars:
-            if not fallback_reason(ch) or ch['text'].isspace():continue
+            if not fallback_reason(ch) or ch['text'].isspace():
+                continue
             key=(ch['fontname'],ch['codex_cid'],ch['codex_fontsize'],ch['codex_scaling'],ch['codex_rise'],tuple(ch['matrix'][:4]),tuple(ch['non_stroking_color']))
             if key not in keys:
                 index=len(keys);fs=ch['codex_fontsize'];size=max(50,fs*6)
@@ -647,6 +650,7 @@ def main():
     parser.add_argument('--font-dir',action='append',default=[],help='Search directory for font faces; repeatable, searched recursively')
     parser.add_argument('--font-mode',choices=('system','embedded'),default='system',help='system: BMP math with Times New Roman/Courier New/Arial for WPS; embedded: TeX Gyre OTF families')
     parser.add_argument('--rotation-mode',choices=('native','glyph'),default='native',help='Native quarter-turn DrawingML textboxes, or individual glyph sprites for all rotated text')
+    parser.add_argument('--native-math-text',action='store_true',help='Keep representable math relation and combining glyphs as searchable native text')
     parser.add_argument('--layout-profile',choices=('portable','wps-mac'),default='portable',help='Renderer calibration: portable keeps source anchors; wps-mac shifts native rotated textboxes at least 8 pt by -1.5 pt horizontally and +1.5 pt vertically')
     opts=parser.parse_args()
     configure_tools(opts)
