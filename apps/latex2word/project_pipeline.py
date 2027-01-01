@@ -312,6 +312,7 @@ def _run_project(source, out, args, case, manual, result):
         rendered = None
         if converted:
             def render():
+                nonlocal exported
                 receipt = out / "renderer-report.json"
                 renderer = renderer_command(args)
                 replacements = {"{input}": str(docx), "{output}": str(exported),
@@ -325,9 +326,36 @@ def _run_project(source, out, args, case, manual, result):
                 process = run_process(command, out, out / "render.log", args.timeout + 15)
                 if sha256(docx) != before:
                     raise ValueError("renderer modified input DOCX")
+                graphic_text = None
+                if args.mode == "native" and ref_pdf:
+                    from native_graphic_text import apply as apply_graphic_text
+
+                    baseline = out / "native-before-graphic-text.docx"
+                    shutil.copyfile(docx, baseline)
+                    try:
+                        graphic_text = apply_graphic_text(
+                            docx, ref_pdf, exported, out / "graphic-text-layer.json")
+                    except Exception as error:
+                        graphic_text = {"status": "skipped",
+                                        "reason": f"{type(error).__name__}: {error}"}
+                        write_json(out / "graphic-text-layer.json", graphic_text)
+                    if graphic_text.get("status") == "applied" and graphic_text.get("runs"):
+                        graphic_exported = out / "target-export-graphic-text.pdf"
+                        replacements["{output}"] = str(graphic_exported)
+                        graphic_command = []
+                        for token in renderer["argv_template"]:
+                            for key, value in replacements.items():
+                                token = token.replace(key, value)
+                            graphic_command.append(token)
+                        before = sha256(docx)
+                        process = run_process(graphic_command, out, out / "render.log", args.timeout + 15)
+                        if sha256(docx) != before:
+                            raise ValueError("renderer modified input DOCX after graphic text binding")
+                        exported = graphic_exported
                 pdf = pdf_info(exported)
                 evidence = validate_receipt(receipt, docx, exported, not args.renderer_command)
-                rendered_pdf = {"renderer": renderer, "process": process, "pdf": pdf, "target_evidence": evidence}
+                rendered_pdf = {"renderer": renderer, "process": process, "pdf": pdf,
+                                "target_evidence": evidence, "graphic_text": graphic_text}
                 if not args.renderer_command and rendered_pdf["target_evidence"]["verified"]:
                     searchable = out / "target-searchable.pdf"
                     try:
